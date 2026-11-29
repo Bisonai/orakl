@@ -57,17 +57,27 @@ func GetInt64Med(nums []int64) (int64, error) {
 	}
 
 	if len(nums) == 2 {
-		return (nums[0] + nums[1]) / 2, nil
+		return roundedMidpoint(nums[0], nums[1]), nil
 	}
 
 	sort.Slice(nums, func(i, j int) bool { return nums[i] < nums[j] })
 	n := len(nums)
 	if n%2 == 0 {
-		// Round down
-		return (nums[n/2-1] + nums[n/2]) / 2, nil
+		return roundedMidpoint(nums[n/2-1], nums[n/2]), nil
 	} else {
 		return nums[n/2], nil
 	}
+}
+
+// roundedMidpoint returns (a+b)/2 rounded to the nearest integer, halves away
+// from zero. Integer division would drop the .5 when a+b is odd, biasing the
+// global aggregate down by half a unit (0.009% for IDR-USD at 8 decimals).
+func roundedMidpoint(a, b int64) int64 {
+	sum := a + b
+	if sum >= 0 {
+		return (sum + 1) / 2
+	}
+	return (sum - 1) / 2
 }
 
 func GetFloatAvg(data []float64) (float64, error) {

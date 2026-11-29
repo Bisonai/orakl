@@ -265,8 +265,34 @@ func TestInt64MedEvnLength(t *testing.T) {
 	if err != nil {
 		t.Errorf("Error calculating median: %v", err)
 	}
-	if med2 != 2 {
-		t.Errorf("Expected median of 2 but got %v", med2)
+	// 2.5 rounds to 3 (half away from zero), not truncated to 2
+	if med2 != 3 {
+		t.Errorf("Expected median of 3 but got %v", med2)
+	}
+}
+
+func TestInt64MedRoundsMidpoint(t *testing.T) {
+	cases := []struct {
+		name string
+		in   []int64
+		want int64
+	}{
+		{"two nodes, odd sum (IDR-USD 5442/5443)", []int64{5442, 5443}, 5443},
+		{"two nodes, even sum", []int64{5442, 5444}, 5443},
+		{"two nodes, equal", []int64{109630000, 109630000}, 109630000},
+		{"even count, odd middle sum", []int64{10, 1, 4, 3}, 4}, // middle 3,4 → 3.5 → 4
+		{"even count, exact", []int64{1, 2, 4, 5}, 3},
+		{"negative half away from zero", []int64{-3, -2}, -3},
+		{"one value", []int64{7}, 7},
+	}
+	for _, tc := range cases {
+		got, err := calculator.GetInt64Med(tc.in)
+		if err != nil {
+			t.Fatalf("%s: unexpected error %v", tc.name, err)
+		}
+		if got != tc.want {
+			t.Errorf("%s: GetInt64Med(%v) = %d, want %d", tc.name, tc.in, got, tc.want)
+		}
 	}
 }
 
