@@ -26,13 +26,15 @@ func (w Windows) ReadyAt() time.Time { return w.Deploy.Add(minAfter) }
 
 func (w Windows) TooEarly() bool { return w.Now.Before(w.ReadyAt()) }
 
-// CounterStart is where the "after deploy" counters start: deploy+60s, or
-// maxCounterWindow before now when the deploy is older than that.
+// CounterStart is where the "after deploy" counters start: 60 s after the
+// earliest rollout start (so jobs restarted earlier in the rollout are
+// covered), or maxCounterWindow before now when that is older.
 func (w Windows) CounterStart() time.Time {
-	if c := w.Now.Add(-maxCounterWindow); c.After(w.AfterStart) {
+	start := w.Earliest.Add(settle)
+	if c := w.Now.Add(-maxCounterWindow); c.After(start) {
 		return c
 	}
-	return w.AfterStart
+	return start
 }
 
 // CounterDur is the length of [CounterStart, now] as a PromQL range.
@@ -132,12 +134,19 @@ func (c collector) windows(ctx context.Context, now time.Time) (Windows, error) 
 	return computeWindows(starts, now)
 }
 
+// JobStarts counts the process starts of one job in the rollout window.
+type JobStarts struct {
+	Born, Changed, MaxPerSeries, Replicas float64
+}
+
 // Common is collected for every scraped service.
 type Common struct {
 	Versions map[string][]string // job -> distinct build versions
-	// StartCount is the number of process starts per job since rolloutSlack
-	// before the deploy: births of new series plus value changes of old ones.
-	StartCount map[string]float64
+	// Starts per job since rolloutSlack before the deploy. A start is the birth
+	// of a new series (new pod) or a value change of an existing one
+	// (restart in place). Replicas is the number of series now; MaxPerSeries
+	// the most starts of any single series.
+	Starts     map[string]JobStarts
 	AlertsNow  []map[string]string
 	AlertsBase []map[string]string
 }
@@ -169,9 +178,19 @@ func (c collector) common(ctx context.Context, w Windows) (Common, error) {
 	if err != nil {
 		return out, err
 	}
-	out.StartCount = map[string]float64{}
+	perSeries, err := c.byLabel(ctx, "starts_max_series", "job",
+		fmt.Sprintf(`max by (job) ((min_over_time(process_start_time_seconds{%[1]s}[%[2]s]) >= bool %[3]s) + changes(process_start_time_seconds{%[1]s}[%[2]s]))`, c.sel(), rng, promTime(ws)), w.Now)
+	if err != nil {
+		return out, err
+	}
+	replicas, err := c.byLabel(ctx, "replicas", "job",
+		fmt.Sprintf(`count by (job) (process_start_time_seconds{%s})`, c.sel()), w.Now)
+	if err != nil {
+		return out, err
+	}
+	out.Starts = map[string]JobStarts{}
 	for _, job := range c.opts.Jobs {
-		out.StartCount[job] = born[job] + changed[job]
+		out.Starts[job] = JobStarts{Born: born[job], Changed: changed[job], MaxPerSeries: perSeries[job], Replicas: replicas[job]}
 	}
 
 	const alerts = `ALERTS{alertstate="firing",alertname=~"Orakl.*"}`
@@ -247,7 +266,7 @@ func (c collector) node(ctx context.Context, w Windows) (NodeData, error) {
 		{&d.LeaderChanges, "raft_leader_changes", "job", fmt.Sprintf(`sum by (job) (increase(orakl_node_raft_leader_change_silence_seconds_count{%s}[%s]))`, sel, after), w.Now},
 		{&d.SignerFailures, "signer_rotation_failures", "job", fmt.Sprintf(`sum by (job) (increase(orakl_node_signer_rotation_failures_total{%s}[%s]))`, sel, after), w.Now},
 		{&d.CPUThrottle, "cpu_throttle", "pod", fmt.Sprintf(
-			`sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{container="orakl-node"}[%[1]s])) / sum by (pod) (rate(container_cpu_cfs_periods_total{container="orakl-node"}[%[1]s]))`, cmp), w.Now},
+			`sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{namespace="orakl",container="orakl-node"}[%[1]s])) / sum by (pod) (rate(container_cpu_cfs_periods_total{namespace="orakl",container="orakl-node"}[%[1]s]))`, cmp), w.Now},
 	} {
 		if *x.dst, err = c.byLabel(ctx, x.key, x.label, x.expr, x.at); err != nil {
 			return d, err

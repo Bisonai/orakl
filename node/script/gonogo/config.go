@@ -27,6 +27,9 @@ const (
 	sentinelPollAge = 120.0 // seconds
 	intervalDropMax = 0.10
 	cpuThrottleMax  = 0.10
+	// minElectionsWarn keeps a single election after a quiet baseline from
+	// counting as a doubled rate.
+	minElectionsWarn = 3.0
 )
 
 type netDefaults struct {

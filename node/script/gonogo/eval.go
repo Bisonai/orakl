@@ -76,15 +76,19 @@ func checkVersion(jobs []string, versions map[string][]string, want string) Chec
 	return r
 }
 
-func checkRestarts(jobs []string, w Windows, starts map[string]float64) CheckResult {
+// checkRestarts fails when a replica started more than once in the rollout
+// window: a process restarted in place, or more new pods appeared than the
+// job has replicas now (a replacement pod).
+func checkRestarts(jobs []string, w Windows, starts map[string]JobStarts) CheckResult {
 	r := CheckResult{Name: "restarts", Status: Pass}
 	var parts []string
 	for _, job := range jobs {
-		n := starts[job]
+		s := starts[job]
+		n := s.Born + s.Changed
 		parts = append(parts, fmt.Sprintf("%s=%g", job, n))
-		if n > 1 {
+		if s.MaxPerSeries > 1 || s.Born > s.Replicas {
 			r.Status = Fail
-			r.Details = append(r.Details, fmt.Sprintf("%s started %g times since %s (crash loop or repeated rollout)", job, n, fmtTime(w.Deploy.Add(-rolloutSlack))))
+			r.Details = append(r.Details, fmt.Sprintf("%s: %g starts for %g replica(s) since %s (crash loop or repeated rollout)", job, n, s.Replicas, fmtTime(w.Deploy.Add(-rolloutSlack))))
 		}
 	}
 	r.Summary = "starts since deploy-10m: " + strings.Join(parts, ", ")
@@ -149,8 +153,8 @@ func checkFeedUpdates(d NodeData, quiet map[string]bool) CheckResult {
 	}
 	regressed, quietStopped := classifyStopped(d.UpdatesBefore, d.UpdatesAfter, d.Interval, quiet)
 	updating := 0
-	for _, v := range d.UpdatesAfter {
-		if v > 0 {
+	for f := range d.UpdatesBefore {
+		if d.UpdatesAfter[f] > 0 {
 			updating++
 		}
 	}
@@ -275,7 +279,7 @@ func checkRaft(leaderChanges map[string]float64, electionsBefore, electionsAfter
 		r.Status = Warn
 		r.Details = append(r.Details, "leader changes by job: "+kv(leaderChanges))
 	}
-	if electionsAfter > 2*electionsBefore {
+	if electionsAfter > 2*electionsBefore && electionsAfter >= minElectionsWarn {
 		r.Status = Warn
 		r.Details = append(r.Details, "election rate more than doubled")
 	}
@@ -298,7 +302,11 @@ func checkSigner(failures map[string]float64) CheckResult {
 func checkDAL(missing float64, ok bool, level Status) CheckResult {
 	r := CheckResult{Name: "DAL", Status: Pass}
 	if !ok {
-		return CheckResult{Name: r.Name, Status: NA, Summary: "no orakl_dal_check_rest_missing_feeds series"}
+		st := NA
+		if level == Fail {
+			st = Fail // a DAL deploy must keep its own check metric
+		}
+		return CheckResult{Name: r.Name, Status: st, Summary: "no orakl_dal_check_rest_missing_feeds series"}
 	}
 	r.Summary = fmt.Sprintf("missing feeds: %s", num(missing))
 	if missing > 0 {
@@ -406,7 +414,7 @@ func evaluateNode(o options, w Windows, d NodeData) []CheckResult {
 	quiet := quietFeeds(allFeeds(d.UpdatesBefore, d.UpdatesAfter, d.OnchainAgeBefore, d.OnchainAgeNow), d.LocalAggAge)
 	return []CheckResult{
 		checkVersion(o.Jobs, d.Versions, o.Version),
-		checkRestarts(o.Jobs, w, d.StartCount),
+		checkRestarts(o.Jobs, w, d.Starts),
 		checkFeedUpdates(d, quiet),
 		checkIntervalTotals(d, quiet),
 		checkFreshOnchain(d, quiet),
@@ -432,8 +440,9 @@ func checkHTTPVersion(src string, got string, err error, want string) CheckResul
 			r.Summary += "; --version not verified"
 		}
 	case err != nil:
-		r.Status = Fail
-		r.Summary = src + ": " + err.Error()
+		// Unreachable from this machine is not a deploy failure.
+		r.Status = Warn
+		r.Summary = src + ": " + err.Error() + " (not verified)"
 	default:
 		r.Summary = src + " → " + got
 		if want != "" && !versionMatches(got, want) {
@@ -482,7 +491,7 @@ func evaluateService(o options, w Windows, d ServiceData) []CheckResult {
 			Summary: fmt.Sprintf("%s is not scraped on %s: version/restarts/signal not checked", o.Service, o.Net)})
 		return out
 	}
-	out = append(out, checkVersion(o.Jobs, d.Versions, o.Version), checkRestarts(o.Jobs, w, d.StartCount))
+	out = append(out, checkVersion(o.Jobs, d.Versions, o.Version), checkRestarts(o.Jobs, w, d.Starts))
 	switch o.Service {
 	case "dal":
 		out = append(out, checkDAL(d.DALMissing, d.DALMissingOK, Fail))

@@ -169,14 +169,15 @@ func TestTooEarly(t *testing.T) {
 
 func TestRestartInWindow(t *testing.T) {
 	code, r := replay(t, "mainnet_node", nil, func(key string, v Vector) Vector {
-		if key == "starts_changed" {
+		switch key {
+		case "starts_changed", "starts_max_series":
 			// One more start of the same series after the rollout one.
 			v = setValue(v, "job", "orakl-node-kf", byLabel(v, "job")["orakl-node-kf"]+1)
 		}
 		return v
 	})
 	c := check(t, r, "restarts")
-	if c.Status != Fail || code != 1 || !strings.Contains(strings.Join(c.Details, " "), "orakl-node-kf started 2 times") {
+	if c.Status != Fail || code != 1 || !strings.Contains(strings.Join(c.Details, " "), "orakl-node-kf: 2 starts for 1 replica(s)") {
 		t.Fatalf("second start must fail: exit %d %+v", code, c)
 	}
 }
@@ -316,7 +317,7 @@ func TestUnscrapedService(t *testing.T) {
 }
 
 func TestHTTPVersionError(t *testing.T) {
-	if c := checkHTTPVersion("https://x/version", "", errors.New("HTTP 502"), ""); c.Status != Fail {
+	if c := checkHTTPVersion("https://x/version", "", errors.New("HTTP 502"), ""); c.Status != Warn {
 		t.Fatalf("unreachable /version must fail: %+v", c)
 	}
 }
@@ -483,5 +484,35 @@ func TestCounterWindowCapped(t *testing.T) {
 func TestCPUAllNaN(t *testing.T) {
 	if c := checkCPU(map[string]float64{"p": math.NaN()}); c.Status != NA {
 		t.Fatalf("all-NaN throttling must be n/a: %+v", c)
+	}
+}
+
+func TestRestartsReplicas(t *testing.T) {
+	w := Windows{Deploy: time.Unix(1_800_000_000, 0)}
+	rollout := map[string]JobStarts{"dal": {Born: 2, MaxPerSeries: 1, Replicas: 2}}
+	if c := checkRestarts([]string{"dal"}, w, rollout); c.Status != Pass {
+		t.Fatalf("one rollout of 2 replicas is not a restart: %+v", c)
+	}
+	replaced := map[string]JobStarts{"dal": {Born: 3, MaxPerSeries: 1, Replicas: 2}}
+	if c := checkRestarts([]string{"dal"}, w, replaced); c.Status != Fail {
+		t.Fatalf("a replacement pod must fail: %+v", c)
+	}
+}
+
+func TestDALMissingSeries(t *testing.T) {
+	if c := checkDAL(0, false, Fail); c.Status != Fail {
+		t.Fatalf("DAL deploy without its check metric must fail: %+v", c)
+	}
+	if c := checkDAL(0, false, Warn); c.Status != NA {
+		t.Fatalf("node deploy: n/a: %+v", c)
+	}
+}
+
+func TestRaftSingleElection(t *testing.T) {
+	if c := checkRaft(nil, 0, 1); c.Status != Pass {
+		t.Fatalf("one election after none is not a doubled rate: %+v", c)
+	}
+	if c := checkRaft(nil, 2, 10); c.Status != Warn {
+		t.Fatalf("2 -> 10 must warn: %+v", c)
 	}
 }
