@@ -27,7 +27,8 @@ boot-api exports no metrics: only its `/version` is checked, and on mainnet it
 has no endpoint reachable from here (`N/A`).
 
 Other flags: `--json` (report for agents), `--wait` (sleep until the after
-window is usable instead of exiting 2), `--context`, `--jobs`, `--prom-proxy`
+window is usable instead of exiting 2; a target that is still restarting
+after 3 waits fails), `--context`, `--jobs`, `--prom-proxy`
 (override the defaults below), `--record <dir>` (also save every Prometheus
 response, used to record the test fixtures in `testdata/`).
 
@@ -51,7 +52,7 @@ Times are printed in the local time zone (`TZ=Asia/Seoul` for KST).
 |---|---|
 | 0 | pass, warnings allowed |
 | 1 | at least one FAIL |
-| 2 | too early (rerun at the printed time or use `--wait`) or tool error (kubectl, Prometheus) |
+| 2 | too early (rerun at the printed time or use `--wait`), tool error (kubectl, Prometheus), or nothing could be checked (all N/A) |
 
 ## How it works
 
@@ -91,7 +92,7 @@ HTTP GETs of `/version` endpoints. Nothing is ever changed.
 | DAL | (`--service dal`) missing feeds > 0 or metric missing | missing feeds > 0 |
 | alerts | an `Orakl*` alert firing now that was not firing before (pod/instance labels ignored) | (`--service`) new alerts of other jobs |
 | CPU | | throttled periods > 10 % (namespace `orakl`, container `orakl-node`); N/A without cAdvisor data |
-| http version | `/version` != `--version` | `/version` unreachable |
+| http version | `/version` != `--version`; unreachable when it is the only version source and `--version` is given | `/version` unreachable |
 
 ## Tests
 

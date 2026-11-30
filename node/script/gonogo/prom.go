@@ -144,8 +144,9 @@ func promTime(t time.Time) string {
 	return strconv.FormatFloat(float64(t.UnixMilli())/1000, 'f', 3, 64)
 }
 
-// recordedLabelsDropped lists labels that carry internal addresses or pod names; the
-// checks only use job, name, binary, version, reason and alert labels.
+// recordedLabelsDropped lists labels that carry internal addresses or pod
+// names; they are dropped from recorded fixtures (pod is replaced by a
+// placeholder, since the CPU check keys on it) and ignored in alert identity.
 var recordedLabelsDropped = map[string]bool{"instance": true, "pod": true, "endpoint": true, "host": true}
 
 // writeFixture stores a query result in Prometheus response format, one
@@ -157,12 +158,19 @@ func writeFixture(dir, key string, vec Vector) error {
 	}
 	var buf bytes.Buffer
 	buf.WriteString(`{"status":"success","data":{"resultType":"vector","result":[`)
+	pods := map[string]string{}
 	for i, s := range vec {
 		m := map[string]string{}
 		for k, v := range s.Labels {
 			if !recordedLabelsDropped[k] {
 				m[k] = v
 			}
+		}
+		if p, ok := s.Labels["pod"]; ok {
+			if pods[p] == "" {
+				pods[p] = fmt.Sprintf("pod-%d", len(pods))
+			}
+			m["pod"] = pods[p]
 		}
 		b, err := json.Marshal(series{Metric: m, Value: [2]any{0, strconv.FormatFloat(s.Value, 'f', -1, 64)}})
 		if err != nil {
@@ -192,6 +200,9 @@ type fixtureMeta struct {
 func writeMeta(dir string, m fixtureMeta) error {
 	b, err := json.MarshalIndent(m, "", " ")
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, "meta.json"), append(b, '\n'), 0o644)

@@ -77,7 +77,7 @@ func run(ctx context.Context, o options, d deps, stdout, stderr io.Writer) int {
 	scraped := len(o.Jobs) > 0
 
 	var w Windows
-	for scraped {
+	for waits := 0; scraped; waits++ {
 		var err error
 		w, err = c.windows(ctx, r.Now)
 		if err != nil {
@@ -92,6 +92,11 @@ func run(ctx context.Context, o options, d deps, stdout, stderr io.Writer) int {
 		if !o.Wait {
 			r.Result, r.Exit = "TOO_EARLY", 2
 			return emit(stdout, o, r)
+		}
+		if waits >= maxWaits {
+			// Each restart moved the deploy forward again: a crash loop.
+			return finish(stdout, o, r, []CheckResult{{Name: "restarts", Status: Fail,
+				Summary: fmt.Sprintf("still restarting after %d waits; latest start %s", waits, fmtTime(w.Deploy))}}, nil)
 		}
 		fmt.Fprintf(stderr, "gonogo: too early, waiting until %s\n", fmtTime(ready))
 		if err := d.Sleep(ctx, ready.Sub(r.Now)+5*time.Second); err != nil {
@@ -121,9 +126,9 @@ func run(ctx context.Context, o options, d deps, stdout, stderr io.Writer) int {
 		// the build_info version row.
 		if src, ok := services[o.Service].Version[o.Net]; ok {
 			got, err := d.Versions.Fetch(ctx, src)
-			checks = append(checks, checkHTTPVersion(src.String(), got, err, o.Version))
+			checks = append(checks, checkHTTPVersion(src.String(), got, err, o.Version, !scraped))
 		} else if !scraped {
-			checks = append(checks, checkHTTPVersion("", "", nil, o.Version))
+			checks = append(checks, checkHTTPVersion("", "", nil, o.Version, true))
 		}
 	}
 	return finish(stdout, o, r, checks, nil)
@@ -136,10 +141,23 @@ func finish(out io.Writer, o options, r Report, checks []CheckResult, err error)
 	}
 	r.Checks = checks
 	r.Result = string(worst(checks))
-	if r.Result == string(Fail) {
+	switch {
+	case r.Result == string(Fail):
 		r.Exit = 1
+	case allNA(checks):
+		// Nothing could be checked: not a go.
+		r.Result, r.Exit = string(NA), 2
 	}
 	return emit(out, o, r)
+}
+
+func allNA(checks []CheckResult) bool {
+	for _, c := range checks {
+		if c.Status != NA {
+			return false
+		}
+	}
+	return true
 }
 
 func emit(out io.Writer, o options, r Report) int {

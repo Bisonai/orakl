@@ -43,28 +43,36 @@ func (w Windows) CounterDur() string { return promDur(w.Now.Sub(w.CounterStart()
 // computeWindows derives the windows from the latest process start per job.
 // The before window ends 60 s before the earliest start of the rollout, so no
 // increase() spans a restart even when targets restart minutes apart.
-func computeWindows(starts map[string]float64, now time.Time) (Windows, error) {
-	if len(starts) == 0 {
-		return Windows{}, fmt.Errorf("no process_start_time_seconds series for the target jobs")
-	}
+// starts holds every current series' start per job (one per replica); the
+// earliest replica start within rolloutSlack of the deploy bounds the before
+// window, so a replica rolled first is not counted as "before".
+func computeWindows(starts map[string][]float64, now time.Time) (Windows, error) {
 	w := Windows{Now: now, Starts: map[string]time.Time{}}
-	for job, s := range starts {
-		t := unixTime(s)
-		w.Starts[job] = t
-		if t.After(w.Deploy) {
-			w.Deploy = t
+	for job, ss := range starts {
+		for _, s := range ss {
+			t := unixTime(s)
+			if t.After(w.Starts[job]) {
+				w.Starts[job] = t
+			}
+			if t.After(w.Deploy) {
+				w.Deploy = t
+			}
 		}
+	}
+	if len(w.Starts) == 0 {
+		return Windows{}, fmt.Errorf("no process_start_time_seconds series for the target jobs")
 	}
 	w.Earliest = w.Deploy
 	for _, job := range sortedKeys(w.Starts) {
-		t := w.Starts[job]
-		if w.Deploy.Sub(t) <= rolloutSlack {
-			w.Rollout = append(w.Rollout, job)
-			if t.Before(w.Earliest) {
+		if w.Deploy.Sub(w.Starts[job]) > rolloutSlack {
+			w.Stale = append(w.Stale, job)
+			continue
+		}
+		w.Rollout = append(w.Rollout, job)
+		for _, s := range starts[job] {
+			if t := unixTime(s); w.Deploy.Sub(t) <= rolloutSlack && t.Before(w.Earliest) {
 				w.Earliest = t
 			}
-		} else {
-			w.Stale = append(w.Stale, job)
 		}
 	}
 	w.AfterStart = w.Deploy.Add(settle)
@@ -124,12 +132,15 @@ func (c collector) scalar(ctx context.Context, key, promql string, at time.Time)
 
 func (c collector) sel() string { return jobMatcher(c.opts.Jobs) }
 
-// windows reads the latest start per job at now.
+// windows reads the start of every current target series at now.
 func (c collector) windows(ctx context.Context, now time.Time) (Windows, error) {
-	starts, err := c.byLabel(ctx, "start_times", "job",
-		fmt.Sprintf(`max by (job) (process_start_time_seconds{%s})`, c.sel()), now)
+	v, err := c.vec(ctx, "start_times", fmt.Sprintf(`process_start_time_seconds{%s}`, c.sel()), now)
 	if err != nil {
 		return Windows{}, err
+	}
+	starts := map[string][]float64{}
+	for _, s := range v {
+		starts[s.Labels["job"]] = append(starts[s.Labels["job"]], s.Value)
 	}
 	return computeWindows(starts, now)
 }

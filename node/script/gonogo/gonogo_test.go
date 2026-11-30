@@ -317,17 +317,20 @@ func TestUnscrapedService(t *testing.T) {
 }
 
 func TestHTTPVersionError(t *testing.T) {
-	if c := checkHTTPVersion("https://x/version", "", errors.New("HTTP 502"), ""); c.Status != Warn {
-		t.Fatalf("unreachable /version must fail: %+v", c)
+	if c := checkHTTPVersion("https://x/version", "", errors.New("HTTP 502"), "", false); c.Status != Warn {
+		t.Fatalf("unreachable /version must warn: %+v", c)
+	}
+	if c := checkHTTPVersion("https://x/version", "", errors.New("HTTP 503"), "v1", true); c.Status != Fail {
+		t.Fatalf("unreachable only version source with --version must fail: %+v", c)
 	}
 }
 
 func TestComputeWindows(t *testing.T) {
 	base := float64(1_800_000_000)
-	w, err := computeWindows(map[string]float64{
-		"a":   base,
-		"b":   base + 90,      // same rollout, 90 s later
-		"old": base - 86400*3, // not restarted
+	w, err := computeWindows(map[string][]float64{
+		"a":   {base + 30, base}, // two replicas: earliest bounds the before window
+		"b":   {base + 90},       // same rollout, 90 s later
+		"old": {base - 86400*3},  // not restarted
 	}, time.Unix(int64(base)+3600, 0))
 	if err != nil {
 		t.Fatal(err)
@@ -468,7 +471,7 @@ func TestLongIntervalFeedNotStopped(t *testing.T) {
 }
 
 func TestCounterWindowCapped(t *testing.T) {
-	w, err := computeWindows(map[string]float64{"a": 1_800_000_000}, time.Unix(1_800_000_000+86400, 0))
+	w, err := computeWindows(map[string][]float64{"a": {1_800_000_000}}, time.Unix(1_800_000_000+86400, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,5 +517,52 @@ func TestRaftSingleElection(t *testing.T) {
 	}
 	if c := checkRaft(nil, 2, 10); c.Status != Warn {
 		t.Fatalf("2 -> 10 must warn: %+v", c)
+	}
+}
+
+func TestWaitCrashLoopFails(t *testing.T) {
+	dir := filepath.Join("testdata", "kairos_node")
+	meta := loadMeta(t, dir)
+	o := options{Net: "kairos", Service: "node", JSON: true, Wait: true}
+	if err := o.validate(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(meta.Now, 0)
+	d := deps{
+		// Every start query sees a start one minute ago: it keeps restarting.
+		Querier: fixtureQuerier{t: t, dir: dir, mutate: func(key string, v Vector) Vector {
+			if key == "start_times" {
+				v = setValue(v, "job", "orakl-node", float64(now.Unix()-60))
+			}
+			return v
+		}},
+		Now:   func() time.Time { return now },
+		Sleep: func(_ context.Context, dur time.Duration) error { now = now.Add(dur); return nil },
+	}
+	var out bytes.Buffer
+	if code := run(context.Background(), o, d, &out, &bytes.Buffer{}); code != 1 {
+		t.Fatalf("crash loop under --wait must fail, got exit %d: %s", code, out.String())
+	}
+}
+
+func TestAllNAExit2(t *testing.T) {
+	o := options{Net: "mainnet", Service: "boot-api", JSON: true}
+	if err := o.validate(); err != nil {
+		t.Fatal(err)
+	}
+	d := deps{Querier: fixtureQuerier{t: t, dir: "does-not-exist"}, Versions: stubVersions{}, Now: time.Now}
+	if code := run(context.Background(), o, d, &bytes.Buffer{}, &bytes.Buffer{}); code != 2 {
+		t.Fatalf("nothing checked must exit 2, got %d", code)
+	}
+}
+
+func TestIntervalTotalsSkipSlowFeeds(t *testing.T) {
+	d := NodeData{
+		UpdatesBefore: map[string]float64{"slow": 1},
+		UpdatesAfter:  map[string]float64{"slow": 0},
+		Interval:      map[string]float64{"slow": 600},
+	}
+	if c := checkIntervalTotals(d, nil); c.Status != Pass {
+		t.Fatalf("600 s feeds are not compared over 5 min: %+v", c)
 	}
 }

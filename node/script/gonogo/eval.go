@@ -178,6 +178,9 @@ func checkIntervalTotals(d NodeData, quiet map[string]bool) CheckResult {
 		if quiet[f] {
 			continue
 		}
+		if iv, ok := d.Interval[f]; ok && iv >= compareWindow.Seconds() {
+			continue // too slow for a 5-min comparison, as in classifyStopped
+		}
 		key := "unknown"
 		if iv, ok := d.Interval[f]; ok {
 			key = fmt.Sprintf("%gs", iv)
@@ -429,7 +432,9 @@ func evaluateNode(o options, w Windows, d NodeData) []CheckResult {
 
 // checkHTTPVersion compares the version served by the service's /version
 // endpoint; src is empty when no endpoint is reachable from here.
-func checkHTTPVersion(src string, got string, err error, want string) CheckResult {
+// only is true when /version is the service's only version source; then an
+// unreachable endpoint with --version given fails instead of warning.
+func checkHTTPVersion(src string, got string, err error, want string, only bool) CheckResult {
 	r := CheckResult{Name: "http version", Status: Pass}
 	switch {
 	case src == "":
@@ -440,8 +445,12 @@ func checkHTTPVersion(src string, got string, err error, want string) CheckResul
 			r.Summary += "; --version not verified"
 		}
 	case err != nil:
-		// Unreachable from this machine is not a deploy failure.
+		// Unreachable from this machine is not by itself a deploy failure,
+		// unless it is the only way to verify --version.
 		r.Status = Warn
+		if only && want != "" {
+			r.Status = Fail
+		}
 		r.Summary = src + ": " + err.Error() + " (not verified)"
 	default:
 		r.Summary = src + " → " + got
