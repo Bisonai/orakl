@@ -12,6 +12,7 @@ import (
 	"github.com/kaiachain/kaia/blockchain/types"
 	"github.com/kaiachain/kaia/common"
 	"github.com/kaiachain/kaia/crypto"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -134,7 +135,7 @@ func TestApplyConfigsResolvesAndSeeds(t *testing.T) {
 
 	assert.Len(t, r.byAddress, 2)
 	assert.Equal(t, "TEST-BTC", r.byAddress[btc].name)
-	assert.Equal(t, 7e12, testutil.ToFloat64(answerGauge.WithLabelValues("TEST-BTC")))
+	assert.Equal(t, 7e12, answerValue(t, "TEST-BTC"))
 	assert.Equal(t, 1_699_999_990.0, testutil.ToFloat64(updatedGauge.WithLabelValues("TEST-BTC")))
 	assert.Equal(t, 15.0, testutil.ToFloat64(expectedIntervalGauge.WithLabelValues("TEST-BTC")))
 	assert.Equal(t, 2.0, testutil.ToFloat64(feedsGauge))
@@ -161,10 +162,10 @@ func TestPollAppliesLogsInOrder(t *testing.T) {
 
 	assert.Equal(t, uint64(101), fc.lastQuery.FromBlock.Uint64())
 	assert.Equal(t, uint64(110), fc.lastQuery.ToBlock.Uint64())
-	assert.Equal(t, 7.1e12, testutil.ToFloat64(answerGauge.WithLabelValues("TEST-BTC")), "latest block wins")
+	assert.Equal(t, 7.1e12, answerValue(t, "TEST-BTC"), "latest block wins")
 	assert.Equal(t, float64(1_700_000_000+108), testutil.ToFloat64(updatedGauge.WithLabelValues("TEST-BTC")))
 	assert.Equal(t, before+2, testutil.ToFloat64(updatesCounter.WithLabelValues("TEST-BTC")))
-	assert.Equal(t, -1.0, testutil.ToFloat64(answerGauge.WithLabelValues("TEST-ETH")))
+	assert.Equal(t, -1.0, answerValue(t, "TEST-ETH"))
 	assert.Equal(t, uint64(110), r.lastBlock)
 }
 
@@ -203,7 +204,7 @@ func TestApplyConfigsDropsRemovedFeeds(t *testing.T) {
 	require.NoError(t, r.ApplyConfigs(ctx, []Config{{Name: "TEST-BTC", SubmitInterval: ms(15000)}}))
 
 	assert.Len(t, r.byAddress, 1)
-	assert.Equal(t, 1, testutil.CollectAndCount(answerGauge, "orakl_onchain_answer"), "only TEST-BTC left, TEST-ETH series removed")
+	assert.Equal(t, 1, testutil.CollectAndCount(answers, "orakl_onchain_answer"), "only TEST-BTC left, TEST-ETH series removed")
 }
 
 // hangingClient blocks its first BlockNumber call until ctx is done.
@@ -269,5 +270,52 @@ func TestPollReadsHeadersOfAllLogBlocks(t *testing.T) {
 	fc.head = 120
 	require.NoError(t, r.Poll(context.Background()))
 	assert.Equal(t, float64(1_700_000_120), testutil.ToFloat64(updatedGauge.WithLabelValues("TEST-BTC")))
-	assert.Equal(t, float64(20), testutil.ToFloat64(answerGauge.WithLabelValues("TEST-ETH")))
+	assert.Equal(t, float64(20), answerValue(t, "TEST-ETH"))
+}
+
+func answerValue(t *testing.T, name string) float64 {
+	t.Helper()
+	got, ok := answers.get(name)
+	require.True(t, ok, "no answer for %s", name)
+	return got.value
+}
+
+func TestAnswerSampleTimestampIsOnchainTime(t *testing.T) {
+	r, fc, btc, _ := setup(t)
+	ctx := context.Background()
+	require.NoError(t, r.ApplyConfigs(ctx, []Config{{Name: "TEST-BTC", SubmitInterval: ms(15000)}}))
+
+	// seeded from latestRoundData: timestamp = its updatedAt
+	assertAnswerTimestamp(t, "TEST-BTC", 7e12, 1_699_999_990)
+
+	// event at block 105 (block time 1_700_000_105) replaces it
+	require.NoError(t, r.Poll(ctx))
+	fc.head = 110
+	fc.logs = []types.Log{updateLog(btc, 105, 0, big.NewInt(7_050_000_000_000))}
+	require.NoError(t, r.Poll(ctx))
+	assertAnswerTimestamp(t, "TEST-BTC", 7.05e12, 1_700_000_105)
+
+	// an older update never overwrites a newer one (no out-of-order samples)
+	answers.set("TEST-BTC", 1, 1_700_000_000)
+	assertAnswerTimestamp(t, "TEST-BTC", 7.05e12, 1_700_000_105)
+	// unknown time ignored
+	answers.set("TEST-BTC", 2, 0)
+	assertAnswerTimestamp(t, "TEST-BTC", 7.05e12, 1_700_000_105)
+}
+
+func assertAnswerTimestamp(t *testing.T, name string, value float64, updatedAt int64) {
+	t.Helper()
+	reg := prometheus.NewRegistry()
+	c := newAnswerCollector()
+	got, ok := answers.get(name)
+	require.True(t, ok)
+	c.set(name, got.value, got.updatedAt)
+	reg.MustRegister(c)
+	mfs, err := reg.Gather()
+	require.NoError(t, err)
+	require.Len(t, mfs, 1)
+	require.Len(t, mfs[0].Metric, 1)
+	m := mfs[0].Metric[0]
+	assert.Equal(t, value, m.GetGauge().GetValue())
+	assert.Equal(t, updatedAt*1000, m.GetTimestampMs(), "sample timestamp = on-chain update time (ms)")
 }

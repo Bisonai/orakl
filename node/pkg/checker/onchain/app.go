@@ -283,7 +283,7 @@ func (r *Reader) seed(ctx context.Context, f feed) error {
 	if updatedAt.Sign() == 0 {
 		return nil // never updated
 	}
-	answerGauge.WithLabelValues(f.name).Set(bigToFloat(answer))
+	answers.set(f.name, bigToFloat(answer), updatedAt.Int64())
 	updatedGauge.WithLabelValues(f.name).Set(float64(updatedAt.Int64()))
 	return nil
 }
@@ -407,7 +407,7 @@ func (r *Reader) processLogs(logs []types.Log, times map[uint64]int64) {
 		if !ok {
 			continue
 		}
-		answerGauge.WithLabelValues(f.name).Set(bigToFloat(decodeAnswer(l.Topics[1])))
+		answers.set(f.name, bigToFloat(decodeAnswer(l.Topics[1])), times[l.BlockNumber])
 		updatedGauge.WithLabelValues(f.name).Set(float64(times[l.BlockNumber]))
 		updatesCounter.WithLabelValues(f.name).Inc()
 	}

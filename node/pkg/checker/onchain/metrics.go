@@ -5,10 +5,9 @@ import "github.com/prometheus/client_golang/prometheus"
 var (
 	// Raw on-chain answer (no decimals applied), same scale as
 	// orakl_node_global_aggregate_value so the two can be compared directly.
-	answerGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "orakl_onchain_answer",
-		Help: "Latest on-chain feed answer (raw integer, decimals not applied).",
-	}, []string{"name"})
+	// Exported with the on-chain update time as the sample timestamp (see
+	// answerCollector), so graphs place each value at its on-chain time.
+	answers      = newAnswerCollector()
 	updatedGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "orakl_onchain_updated_timestamp_seconds",
 		Help: "Block timestamp of the latest on-chain feed update.",
@@ -40,12 +39,12 @@ var (
 )
 
 func init() {
-	prometheus.MustRegister(answerGauge, updatedGauge, updatesCounter, expectedIntervalGauge,
+	prometheus.MustRegister(answers, updatedGauge, updatesCounter, expectedIntervalGauge,
 		feedsGauge, lastBlockGauge, lastPollSuccessGauge, rpcErrorsCounter)
 }
 
 func deleteFeedMetrics(name string) {
-	answerGauge.DeleteLabelValues(name)
+	answers.delete(name)
 	updatedGauge.DeleteLabelValues(name)
 	updatesCounter.DeleteLabelValues(name)
 	expectedIntervalGauge.DeleteLabelValues(name)
