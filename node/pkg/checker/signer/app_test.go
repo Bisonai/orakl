@@ -181,7 +181,7 @@ func TestCheckEmptySignerListExportsZero(t *testing.T) {
 func TestStartSurvivesReadErrorAndStopsOnCancel(t *testing.T) {
 	t.Setenv("JSON_RPC_URL", "http://localhost:0")
 	t.Setenv("SUBMISSION_PROXY_CONTRACT", "0x0")
-	t.Setenv("SIGNER_CHECK_INTERVAL", "1h")
+	t.Setenv("SIGNER_CHECK_INTERVAL", "2h")
 	stubSeams(t,
 		func(context.Context, string, string) ([]string, error) {
 			return nil, errors.New("dial failed")
@@ -201,6 +201,9 @@ func TestStartSurvivesReadErrorAndStopsOnCancel(t *testing.T) {
 	if d != 1 {
 		t.Fatalf("expected startup check error, got %v", d)
 	}
+	if signerCheckInterval != 2*time.Hour {
+		t.Fatalf("override ignored: got %s, want 2h", signerCheckInterval)
+	}
 }
 
 func TestSetUpNonPositiveIntervalUsesDefault(t *testing.T) {
@@ -211,8 +214,28 @@ func TestSetUpNonPositiveIntervalUsesDefault(t *testing.T) {
 		if err := setUp(context.Background()); err != nil {
 			t.Fatalf("setUp(%s): %v", v, err)
 		}
-		if signerCheckInterval != DEFAULT_SIGNER_CHECK_INTERVAL_HOUR*time.Hour {
+		if signerCheckInterval != defaultSignerCheckInterval {
 			t.Fatalf("interval %s: got %s, want default", v, signerCheckInterval)
+		}
+	}
+}
+
+func TestParseSignerCheckInterval(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want time.Duration
+	}{
+		{"", defaultSignerCheckInterval},
+		{"30m", 30 * time.Minute},
+		{"24h", 24 * time.Hour},
+		{"bogus", defaultSignerCheckInterval},
+		{"1", defaultSignerCheckInterval},
+		{"0s", defaultSignerCheckInterval},
+		{"-1h", defaultSignerCheckInterval},
+	}
+	for _, c := range cases {
+		if got := parseSignerCheckInterval(c.raw); got != c.want {
+			t.Errorf("parseSignerCheckInterval(%q) = %s, want %s", c.raw, got, c.want)
 		}
 	}
 }

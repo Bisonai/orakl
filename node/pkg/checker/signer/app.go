@@ -20,7 +20,9 @@ var signerCheckInterval time.Duration
 var jsonRpcUrl string
 var submissionProxyContractAddr string
 
-const DEFAULT_SIGNER_CHECK_INTERVAL_HOUR = 24
+// defaultSignerCheckInterval keeps the exported signer list fresh after a key
+// rotation; each check is one list read plus one read per signer.
+const defaultSignerCheckInterval = time.Hour
 
 // readTimeout bounds each chain read so a hung RPC can't stall the checker forever.
 const readTimeout = 30 * time.Second
@@ -32,16 +34,7 @@ var (
 )
 
 func setUp(ctx context.Context) error {
-	var err error
-	signerCheckInterval, err = time.ParseDuration(os.Getenv("SIGNER_CHECK_INTERVAL"))
-	if err == nil && signerCheckInterval <= 0 {
-		// time.NewTicker panics on non-positive intervals.
-		err = fmt.Errorf("non-positive interval %s", signerCheckInterval)
-	}
-	if err != nil {
-		signerCheckInterval = DEFAULT_SIGNER_CHECK_INTERVAL_HOUR * time.Hour
-		log.Info().Err(err).Msgf("Using default signer check interval of %d hours", DEFAULT_SIGNER_CHECK_INTERVAL_HOUR)
-	}
+	signerCheckInterval = parseSignerCheckInterval(os.Getenv("SIGNER_CHECK_INTERVAL"))
 
 	jsonRpcUrl = os.Getenv("JSON_RPC_URL")
 	if jsonRpcUrl == "" {
@@ -54,6 +47,25 @@ func setUp(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// parseSignerCheckInterval returns the SIGNER_CHECK_INTERVAL override, or the
+// default when it is unset, invalid or non-positive.
+func parseSignerCheckInterval(raw string) time.Duration {
+	if raw == "" {
+		log.Info().Msgf("Using default signer check interval of %s", defaultSignerCheckInterval)
+		return defaultSignerCheckInterval
+	}
+	interval, err := time.ParseDuration(raw)
+	if err == nil && interval <= 0 {
+		// time.NewTicker panics on non-positive intervals.
+		err = fmt.Errorf("non-positive interval %s", interval)
+	}
+	if err != nil {
+		log.Warn().Err(err).Msgf("Invalid SIGNER_CHECK_INTERVAL, using default signer check interval of %s", defaultSignerCheckInterval)
+		return defaultSignerCheckInterval
+	}
+	return interval
 }
 
 func Start(ctx context.Context) error {
