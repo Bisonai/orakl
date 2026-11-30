@@ -103,7 +103,8 @@ type LocalAggregator struct {
 	latestFeedDataMap      *LatestFeedDataMap
 	localAggregateValueMap *LocalAggregateValueMap
 
-	staleFeeds staleFeedLog
+	staleFeeds  staleFeedLog
+	frozenFeeds frozenFeedTracker
 }
 
 type App struct {

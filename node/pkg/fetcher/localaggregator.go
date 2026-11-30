@@ -318,7 +318,7 @@ func (c *LocalAggregator) collect(ctx context.Context) ([]*FeedData, error) {
 
 	feeds = c.selectMidPrices(feeds)
 	feeds = c.applyPerFeedMultipliers(feeds)
-	return c.filterStaleFeeds(feeds), nil
+	return c.filterFrozenFeeds(c.filterStaleFeeds(feeds), time.Now()), nil
 }
 
 // selectMidPrices, for configs with priceSource "mid", replaces each feed's
