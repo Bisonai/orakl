@@ -65,7 +65,12 @@ func newFakeRPC(t *testing.T, weiHex string) (*httptest.Server, func() []rpcRequ
 func useClient(t *testing.T, url string) {
 	t.Helper()
 	prev := kaiaClient
-	t.Cleanup(func() { kaiaClient = prev })
+	t.Cleanup(func() {
+		if kaiaClient != nil && kaiaClient != prev {
+			kaiaClient.Close()
+		}
+		kaiaClient = prev
+	})
 	require.NoError(t, setClient(url))
 }
 
@@ -93,7 +98,9 @@ func TestGetBalance(t *testing.T) {
 			require.Len(t, got, 1)
 			params := got[0].Params
 			require.Len(t, params, 2)
-			assert.True(t, strings.EqualFold(testAddress, params[0].(string)))
+			addr, ok := params[0].(string)
+			require.True(t, ok, "address param not a string: %#v", params[0])
+			assert.True(t, strings.EqualFold(testAddress, addr))
 			assert.Equal(t, "latest", params[1])
 		})
 	}
