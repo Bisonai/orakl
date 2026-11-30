@@ -16,6 +16,8 @@ const (
 	FeedBid           = "orakl_node_feed_bid"
 	FeedAsk           = "orakl_node_feed_ask"
 	FeedBookTimestamp = "orakl_node_feed_book_timestamp_seconds"
+	// Present only while a feed is excluded from its local aggregate.
+	FeedExcludedSince = "orakl_node_feed_excluded_since_timestamp_seconds"
 
 	P2PPublishedMessages = "orakl_node_p2p_published_messages_total"
 	P2PPublishedBytes    = "orakl_node_p2p_published_bytes_total"
