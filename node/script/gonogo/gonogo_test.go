@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -390,5 +391,97 @@ func TestJobMatcher(t *testing.T) {
 	}
 	if got := jobMatcher([]string{"a.b"}); got != `job=~"a\\.b"` {
 		t.Fatal(got)
+	}
+}
+
+func TestStaleJobWarns(t *testing.T) {
+	_, r := replay(t, "mainnet_node", nil, func(key string, v Vector) Vector {
+		if key == "start_times" {
+			// orakl-node-kf rolled out 20 min before orakl-node: separate rollout.
+			v = setValue(v, "job", "orakl-node-kf", byLabel(v, "job")["orakl-node"]-1200)
+		}
+		return v
+	})
+	c := check(t, r, "restarts")
+	if c.Status != Warn || !strings.Contains(strings.Join(c.Details, " "), "orakl-node-kf not restarted by this rollout") {
+		t.Fatalf("job outside the rollout must warn: %+v", c)
+	}
+}
+
+func TestAlertIdentityIgnoresPod(t *testing.T) {
+	base := []map[string]string{{"alertname": "OraklX", "job": "orakl-node", "pod": "orakl-node-abc", "instance": "10.0.0.1:3030"}}
+	now := []map[string]string{{"alertname": "OraklX", "job": "orakl-node", "pod": "orakl-node-xyz", "instance": "10.0.0.2:3030"}}
+	if c := checkAlerts(now, base, nil); c.Status != Pass {
+		t.Fatalf("same alert on the replacement pod is not new: %+v", c)
+	}
+}
+
+func TestAlertsOtherJobsWarnForServices(t *testing.T) {
+	now := []map[string]string{{"alertname": "OraklBalanceLow", "job": "orakl-balance"}}
+	if c := checkAlerts(now, nil, []string{"orakl-delegator"}); c.Status != Warn {
+		t.Fatalf("other job's new alert must only warn for a service: %+v", c)
+	}
+	if c := checkAlerts(now, nil, nil); c.Status != Fail {
+		t.Fatalf("node deploy fails on any new Orakl alert: %+v", c)
+	}
+}
+
+func TestMissingLocalAggregateIsNotQuiet(t *testing.T) {
+	const feed = "BTC-USDT"
+	_, r := replay(t, "kairos_node", nil, func(key string, v Vector) Vector {
+		switch key {
+		case "updates_after":
+			v = setValue(v, "name", feed, 0)
+		case "local_aggregate_age":
+			out := v[:0]
+			for _, s := range v {
+				if s.Labels["name"] != feed {
+					out = append(out, s)
+				}
+			}
+			v = out
+		}
+		return v
+	})
+	if c := check(t, r, "updates per feed"); c.Status != Fail {
+		t.Fatalf("a feed that lost its local aggregate series must fail: %+v", c)
+	}
+}
+
+func TestLongIntervalFeedNotStopped(t *testing.T) {
+	d := NodeData{
+		UpdatesBefore:    map[string]float64{"slow": 1},
+		UpdatesAfter:     map[string]float64{"slow": 0},
+		Interval:         map[string]float64{"slow": 600},
+		OnchainAgeNow:    map[string]float64{"slow": 400},
+		OnchainAgeBefore: map[string]float64{"slow": 30},
+		LocalAggAge:      map[string]float64{"slow": 5},
+	}
+	quiet := quietFeeds([]string{"slow"}, d.LocalAggAge)
+	if c := checkFeedUpdates(d, quiet); c.Status != Pass {
+		t.Fatalf("600 s feed without update in 5 min is fine: %+v", c)
+	}
+	if c := checkFreshOnchain(d, quiet); c.Status != Pass {
+		t.Fatalf("600 s feed updated 400 s ago is fresh: %+v", c)
+	}
+}
+
+func TestCounterWindowCapped(t *testing.T) {
+	w, err := computeWindows(map[string]float64{"a": 1_800_000_000}, time.Unix(1_800_000_000+86400, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.CounterDur(); got != "3600s" {
+		t.Fatalf("counter window = %s, want capped to 3600s", got)
+	}
+	w.Now = w.Deploy.Add(10 * time.Minute)
+	if got := w.CounterDur(); got != "540s" {
+		t.Fatalf("counter window = %s, want deploy+60s..now", got)
+	}
+}
+
+func TestCPUAllNaN(t *testing.T) {
+	if c := checkCPU(map[string]float64{"p": math.NaN()}); c.Status != NA {
+		t.Fatalf("all-NaN throttling must be n/a: %+v", c)
 	}
 }

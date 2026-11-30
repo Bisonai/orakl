@@ -89,18 +89,23 @@ func checkRestarts(jobs []string, w Windows, starts map[string]float64) CheckRes
 	}
 	r.Summary = "starts since deploy-10m: " + strings.Join(parts, ", ")
 	for _, job := range w.Stale {
-		r.Details = append(r.Details, fmt.Sprintf("%s not restarted by this rollout (started %s)", job, fmtTime(w.Starts[job])))
+		// Its own restart is outside the before/after windows, so this run
+		// does not cover it; check that rollout separately.
+		if r.Status == Pass {
+			r.Status = Warn
+		}
+		r.Details = append(r.Details, fmt.Sprintf("%s not restarted by this rollout (started %s): its deploy is not covered by the windows", job, fmtTime(w.Starts[job])))
 	}
 	return r
 }
 
-// quietFeeds are feeds whose local aggregate is stale (or missing) on every
-// node: the inputs stopped, so no on-chain update is expected.
+// quietFeeds are feeds whose local aggregate is stale on every node: the
+// inputs stopped, so no on-chain update is expected. A feed without any local
+// aggregate series is not quiet: its absence may itself be the regression.
 func quietFeeds(feeds []string, localAge map[string]float64) map[string]bool {
 	out := map[string]bool{}
 	for _, f := range feeds {
-		age, ok := localAge[f]
-		if !ok || !(age < localAggFresh) {
+		if age, ok := localAge[f]; ok && !(age < localAggFresh) {
 			out[f] = true
 		}
 	}
@@ -119,8 +124,13 @@ func allFeeds(ms ...map[string]float64) []string {
 
 // classifyStopped splits feeds that updated before but not after into
 // regressions (local aggregate still fresh somewhere) and quiet feeds.
-func classifyStopped(before, after map[string]float64, quiet map[string]bool) (regressed, quietStopped []string) {
+// Feeds whose expected interval is not shorter than the comparison window can
+// legitimately have no update in it and are skipped.
+func classifyStopped(before, after, interval map[string]float64, quiet map[string]bool) (regressed, quietStopped []string) {
 	for _, f := range sortedKeys(before) {
+		if iv, ok := interval[f]; ok && iv >= compareWindow.Seconds() {
+			continue
+		}
 		if before[f] > 0 && after[f] == 0 {
 			if quiet[f] {
 				quietStopped = append(quietStopped, f)
@@ -137,7 +147,7 @@ func checkFeedUpdates(d NodeData, quiet map[string]bool) CheckResult {
 	if len(d.UpdatesBefore) == 0 {
 		return CheckResult{Name: r.Name, Status: Fail, Summary: "no orakl_onchain_updates_total data in the before window"}
 	}
-	regressed, quietStopped := classifyStopped(d.UpdatesBefore, d.UpdatesAfter, quiet)
+	regressed, quietStopped := classifyStopped(d.UpdatesBefore, d.UpdatesAfter, d.Interval, quiet)
 	updating := 0
 	for _, v := range d.UpdatesAfter {
 		if v > 0 {
@@ -194,10 +204,12 @@ func checkIntervalTotals(d NodeData, quiet map[string]bool) CheckResult {
 
 func checkFreshOnchain(d NodeData, quiet map[string]bool) CheckResult {
 	r := CheckResult{Name: "fresh on-chain", Status: Pass}
+	// A feed is fresh when updated within onchainFresh or two expected
+	// intervals, whichever is longer.
 	fresh := func(m map[string]float64) map[string]bool {
 		out := map[string]bool{}
 		for f, age := range m {
-			if age < onchainFresh {
+			if age < math.Max(onchainFresh, 2*d.Interval[f]) {
 				out[f] = true
 			}
 		}
@@ -214,7 +226,7 @@ func checkFreshOnchain(d NodeData, quiet map[string]bool) CheckResult {
 			}
 		}
 	}
-	r.Summary = fmt.Sprintf("updated < %.0fs ago: %d before → %d now (of %d)", onchainFresh, len(before), len(now), len(d.OnchainAgeNow))
+	r.Summary = fmt.Sprintf("updated < max(%.0fs, 2×interval) ago: %d before → %d now (of %d)", onchainFresh, len(before), len(now), len(d.OnchainAgeNow))
 	if len(lostQuiet) > 0 {
 		r.Status = Warn
 		r.Details = append(r.Details, "no longer fresh, quiet: "+list(lostQuiet))
@@ -295,11 +307,12 @@ func checkDAL(missing float64, ok bool, level Status) CheckResult {
 	return r
 }
 
-// alertID identifies an alert series by its labels without alertstate.
+// alertID identifies an alert series by its labels without alertstate and
+// without pod/instance labels, which change when the pod is replaced.
 func alertID(labels map[string]string) string {
 	keys := make([]string, 0, len(labels))
 	for k := range labels {
-		if k != "alertstate" && k != "__name__" {
+		if k != "alertstate" && k != "__name__" && !recordedLabelsDropped[k] {
 			keys = append(keys, k)
 		}
 	}
@@ -321,25 +334,41 @@ func alertShort(labels map[string]string) string {
 	return s
 }
 
-func checkAlerts(now, base []map[string]string) CheckResult {
+// checkAlerts fails on Orakl* alerts firing now that were not firing before
+// the deploy. ownJobs, when set, limits FAIL to alerts of those jobs; newly
+// firing alerts of other jobs then only warn (used for non-node services, whose
+// alerts are not the node's feed alerts).
+func checkAlerts(now, base []map[string]string, ownJobs []string) CheckResult {
 	r := CheckResult{Name: "alerts", Status: Pass}
 	was := map[string]bool{}
 	for _, l := range base {
 		was[alertID(l)] = true
 	}
-	var fresh, old []string
+	own := map[string]bool{}
+	for _, j := range ownJobs {
+		own[j] = true
+	}
+	var fresh, other, old []string
 	for _, l := range now {
-		if was[alertID(l)] {
+		switch {
+		case was[alertID(l)]:
 			old = append(old, alertShort(l))
-		} else {
+		case len(own) > 0 && !own[l["job"]]:
+			other = append(other, alertShort(l))
+		default:
 			fresh = append(fresh, alertShort(l))
 		}
 	}
 	sort.Strings(fresh)
+	sort.Strings(other)
 	sort.Strings(old)
-	r.Summary = fmt.Sprintf("Orakl* firing now: %d (new since before deploy: %d)", len(now), len(fresh))
+	r.Summary = fmt.Sprintf("Orakl* firing now: %d (new since before deploy: %d)", len(now), len(fresh)+len(other))
 	if len(old) > 0 {
 		r.Details = append(r.Details, "already firing before deploy: "+list(old))
+	}
+	if len(other) > 0 {
+		r.Status = Warn
+		r.Details = append(r.Details, "newly firing, other jobs: "+list(other))
 	}
 	if len(fresh) > 0 {
 		r.Status = Fail
@@ -365,6 +394,9 @@ func checkCPU(throttle map[string]float64) CheckResult {
 			r.Details = append(r.Details, fmt.Sprintf("%s throttled %.1f%% of periods (> %.0f%%)", pod, v*100, cpuThrottleMax*100))
 		}
 	}
+	if len(parts) == 0 {
+		return CheckResult{Name: r.Name, Status: NA, Summary: "no CPU periods recorded for orakl-node (no CPU limit?)"}
+	}
 	r.Summary = "throttled periods (5m): " + strings.Join(parts, ", ")
 	return r
 }
@@ -382,7 +414,7 @@ func evaluateNode(o options, w Windows, d NodeData) []CheckResult {
 		checkRaft(d.LeaderChanges, d.ElectionsBefore, d.ElectionsAfter),
 		checkSigner(d.SignerFailures),
 		checkDAL(d.DALMissing, d.DALMissingOK, Warn),
-		checkAlerts(d.AlertsNow, d.AlertsBase),
+		checkAlerts(d.AlertsNow, d.AlertsBase, nil),
 		checkCPU(d.CPUThrottle),
 	}
 }
@@ -459,7 +491,7 @@ func evaluateService(o options, w Windows, d ServiceData) []CheckResult {
 	case "sentinel":
 		out = append(out, checkSentinelPoll(d.PollAge, d.PollAgeOK))
 	}
-	return append(out, checkAlerts(d.AlertsNow, d.AlertsBase))
+	return append(out, checkAlerts(d.AlertsNow, d.AlertsBase, o.Jobs))
 }
 
 // list joins names, truncating long lists for the table.

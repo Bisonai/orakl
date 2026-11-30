@@ -18,6 +18,9 @@ const (
 	// rolloutSlack groups starts that belong to the same rollout: a target that
 	// started within this long before the latest start was restarted by it.
 	rolloutSlack = 10 * time.Minute
+	// maxCounterWindow caps the "after deploy" counter range so a rerun long
+	// after the deploy does not charge old, unrelated errors to it.
+	maxCounterWindow = time.Hour
 
 	localAggFresh   = 60.0  // seconds
 	onchainFresh    = 120.0 // seconds

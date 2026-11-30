@@ -26,8 +26,17 @@ func (w Windows) ReadyAt() time.Time { return w.Deploy.Add(minAfter) }
 
 func (w Windows) TooEarly() bool { return w.Now.Before(w.ReadyAt()) }
 
-// AfterDur is the length of [deploy+60s, now] as a PromQL range.
-func (w Windows) AfterDur() string { return promDur(w.Now.Sub(w.AfterStart)) }
+// CounterStart is where the "after deploy" counters start: deploy+60s, or
+// maxCounterWindow before now when the deploy is older than that.
+func (w Windows) CounterStart() time.Time {
+	if c := w.Now.Add(-maxCounterWindow); c.After(w.AfterStart) {
+		return c
+	}
+	return w.AfterStart
+}
+
+// CounterDur is the length of [CounterStart, now] as a PromQL range.
+func (w Windows) CounterDur() string { return promDur(w.Now.Sub(w.CounterStart())) }
 
 // computeWindows derives the windows from the latest process start per job.
 // The before window ends 60 s before the earliest start of the rollout, so no
@@ -215,7 +224,7 @@ func (c collector) node(ctx context.Context, w Windows) (NodeData, error) {
 	if d.Common, err = c.common(ctx, w); err != nil {
 		return d, err
 	}
-	sel, after, cmp := c.sel(), w.AfterDur(), promDur(compareWindow)
+	sel, after, cmp := c.sel(), w.CounterDur(), promDur(compareWindow)
 
 	type q struct {
 		dst   *map[string]float64
@@ -278,7 +287,7 @@ func (c collector) service(ctx context.Context, w Windows) (ServiceData, error) 
 	if d.Common, err = c.common(ctx, w); err != nil {
 		return d, err
 	}
-	sel, after := c.sel(), w.AfterDur()
+	sel, after := c.sel(), w.CounterDur()
 	switch c.opts.Service {
 	case "dal":
 		d.DALMissing, d.DALMissingOK, err = c.scalar(ctx, "dal_missing_feeds", `max(orakl_dal_check_rest_missing_feeds)`, w.Now)
@@ -292,7 +301,7 @@ func (c collector) service(ctx context.Context, w Windows) (ServiceData, error) 
 			return d, err
 		}
 		if d.DelegatorInternalErr, _, err = c.scalar(ctx, "delegator_internal_errors",
-			fmt.Sprintf(`sum(increase(orakl_delegator_rpc_errors_total{%[1]s}[%[2]s])) + sum(increase(orakl_delegator_store_errors_total{%[1]s}[%[2]s]))`, sel, after), w.Now); err != nil {
+			fmt.Sprintf(`(sum(increase(orakl_delegator_rpc_errors_total{%[1]s}[%[2]s])) or vector(0)) + (sum(increase(orakl_delegator_store_errors_total{%[1]s}[%[2]s])) or vector(0))`, sel, after), w.Now); err != nil {
 			return d, err
 		}
 		d.NodeDelegatorErr, _, err = c.scalar(ctx, "node_delegator_errors",

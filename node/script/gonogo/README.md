@@ -60,29 +60,32 @@ baseline) through `kubectl get --raw` on the Prometheus service proxy, plus
 HTTP GETs of `/version` endpoints. Nothing is ever changed.
 
 - **deploy** = the latest `process_start_time_seconds` across the target jobs.
-  Jobs that started within 10 min before it belong to the same rollout.
+  Jobs that started within 10 min before it belong to the same rollout; a job
+  outside it warns (its own deploy is not covered by this run).
 - **after** = deploy + 60 s until now; needs now >= deploy + 6 min. Counters
-  (delegator errors, raft leader changes, signer failures) use this whole
-  window; per-feed comparisons use its last 5 min.
+  (delegator errors, raft leader changes, signer failures) use this window,
+  capped to the last hour; per-feed comparisons use its last 5 min.
 - **before** = the 5 min ending 60 s before the earliest start of the rollout,
   so no `increase()` spans a restart.
 - A feed is **quiet** when its local aggregate is stale (>= 60 s) on every
   node: its inputs stopped, so missing on-chain updates are expected and only
   warn. A feed that stopped updating on-chain while some node still has a fresh
-  local aggregate is a regression and fails.
+  local aggregate (or no local aggregate series at all) is a regression and
+  fails. Feeds with an expected interval >= 5 min are not judged by updates,
+  and count as fresh on-chain within max(120 s, 2 × interval).
 
 | check | FAIL | WARN |
 |---|---|---|
 | version | `orakl_build_info` version on a target != `--version` | |
-| restarts | more than one start of a job since deploy - 10 min | |
+| restarts | more than one start of a job since deploy - 10 min | a job not restarted by this rollout |
 | updates per feed | feed updated before, 0 updates after, local aggregate fresh | same, but quiet |
 | per-interval totals | | 15 s / 60 s feed totals drop > 10 % (quiet excluded) |
-| fresh on-chain | non-quiet feed updated < 120 s ago before, not now | quiet ones |
+| fresh on-chain | non-quiet feed fresh before, not now | quiet ones |
 | reporter | `min(orakl_node_reporter_up)` = 0 or missing | delegator errors after deploy |
 | raft | | leader changes after deploy; elections/5 min more than doubled |
 | signer | signer rotation failures after deploy | |
 | DAL | (`--service dal`) missing feeds > 0 | missing feeds > 0 |
-| alerts | an `Orakl*` alert firing now that was not firing before | |
+| alerts | an `Orakl*` alert firing now that was not firing before (pod/instance labels ignored) | (`--service`) new alerts of other jobs |
 | CPU | | throttled periods > 10 %; N/A without cAdvisor data |
 
 ## Tests

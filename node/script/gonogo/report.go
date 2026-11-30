@@ -32,9 +32,13 @@ func windowLines(w Windows) []string {
 	for _, job := range sortedKeys(w.Starts) {
 		starts = append(starts, job+" "+w.Starts[job].Format("15:04:05"))
 	}
+	after := fmt.Sprintf("after   %s → now (%s); feed comparisons use the last %s, counters the last %s", fmtTime(w.AfterStart), w.Now.Sub(w.AfterStart).Round(time.Second), compareWindow, w.Now.Sub(w.CounterStart()).Round(time.Second))
+	if w.TooEarly() {
+		after = fmt.Sprintf("after   starts %s, usable from %s", fmtTime(w.AfterStart), fmtTime(w.ReadyAt()))
+	}
 	return []string{
 		fmt.Sprintf("deploy  %s (latest start: %s)", fmtTime(w.Deploy), strings.Join(starts, ", ")),
-		fmt.Sprintf("after   %s → now (%s); feed comparisons use the last %s", fmtTime(w.AfterStart), w.Now.Sub(w.AfterStart).Round(time.Second), compareWindow),
+		after,
 		fmt.Sprintf("before  %s ending %s (earliest rollout start - %s)", compareWindow, fmtTime(w.BeforeAt), settle),
 	}
 }

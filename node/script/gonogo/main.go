@@ -117,17 +117,14 @@ func run(ctx context.Context, o options, d deps, stdout, stderr io.Writer) int {
 			}
 		}
 		checks = evaluateService(o, w, sd)
-		src, ok := services[o.Service].Version[o.Net]
-		var got string
-		var err error
-		if ok {
-			got, err = d.Versions.Fetch(ctx, src)
+		// Without a /version endpoint a scraped service is fully covered by
+		// the build_info version row.
+		if src, ok := services[o.Service].Version[o.Net]; ok {
+			got, err := d.Versions.Fetch(ctx, src)
+			checks = append(checks, checkHTTPVersion(src.String(), got, err, o.Version))
+		} else if !scraped {
+			checks = append(checks, checkHTTPVersion("", "", nil, o.Version))
 		}
-		name := ""
-		if ok {
-			name = src.String()
-		}
-		checks = append(checks, checkHTTPVersion(name, got, err, o.Version))
 	}
 	return finish(stdout, o, r, checks, nil)
 }
