@@ -99,6 +99,22 @@ func TestLatestErrorsAreJSON(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 	assert.Equal(t, "Unauthorized", body.Error)
+
+	// unmatched route, with or without a key
+	for _, key := range []string{"", namedKey} {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/no-such-route", nil)
+		require.NoError(t, err)
+		if key != "" {
+			req.Header.Set("X-API-Key", key)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+		assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+		_ = resp.Body.Close()
+		assert.Equal(t, "not found", body.Error)
+	}
 }
 
 func TestLatestParsesSymbols(t *testing.T) {

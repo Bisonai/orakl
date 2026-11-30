@@ -183,3 +183,35 @@ func TestCheckDalMissingConfiguredSymbol(t *testing.T) {
 		t.Fatal("configured symbol should be kept")
 	}
 }
+
+// A snapshot resent on resubscribe (same aggregateTime) or older data does not
+// refresh a symbol's push time; newer data does.
+func TestStorePushSkipsRepeatedAggregate(t *testing.T) {
+	u := &UpdateTimes{lastUpdates: map[string]time.Time{}}
+	t0 := time.UnixMilli(1700000000000)
+
+	if !u.StorePush("BTC-USDT", "1000", t0) {
+		t.Fatal("first push not recorded")
+	}
+	if u.StorePush("BTC-USDT", "1000", t0.Add(time.Minute)) {
+		t.Fatal("snapshot of the same aggregate recorded")
+	}
+	if u.StorePush("BTC-USDT", "900", t0.Add(time.Minute)) {
+		t.Fatal("older aggregate recorded")
+	}
+	if got := u.lastUpdates["BTC-USDT"]; !got.Equal(t0) {
+		t.Fatalf("push time moved to %v", got)
+	}
+	if !u.StorePush("BTC-USDT", "1001", t0.Add(time.Minute)) {
+		t.Fatal("newer aggregate not recorded")
+	}
+	if !u.StorePush("ETH-USDT", "bad", t0) {
+		t.Fatal("unparsable aggregate should still count as a push")
+	}
+
+	// a symbol dropped on reload forgets its aggregate, so a re-add counts again
+	u.exportLastUpdates(expectedOf("ETH-USDT"))
+	if !u.StorePush("BTC-USDT", "1001", t0) {
+		t.Fatal("re-added symbol's first push not recorded")
+	}
+}
