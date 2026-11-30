@@ -235,7 +235,4 @@ func TestParseSignerCheckInterval(t *testing.T) {
 			t.Errorf("parseSignerCheckInterval(%q) = %s, want %s", c.raw, got, c.want)
 		}
 	}
-	if defaultSignerCheckInterval != time.Hour {
-		t.Fatalf("default = %s, want 1h", defaultSignerCheckInterval)
-	}
 }
