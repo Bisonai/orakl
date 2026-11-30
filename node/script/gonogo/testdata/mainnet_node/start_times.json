@@ -1,4 +1,0 @@
-{"status":"success","data":{"resultType":"vector","result":[
-{"metric":{"job":"orakl-node-kf"},"value":[0,"1796001683.83"]},
-{"metric":{"job":"orakl-node"},"value":[0,"1796001593.9"]}
-]}}
