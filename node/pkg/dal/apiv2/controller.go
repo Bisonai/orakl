@@ -3,9 +3,12 @@ package apiv2
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,10 +23,14 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/rs/zerolog/log"
 	"nhooyr.io/websocket"
-	"nhooyr.io/websocket/wsjson"
 )
 
 const shutdownTimeout = 3 * time.Second
+
+const (
+	wsPingInterval = 30 * time.Second
+	wsPingTimeout  = 10 * time.Second
+)
 
 func Start(ctx context.Context, opts ...ServerV2Option) error {
 	config := &ServerV2Config{
@@ -98,6 +105,8 @@ func NewServer(collector *collector.Collector, keyCache *keycache.KeyCache, keyS
 		hub:       hub,
 
 		historyCache: newHistoryCache(),
+		pingInterval: wsPingInterval,
+		pingTimeout:  wsPingTimeout,
 	}
 	serveMux := http.NewServeMux()
 
@@ -133,6 +142,19 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// no route: 404 whatever the key (the "/" catch-all also takes wrong methods); the key only labels the metric
+	_, pattern := s.mux.Handler(r)
+	if pattern == "" || pattern == "/" {
+		label, ok, _ := s.checkAPIKey(r.Context(), r.Header.Get("X-API-Key"))
+		if !ok {
+			label = UnknownKeyLabel
+		}
+		rec := newStatusRecorder(w)
+		s.mux.ServeHTTP(rec, r)
+		observeREST(label, OtherEndpointLabel, rec.status)
+		return
+	}
+
 	isWS := r.URL.Path == "/ws"
 
 	label, ok, err := s.checkAPIKey(r.Context(), r.Header.Get("X-API-Key"))
@@ -142,13 +164,9 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			status, body, metricKey = http.StatusServiceUnavailable, "Service Unavailable", KeyStoreErrorLabel
 		}
 		if !isWS {
-			_, pattern := s.mux.Handler(r)
 			observeREST(metricKey, endpointLabel(pattern), status)
 		}
-		w.WriteHeader(status)
-		if _, err := w.Write([]byte(body)); err != nil {
-			log.Error().Err(err).Msg("failed to write response")
-		}
+		writeError(w, status, body)
 		return
 	}
 
@@ -197,7 +215,7 @@ func (s *ServerV2) WSHandler(w http.ResponseWriter, r *http.Request) {
 		log.Error().Err(err).Msg("failed to accept websocket connection")
 		return
 	}
-	defer c.Close(websocket.StatusInternalError, "the sky is falling")
+	// closed by the hub on Unregister (or earlier, when it drops the client)
 
 	label := keyLabelFrom(r.Context())
 
@@ -210,16 +228,55 @@ func (s *ServerV2) WSHandler(w http.ResponseWriter, r *http.Request) {
 		s.hub.Unregister <- c
 	}()
 
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	go keepAlive(ctx, c, s.pingInterval, s.pingTimeout)
+
 	for {
+		_, data, err := c.Read(ctx)
+		if err != nil {
+			if websocket.CloseStatus(err) != -1 || errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+				log.Debug().Err(err).Msg("websocket client disconnected")
+			} else {
+				log.Warn().Err(err).Msg("failed to read websocket message")
+			}
+			return
+		}
+
 		var msg hub.Subscription
-		if err = wsjson.Read(r.Context(), c, &msg); err != nil {
-			log.Error().Err(err).Msg("failed to read message")
+		if err := json.Unmarshal(data, &msg); err != nil {
+			log.Debug().Err(err).Msg("invalid websocket message")
+			_ = c.Close(websocket.StatusUnsupportedData, "invalid JSON message")
 			return
 		}
 
 		if msg.Method == "SUBSCRIBE" {
 			valid := s.hub.HandleSubscription(c, msg)
 			wsSubscriptionsTotal.WithLabelValues(label).Add(float64(valid))
+		}
+	}
+}
+
+// keepAlive pings c every interval and closes it when a pong does not arrive
+// within timeout, so dead peers do not linger until a write fails.
+func keepAlive(ctx context.Context, c *websocket.Conn, interval, timeout time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			pingCtx, cancel := context.WithTimeout(ctx, timeout)
+			err := c.Ping(pingCtx)
+			cancel()
+			if err != nil {
+				if ctx.Err() == nil {
+					log.Debug().Err(err).Msg("websocket ping failed, closing")
+					_ = c.CloseNow()
+				}
+				return
+			}
 		}
 	}
 }
@@ -239,212 +296,139 @@ func (s *ServerV2) HealthCheckHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *ServerV2) SymbolsHandler(w http.ResponseWriter, r *http.Request) {
 	result := s.hub.SymbolList()
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	err := json.NewEncoder(w).Encode(result)
-	if err != nil {
-		log.Error().Err(err).Msg("failed to encode response")
-	}
+	sort.Strings(result)
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *ServerV2) AllLatestFeedsHandler(w http.ResponseWriter, r *http.Request) {
-	result := s.collector.GetAllLatestData()
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	err := json.NewEncoder(w).Encode(result)
-	if err != nil {
-		log.Error().Err(err).Msg("failed to encode response")
-	}
+	writeJSON(w, http.StatusOK, s.allLatestSorted())
 }
 
 func (s *ServerV2) AllLatestFeedsTransposedHandler(w http.ResponseWriter, r *http.Request) {
-	result := s.collector.GetAllLatestData()
-	bulk := BulkResponse{
-		Symbols:        make([]string, len(result)),
-		Values:         make([]string, len(result)),
-		AggregateTimes: make([]string, len(result)),
-		Proofs:         make([]string, len(result)),
-		FeedHashes:     make([]string, len(result)),
-		Decimals:       make([]string, len(result)),
+	result := s.allLatestSorted()
+	data := make([]*dalcommon.OutgoingSubmissionData, len(result))
+	for i := range result {
+		data[i] = &result[i]
 	}
-	for i, data := range result {
-		bulk.Symbols[i] = data.Symbol
-		bulk.Values[i] = data.Value
-		bulk.AggregateTimes[i] = data.AggregateTime
-		bulk.Proofs[i] = data.Proof
-		bulk.FeedHashes[i] = data.FeedHash
-		bulk.Decimals[i] = data.Decimals
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	err := json.NewEncoder(w).Encode(bulk)
-	if err != nil {
-		log.Error().Err(err).Msg("failed to encode response")
-	}
+	writeJSON(w, http.StatusOK, transpose(data))
 }
 
 func (s *ServerV2) TransposedLatestFeedsHandler(w http.ResponseWriter, r *http.Request) {
-	symbolsStr := r.PathValue("symbols")
-
-	if symbolsStr == "" {
-		w.WriteHeader(http.StatusBadRequest)
-		_, err := w.Write([]byte("invalid symbol: empty symbol"))
-		if err != nil {
-			log.Error().Err(err).Msg("failed to write response")
-		}
+	results, ok := s.latestFor(w, r.PathValue("symbols"), true)
+	if !ok {
 		return
 	}
-
-	symbolsStr = strings.ReplaceAll(symbolsStr, " ", "")
-
-	symbols := strings.Split(symbolsStr, ",")
-	bulk := BulkResponse{}
-	for _, symbol := range symbols {
-		if symbol == "" {
-			continue
-		}
-
-		if !strings.Contains(symbol, "-") {
-			w.WriteHeader(http.StatusBadRequest)
-			_, err := w.Write([]byte(fmt.Sprintf("wrong symbol format: %s, symbol should be in {BASE}-{QUOTE} format", symbol)))
-			if err != nil {
-				log.Error().Err(err).Msg("failed to write response")
-			}
-			return
-		}
-
-		if !strings.Contains(symbol, "test") {
-			symbol = strings.ToUpper(symbol)
-		}
-
-		result, err := s.collector.GetLatestData(symbol)
-		if err != nil {
-			log.Error().Err(err).Msg("failed to get latest data")
-			w.WriteHeader(http.StatusInternalServerError)
-			_, err = w.Write([]byte(err.Error()))
-			if err != nil {
-				log.Error().Err(err).Msg("failed to write response")
-			}
-			return
-		}
-
-		bulk.Symbols = append(bulk.Symbols, result.Symbol)
-		bulk.Values = append(bulk.Values, result.Value)
-		bulk.AggregateTimes = append(bulk.AggregateTimes, result.AggregateTime)
-		bulk.Proofs = append(bulk.Proofs, result.Proof)
-		bulk.FeedHashes = append(bulk.FeedHashes, result.FeedHash)
-		bulk.Decimals = append(bulk.Decimals, result.Decimals)
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	err := json.NewEncoder(w).Encode(bulk)
-	if err != nil {
-		log.Error().Err(err).Msg("failed to encode response")
-	}
+	writeJSON(w, http.StatusOK, transpose(results))
 }
 
 func (s *ServerV2) LatestFeedsHandler(w http.ResponseWriter, r *http.Request) {
-	symbolsStr := r.PathValue("symbols")
-	if symbolsStr == "" {
-		w.WriteHeader(http.StatusBadRequest)
-		_, err := w.Write([]byte("invalid symbol: empty symbol"))
-		if err != nil {
-			log.Error().Err(err).Msg("failed to write response")
-		}
+	results, ok := s.latestFor(w, r.PathValue("symbols"), true)
+	if !ok {
 		return
 	}
+	writeJSON(w, http.StatusOK, results)
+}
 
-	symbolsStr = strings.ReplaceAll(symbolsStr, " ", "")
+func (s *ServerV2) LatestFeedsHandlerUnstrict(w http.ResponseWriter, r *http.Request) {
+	results, ok := s.latestFor(w, r.PathValue("symbols"), false)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, results)
+}
 
-	symbols := strings.Split(symbolsStr, ",")
+// allLatestSorted returns the latest data of every symbol, ordered by symbol.
+func (s *ServerV2) allLatestSorted() []dalcommon.OutgoingSubmissionData {
+	result := s.collector.GetAllLatestData()
+	sort.Slice(result, func(i, j int) bool { return result[i].Symbol < result[j].Symbol })
+	return result
+}
+
+// latestFor returns the latest data of the symbols in raw, in request order. A
+// symbol without data is a 404 when strict and skipped otherwise. On error it
+// writes the response and returns false.
+func (s *ServerV2) latestFor(w http.ResponseWriter, raw string, strict bool) ([]*dalcommon.OutgoingSubmissionData, bool) {
+	symbols, err := s.parseSymbols(raw)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return nil, false
+	}
+
 	results := make([]*dalcommon.OutgoingSubmissionData, 0, len(symbols))
 	for _, symbol := range symbols {
+		result, err := s.collector.GetLatestData(symbol)
+		if err != nil {
+			if strict {
+				writeError(w, http.StatusNotFound, "symbol not found: "+symbol)
+				return nil, false
+			}
+			continue
+		}
+		results = append(results, result)
+	}
+	return results, true
+}
+
+// parseSymbols parses a comma-separated {BASE}-{QUOTE} list, dropping spaces,
+// empty entries and duplicates. Each symbol is taken as configured if it
+// matches exactly, else upper-cased.
+func (s *ServerV2) parseSymbols(raw string) ([]string, error) {
+	var symbols []string
+	seen := map[string]bool{}
+	for _, symbol := range strings.Split(strings.ReplaceAll(raw, " ", ""), ",") {
 		if symbol == "" {
 			continue
 		}
-
 		if !strings.Contains(symbol, "-") {
-			w.WriteHeader(http.StatusBadRequest)
-			_, err := w.Write([]byte(fmt.Sprintf("wrong symbol format: %s, symbol should be in {BASE}-{QUOTE} format", symbol)))
-			if err != nil {
-				log.Error().Err(err).Msg("failed to write response")
-			}
-			return
+			return nil, fmt.Errorf("wrong symbol format: %s, symbol should be in {BASE}-{QUOTE} format", symbol)
 		}
-
-		if !strings.Contains(symbol, "test") {
+		if _, ok := s.collector.Decimals(symbol); !ok {
 			symbol = strings.ToUpper(symbol)
 		}
-
-		result, err := s.collector.GetLatestData(symbol)
-		if err != nil {
-			log.Error().Err(err).Msg("failed to get latest data")
-			w.WriteHeader(http.StatusInternalServerError)
-			_, err = w.Write([]byte(err.Error()))
-			if err != nil {
-				log.Error().Err(err).Msg("failed to write response")
-			}
-			return
+		if !seen[symbol] {
+			seen[symbol] = true
+			symbols = append(symbols, symbol)
 		}
-
-		results = append(results, result)
 	}
+	if len(symbols) == 0 {
+		return nil, errors.New("invalid symbol: empty symbol")
+	}
+	return symbols, nil
+}
 
+func transpose(data []*dalcommon.OutgoingSubmissionData) BulkResponse {
+	bulk := BulkResponse{
+		Symbols:        make([]string, len(data)),
+		Values:         make([]string, len(data)),
+		AggregateTimes: make([]string, len(data)),
+		Proofs:         make([]string, len(data)),
+		FeedHashes:     make([]string, len(data)),
+		Decimals:       make([]string, len(data)),
+	}
+	for i, d := range data {
+		bulk.Symbols[i] = d.Symbol
+		bulk.Values[i] = d.Value
+		bulk.AggregateTimes[i] = d.AggregateTime
+		bulk.Proofs[i] = d.Proof
+		bulk.FeedHashes[i] = d.FeedHash
+		bulk.Decimals[i] = d.Decimals
+	}
+	return bulk
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	err := json.NewEncoder(w).Encode(results)
-	if err != nil {
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
 		log.Error().Err(err).Msg("failed to encode response")
 	}
 }
 
-func (s *ServerV2) LatestFeedsHandlerUnstrict(w http.ResponseWriter, r *http.Request) {
-	symbolsStr := r.PathValue("symbols")
-	if symbolsStr == "" {
-		w.WriteHeader(http.StatusBadRequest)
-		_, err := w.Write([]byte("invalid symbol: empty symbol"))
-		if err != nil {
-			log.Error().Err(err).Msg("failed to write response")
-		}
-		return
-	}
+// ErrorResponse is the body of every non-2xx API response.
+type ErrorResponse struct {
+	Error string `json:"error"`
+}
 
-	symbolsStr = strings.ReplaceAll(symbolsStr, " ", "")
-
-	symbols := strings.Split(symbolsStr, ",")
-	results := make([]*dalcommon.OutgoingSubmissionData, 0, len(symbols))
-	for _, symbol := range symbols {
-		if symbol == "" {
-			continue
-		}
-
-		if !strings.Contains(symbol, "-") {
-			w.WriteHeader(http.StatusBadRequest)
-			_, err := w.Write([]byte(fmt.Sprintf("wrong symbol format: %s, symbol should be in {BASE}-{QUOTE} format", symbol)))
-			if err != nil {
-				log.Error().Err(err).Msg("failed to write response")
-			}
-			return
-		}
-
-		if !strings.Contains(symbol, "test") {
-			symbol = strings.ToUpper(symbol)
-		}
-
-		result, err := s.collector.GetLatestData(symbol)
-		if err != nil {
-			continue
-		}
-
-		results = append(results, result)
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	err := json.NewEncoder(w).Encode(results)
-	if err != nil {
-		log.Error().Err(err).Msg("failed to encode response")
-	}
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, ErrorResponse{Error: msg})
 }

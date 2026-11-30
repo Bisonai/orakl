@@ -2,8 +2,11 @@ package hub
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -269,4 +272,108 @@ func TestRemovedThenReAddedSymbolKeepsSubscription(t *testing.T) {
 	got, ok = receive(2 * time.Second)
 	require.True(t, ok)
 	assert.Equal(t, "4", got.Value)
+}
+
+// A new subscription first receives the symbol's latest value, before any broadcast.
+func TestSubscribeSendsSnapshot(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	stream := make(chan *dalcommon.OutgoingSubmissionData, 10)
+	col := &collector.Collector{
+		OutgoingStream: map[string]chan *dalcommon.OutgoingSubmissionData{"A-B": stream},
+		LatestData:     map[string]*dalcommon.OutgoingSubmissionData{"A-B": {Symbol: "A-B", Value: "snapshot"}},
+	}
+	h := NewHub(map[string]struct{}{"A-B": {}})
+	h.Start(ctx, col)
+
+	srv := wsServer(t, h)
+	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):], nil)
+	require.NoError(t, err)
+	defer conn.CloseNow()
+	require.NoError(t, wsjson.Write(ctx, conn, Subscription{Method: "SUBSCRIBE", Params: []string{"submission@A-B"}}))
+	require.Eventually(t, func() bool { return subscriptionsOf(h, "A-B") == 1 }, 2*time.Second, 10*time.Millisecond)
+	stream <- &dalcommon.OutgoingSubmissionData{Symbol: "A-B", Value: "update"}
+
+	readCtx, readCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer readCancel()
+	for _, want := range []string{"snapshot", "update"} {
+		var got dalcommon.OutgoingSubmissionData
+		require.NoError(t, wsjson.Read(readCtx, conn, &got))
+		assert.Equal(t, want, got.Value)
+	}
+
+	// resubscribing does not resend the snapshot
+	require.NoError(t, wsjson.Write(ctx, conn, Subscription{Method: "SUBSCRIBE", Params: []string{"submission@A-B"}}))
+	stream <- &dalcommon.OutgoingSubmissionData{Symbol: "A-B", Value: "update2"}
+	var got dalcommon.OutgoingSubmissionData
+	require.NoError(t, wsjson.Read(readCtx, conn, &got))
+	assert.Equal(t, "update2", got.Value)
+}
+
+// A client that does not read never delays broadcasts to others, and is
+// disconnected once its send queue fills.
+func TestSlowClientDoesNotDelayOthers(t *testing.T) {
+	old := sendQueueSize
+	sendQueueSize = 16
+	t.Cleanup(func() { sendQueueSize = old })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	stream := make(chan *dalcommon.OutgoingSubmissionData)
+	defer close(stream)
+	col := &collector.Collector{OutgoingStream: map[string]chan *dalcommon.OutgoingSubmissionData{"A-B": stream}}
+	h := NewHub(map[string]struct{}{"A-B": {}})
+	h.Start(ctx, col)
+	srv := wsServer(t, h)
+	url := "ws" + srv.URL[len("http"):]
+	sub := Subscription{Method: "SUBSCRIBE", Params: []string{"submission@A-B"}}
+
+	// a small receive buffer makes the never-reading peer back up quickly
+	dialer := &net.Dialer{Control: func(_, _ string, rc syscall.RawConn) error {
+		return rc.Control(func(fd uintptr) { _ = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 4096) })
+	}}
+	slow, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
+		HTTPClient: &http.Client{Transport: &http.Transport{DialContext: dialer.DialContext}},
+	})
+	require.NoError(t, err)
+	defer slow.CloseNow()
+	require.NoError(t, wsjson.Write(ctx, slow, sub))
+	require.Eventually(t, func() bool { return subscriptionsOf(h, "A-B") == 1 }, 2*time.Second, 10*time.Millisecond)
+
+	healthy, _, err := websocket.Dial(ctx, url, nil)
+	require.NoError(t, err)
+	defer healthy.CloseNow()
+	healthy.SetReadLimit(-1)
+	require.NoError(t, wsjson.Write(ctx, healthy, sub))
+	require.Eventually(t, func() bool { return subscriptionsOf(h, "A-B") == 2 }, 2*time.Second, 10*time.Millisecond)
+
+	const n = 150
+	received := make(chan struct{}, n)
+	go func() {
+		for {
+			var got dalcommon.OutgoingSubmissionData
+			if err := wsjson.Read(ctx, healthy, &got); err != nil {
+				return
+			}
+			received <- struct{}{}
+		}
+	}()
+
+	// large values fill the slow peer's socket buffers, then its queue; sent in
+	// lockstep with the healthy client, so only the slow one can fall behind
+	big := strings.Repeat("x", 64<<10)
+	const bound = 10 * time.Second
+	for i := 0; i < n; i++ {
+		start := time.Now()
+		stream <- &dalcommon.OutgoingSubmissionData{Symbol: "A-B", Value: big}
+		require.Less(t, time.Since(start), time.Second, "broadcast waited on the slow client")
+		select {
+		case <-received:
+		case <-time.After(bound):
+			t.Fatalf("healthy client got %d of %d messages", i, n)
+		}
+	}
+	require.Eventually(t, func() bool { return subscriptionsOf(h, "A-B") == 1 }, bound, 10*time.Millisecond, "slow client not dropped")
 }
