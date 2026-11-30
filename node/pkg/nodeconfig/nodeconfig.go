@@ -30,13 +30,17 @@ const (
 type Feed = types.Feed
 
 type Config struct {
-	ID                   int32   `json:"id"`
-	Name                 string  `json:"name"`
-	FetchInterval        int32   `json:"fetchInterval"`
-	AggregateInterval    int32   `json:"aggregateInterval"`
-	SubmitInterval       int32   `json:"submitInterval"`
-	Decimals             *int    `json:"decimals"`
-	FeedDataFreshness    *int    `json:"feedDataFreshness"`
+	ID                int32  `json:"id"`
+	Name              string `json:"name"`
+	FetchInterval     int32  `json:"fetchInterval"`
+	AggregateInterval int32  `json:"aggregateInterval"`
+	SubmitInterval    int32  `json:"submitInterval"`
+	Decimals          *int   `json:"decimals"`
+	FeedDataFreshness *int   `json:"feedDataFreshness"`
+	// FrozenAfter (ms) excludes a source whose value has not changed for this
+	// long while most of the config's other sources did change (see
+	// fetcher filterFrozenFeeds). Unset or <= 0 disables it.
+	FrozenAfter          *int    `json:"frozenAfter"`
 	MultiplyBy           *string `json:"multiplyBy"`
 	MultiplyByReciprocal bool    `json:"multiplyByReciprocal"`
 	// PriceSource selects the per-feed price for CEX sources: PriceSourceMid
@@ -56,6 +60,7 @@ type Entry struct {
 	SubmitInterval       *int32      `json:"submitInterval"`
 	Decimals             *int        `json:"decimals"`
 	FeedDataFreshness    *int        `json:"feedDataFreshness"`
+	FrozenAfter          *int        `json:"frozenAfter"`
 	MultiplyBy           *string     `json:"multiplyBy"`
 	MultiplyByReciprocal bool        `json:"multiplyByReciprocal"`
 	PriceSource          string      `json:"priceSource"`
@@ -184,6 +189,7 @@ func (s *Store) Set(entries []Entry) error {
 			SubmitInterval:       orDefault(e.SubmitInterval, DefaultSubmitInterval),
 			Decimals:             e.Decimals,
 			FeedDataFreshness:    e.FeedDataFreshness,
+			FrozenAfter:          e.FrozenAfter,
 			MultiplyBy:           e.MultiplyBy,
 			MultiplyByReciprocal: e.MultiplyByReciprocal,
 			PriceSource:          e.PriceSource,
