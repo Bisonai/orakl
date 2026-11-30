@@ -114,13 +114,19 @@ func TestRESTMetricsUnmatchedRoute(t *testing.T) {
 	srv := newTestServer(t)
 
 	notFound := restCount(keyDesc, OtherEndpointLabel, "404")
-	unauth := restCount(UnknownKeyLabel, OtherEndpointLabel, "401")
+	unknownNotFound := restCount(UnknownKeyLabel, OtherEndpointLabel, "404")
 
+	// unmatched routes (the "/" catch-all also takes wrong methods) are 404 with or without a valid key
 	assert.Equal(t, 404, get(t, srv.URL+"/no-such-route", namedKey))
-	assert.Equal(t, 401, get(t, srv.URL+"/wp-login.php", ""))
+	assert.Equal(t, 404, get(t, srv.URL+"/wp-login.php", ""))
+	assert.Equal(t, 404, get(t, srv.URL+"/wp-login.php", "wrong-key"))
+	resp, err := http.Post(srv.URL+"/symbols", "application/json", nil)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 
 	assert.Equal(t, notFound+1, restCount(keyDesc, OtherEndpointLabel, "404"))
-	assert.Equal(t, unauth+1, restCount(UnknownKeyLabel, OtherEndpointLabel, "401"))
+	assert.Equal(t, unknownNotFound+3, restCount(UnknownKeyLabel, OtherEndpointLabel, "404"))
 }
 
 func TestKeyStoreErrorIsUnavailable(t *testing.T) {

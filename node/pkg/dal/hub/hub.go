@@ -30,6 +30,11 @@ type Hub struct {
 	Clients    map[*websocket.Conn]map[string]struct{}
 	Register   chan *websocket.Conn
 	Unregister chan *websocket.Conn
+	// senders queues each client's messages for its writer goroutine, so a
+	// slow client never delays a broadcast to the others.
+	senders map[*websocket.Conn]chan *dalcommon.OutgoingSubmissionData
+	// collector serves the snapshot sent on subscribe; set by Start.
+	collector *collector.Collector
 	// ctx is set by Start; symbols added after it get their broadcaster at once.
 	ctx context.Context
 	mu  sync.RWMutex
@@ -40,6 +45,11 @@ const (
 	CleanupInterval = time.Hour
 	WriteTimeout    = 10 * time.Second
 )
+
+// sendQueueSize bounds a client's unsent messages, ~7 s of every symbol
+// (~550 msg/s); a client that falls further behind is disconnected. A var so
+// tests can lower it.
+var sendQueueSize = 4096
 
 func HubSetup(ctx context.Context, configs []types.Config) *Hub {
 	symbolsMap := make(map[string]struct{})
@@ -56,6 +66,7 @@ func NewHub(symbols map[string]struct{}) *Hub {
 		Symbols:    symbols,
 		streams:    make(map[string]chan *dalcommon.OutgoingSubmissionData),
 		Clients:    make(map[*websocket.Conn]map[string]struct{}),
+		senders:    make(map[*websocket.Conn]chan *dalcommon.OutgoingSubmissionData),
 		Register:   make(chan *websocket.Conn),
 		Unregister: make(chan *websocket.Conn),
 	}
@@ -67,6 +78,7 @@ func (h *Hub) Start(ctx context.Context, collector *collector.Collector) {
 
 	h.mu.Lock()
 	h.ctx = ctx
+	h.collector = collector
 	streams := collector.Streams()
 	for symbol := range h.Symbols {
 		if stream, ok := streams[symbol]; ok {
@@ -121,18 +133,33 @@ func (h *Hub) RemoveSymbols(symbols []string) {
 	}
 }
 
-// HandleSubscription subscribes client to the known symbols in msg and returns
-// the number of new subscriptions (known symbols not already subscribed).
+// HandleSubscription subscribes client to the known symbols in msg, queues
+// each new subscription's latest value (if any) as a snapshot, and returns the
+// number of new subscriptions (known symbols not already subscribed).
 func (h *Hub) HandleSubscription(client *websocket.Conn, msg Subscription) int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	// read the snapshot before taking h.mu: collector locks are never taken under it
+	h.mu.RLock()
+	col := h.collector
+	h.mu.RUnlock()
+	snapshot := map[string]*dalcommon.OutgoingSubmissionData{}
+	if col != nil {
+		for _, param := range msg.Params {
+			symbol := strings.TrimPrefix(param, "submission@")
+			if data, err := col.GetLatestData(symbol); err == nil {
+				snapshot[symbol] = data
+			}
+		}
+	}
 
+	h.mu.Lock()
 	subscriptions, ok := h.Clients[client]
 	if !ok {
 		subscriptions = map[string]struct{}{}
 	}
+	send := h.senderLocked(client)
 
 	valid := 0
+	full := false
 	for _, param := range msg.Params {
 		symbol := strings.TrimPrefix(param, "submission@")
 		if _, ok := h.Symbols[symbol]; !ok {
@@ -143,10 +170,79 @@ func (h *Hub) HandleSubscription(client *websocket.Conn, msg Subscription) int {
 		}
 		subscriptions[symbol] = struct{}{}
 		valid++
+		// queued under h.mu, so it precedes any broadcast for symbol
+		if data, ok := snapshot[symbol]; ok && !full {
+			select {
+			case send <- data:
+			default:
+				full = true
+			}
+		}
 	}
 	h.Clients[client] = subscriptions
+	h.mu.Unlock()
 
+	if full {
+		h.dropClient(client, websocket.StatusPolicyViolation, "send queue full")
+	}
 	return valid
+}
+
+// senderLocked returns client's send queue, starting its writer if needed.
+// h.mu must be held for writing.
+func (h *Hub) senderLocked(client *websocket.Conn) chan *dalcommon.OutgoingSubmissionData {
+	if send, ok := h.senders[client]; ok {
+		return send
+	}
+	ctx := h.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	send := make(chan *dalcommon.OutgoingSubmissionData, sendQueueSize)
+	h.senders[client] = send
+	go h.writeLoop(ctx, client, send)
+	return send
+}
+
+// writeLoop writes client's queued messages until the queue is closed (client
+// removed) or a write fails (client dropped).
+func (h *Hub) writeLoop(ctx context.Context, client *websocket.Conn, send chan *dalcommon.OutgoingSubmissionData) {
+	for data := range send {
+		writeCtx, cancel := context.WithTimeout(ctx, WriteTimeout)
+		err := wsjson.Write(writeCtx, client, data)
+		cancel()
+		if err != nil {
+			if !errors.Is(err, net.ErrClosed) {
+				log.Warn().Err(err).Msg("failed to write message to client")
+			}
+			h.dropClient(client, websocket.StatusGoingAway, "write failed")
+			return
+		}
+	}
+}
+
+// dropClient removes client, stops its writer and closes it in the background.
+func (h *Hub) dropClient(client *websocket.Conn, code websocket.StatusCode, reason string) {
+	h.mu.Lock()
+	if !h.deleteClientLocked(client) {
+		h.mu.Unlock()
+		return
+	}
+	h.mu.Unlock()
+	closeAsync([]*websocket.Conn{client}, code, reason)
+}
+
+// deleteClientLocked forgets client and closes its send queue; it reports
+// whether client was known. h.mu must be held for writing.
+func (h *Hub) deleteClientLocked(client *websocket.Conn) bool {
+	_, known := h.Clients[client]
+	send, hasSender := h.senders[client]
+	if hasSender {
+		close(send)
+		delete(h.senders, client)
+	}
+	delete(h.Clients, client)
+	return known || hasSender
 }
 
 func (h *Hub) handleClientRegistration(ctx context.Context) {
@@ -163,29 +259,17 @@ func (h *Hub) handleClientRegistration(ctx context.Context) {
 }
 
 func (h *Hub) addClient(client *websocket.Conn) {
-	h.mu.Lock() // Use write lock for both checking and insertion
+	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, ok := h.Clients[client]; ok {
-		return
+	if _, ok := h.Clients[client]; !ok {
+		h.Clients[client] = make(map[string]struct{})
 	}
-	h.Clients[client] = make(map[string]struct{})
+	h.senderLocked(client)
 }
 
 func (h *Hub) removeClient(client *websocket.Conn) {
-	h.mu.Lock() // Use write lock for both checking and removal
-	subscriptions, ok := h.Clients[client]
-	if !ok {
-		h.mu.Unlock()
-		return
-	}
-	delete(h.Clients, client)
-	for symbol := range subscriptions {
-		delete(subscriptions, symbol)
-	}
-	h.mu.Unlock()
-
-	// Close after unlock: the close handshake can block for seconds.
-	closeAsync([]*websocket.Conn{client}, websocket.StatusNormalClosure, "")
+	// Closed after unlock: the close handshake can block for seconds.
+	h.dropClient(client, websocket.StatusNormalClosure, "")
 }
 
 // closeAsync closes clients in the background, outside h.mu: Close waits up to
@@ -208,12 +292,11 @@ func (h *Hub) broadcastDataForSymbol(ctx context.Context, symbol string, stream 
 	}
 }
 
-// castSubmissionData sends data to the clients subscribed to symbol, if stream
-// is the symbol's current stream.
-func (h *Hub) castSubmissionData(ctx context.Context, data *dalcommon.OutgoingSubmissionData, symbol string, stream chan *dalcommon.OutgoingSubmissionData) {
-	var wg sync.WaitGroup
-	var failedMu sync.Mutex
-	var failedClients []*websocket.Conn
+// castSubmissionData queues data for the clients subscribed to symbol, if
+// stream is the symbol's current stream. It never waits on a client: one whose
+// queue is full is disconnected.
+func (h *Hub) castSubmissionData(_ context.Context, data *dalcommon.OutgoingSubmissionData, symbol string, stream chan *dalcommon.OutgoingSubmissionData) {
+	var full []*websocket.Conn
 
 	h.mu.RLock()
 	if current, ok := h.streams[symbol]; !ok || current != stream {
@@ -221,31 +304,24 @@ func (h *Hub) castSubmissionData(ctx context.Context, data *dalcommon.OutgoingSu
 		return
 	}
 	for client, subscriptions := range h.Clients {
-		if _, ok := subscriptions[symbol]; ok {
-			wg.Add(1)
-			go func(entry *websocket.Conn) {
-				defer wg.Done()
-				writeCtx, cancel := context.WithTimeout(ctx, WriteTimeout)
-				defer cancel()
-				if err := wsjson.Write(writeCtx, entry, data); err != nil {
-					log.Warn().Err(err).Msg("failed to write message to client")
-					failedMu.Lock()
-					failedClients = append(failedClients, entry)
-					failedMu.Unlock()
-				}
-			}(client)
+		if _, ok := subscriptions[symbol]; !ok {
+			continue
+		}
+		send, ok := h.senders[client]
+		if !ok {
+			continue
+		}
+		select {
+		case send <- data:
+		default:
+			full = append(full, client)
 		}
 	}
 	h.mu.RUnlock()
-	wg.Wait()
 
-	if len(failedClients) > 0 {
-		h.mu.Lock()
-		for _, client := range failedClients {
-			delete(h.Clients, client)
-		}
-		h.mu.Unlock()
-		closeAsync(failedClients, websocket.StatusGoingAway, "write failed")
+	for _, client := range full {
+		log.Warn().Str("symbol", symbol).Msg("client send queue full, disconnecting")
+		h.dropClient(client, websocket.StatusPolicyViolation, "send queue full")
 	}
 }
 
@@ -268,7 +344,7 @@ func (h *Hub) cleanup() {
 	h.mu.Lock()
 	for client, subscriptions := range h.Clients {
 		if len(subscriptions) == 0 {
-			delete(h.Clients, client)
+			h.deleteClientLocked(client)
 			idle = append(idle, client)
 		}
 	}

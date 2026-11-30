@@ -2,6 +2,7 @@ package apiv2
 
 import (
 	"net/http"
+	"time"
 
 	"bisonai.com/orakl/node/pkg/dal/collector"
 	"bisonai.com/orakl/node/pkg/dal/history"
@@ -28,6 +29,9 @@ type ServerV2 struct {
 	// historyCache serves repeated /history requests from memory
 	historyCache *historyCache
 	mux          *http.ServeMux
+	// websocket keepalive; set before serving
+	pingInterval time.Duration
+	pingTimeout  time.Duration
 }
 
 type ServerV2Config struct {
