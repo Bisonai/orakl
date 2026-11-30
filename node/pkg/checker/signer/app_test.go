@@ -211,8 +211,31 @@ func TestSetUpNonPositiveIntervalUsesDefault(t *testing.T) {
 		if err := setUp(context.Background()); err != nil {
 			t.Fatalf("setUp(%s): %v", v, err)
 		}
-		if signerCheckInterval != DEFAULT_SIGNER_CHECK_INTERVAL_HOUR*time.Hour {
+		if signerCheckInterval != defaultSignerCheckInterval {
 			t.Fatalf("interval %s: got %s, want default", v, signerCheckInterval)
 		}
+	}
+}
+
+func TestParseSignerCheckInterval(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want time.Duration
+	}{
+		{"", defaultSignerCheckInterval},
+		{"30m", 30 * time.Minute},
+		{"24h", 24 * time.Hour},
+		{"bogus", defaultSignerCheckInterval},
+		{"1", defaultSignerCheckInterval},
+		{"0s", defaultSignerCheckInterval},
+		{"-1h", defaultSignerCheckInterval},
+	}
+	for _, c := range cases {
+		if got := parseSignerCheckInterval(c.raw); got != c.want {
+			t.Errorf("parseSignerCheckInterval(%q) = %s, want %s", c.raw, got, c.want)
+		}
+	}
+	if defaultSignerCheckInterval != time.Hour {
+		t.Fatalf("default = %s, want 1h", defaultSignerCheckInterval)
 	}
 }
