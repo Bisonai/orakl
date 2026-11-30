@@ -1232,7 +1232,7 @@
     }
   },
   "KRW-USD": {
-    "tag": "basic",
+    "tag": "standard",
     "mainnet": {
       "proxy": "0xc90431adfa8ee2bfeb97d03800a6e6f765ab117b",
       "feed": "0x1b1508dbb318fec1b42648f455910547d6393efe"
