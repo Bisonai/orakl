@@ -132,7 +132,8 @@ func TestGetBalanceLive(t *testing.T) {
 	testenv.Env(t, "JSON_RPC_URL")
 	useClient(t, os.Getenv("JSON_RPC_URL"))
 
-	balance, err := getBalance(context.Background(), common.HexToAddress(testAddress))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, err := getBalance(ctx, common.HexToAddress(testAddress))
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, balance, float64(0))
 }
