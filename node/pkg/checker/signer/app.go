@@ -52,13 +52,17 @@ func setUp(ctx context.Context) error {
 // parseSignerCheckInterval returns the SIGNER_CHECK_INTERVAL override, or the
 // default when it is unset, invalid or non-positive.
 func parseSignerCheckInterval(raw string) time.Duration {
+	if raw == "" {
+		log.Info().Msgf("Using default signer check interval of %s", defaultSignerCheckInterval)
+		return defaultSignerCheckInterval
+	}
 	interval, err := time.ParseDuration(raw)
 	if err == nil && interval <= 0 {
 		// time.NewTicker panics on non-positive intervals.
 		err = fmt.Errorf("non-positive interval %s", interval)
 	}
 	if err != nil {
-		log.Info().Err(err).Msgf("Using default signer check interval of %s", defaultSignerCheckInterval)
+		log.Warn().Err(err).Msgf("Invalid SIGNER_CHECK_INTERVAL, using default signer check interval of %s", defaultSignerCheckInterval)
 		return defaultSignerCheckInterval
 	}
 	return interval
