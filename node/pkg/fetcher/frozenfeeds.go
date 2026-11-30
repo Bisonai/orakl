@@ -16,7 +16,7 @@ import (
 type frozenFeedTracker struct {
 	mu     sync.Mutex
 	last   map[int32]feedValueChange
-	frozen map[int32]struct{}
+	frozen map[int32]time.Time // feed ID -> excluded since
 }
 
 type feedValueChange struct {
@@ -101,9 +101,9 @@ func (t *frozenFeedTracker) reconcile(c *LocalAggregator, feeds []*FeedData, exc
 			continue
 		}
 		if t.frozen == nil {
-			t.frozen = make(map[int32]struct{})
+			t.frozen = make(map[int32]time.Time)
 		}
-		t.frozen[id] = struct{}{}
+		t.frozen[id] = now
 		log.Warn().Str("Player", "LocalAggregator").
 			Str("config", c.Name).
 			Int32("feedID", id).

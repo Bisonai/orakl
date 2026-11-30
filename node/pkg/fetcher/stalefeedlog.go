@@ -13,7 +13,7 @@ import (
 // set (aggregators are recreated on refresh), so it cannot grow without bound.
 type staleFeedLog struct {
 	mu    sync.Mutex
-	stale map[int32]struct{}
+	stale map[int32]time.Time // feed ID -> excluded since
 	// start of the last reconciled pass; older passes are skipped
 	lastPass time.Time
 }
@@ -71,9 +71,9 @@ func (p *staleFeedPass) end() {
 			continue
 		}
 		if s.stale == nil {
-			s.stale = make(map[int32]struct{})
+			s.stale = make(map[int32]time.Time)
 		}
-		s.stale[e.feed.FeedID] = struct{}{}
+		s.stale[e.feed.FeedID] = p.start
 		log.Warn().Str("Player", "LocalAggregator").
 			Str("config", c.Name).
 			Int32("feedID", e.feed.FeedID).

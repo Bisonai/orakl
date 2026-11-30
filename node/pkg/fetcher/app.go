@@ -323,6 +323,14 @@ func (a *App) applyState(state *fetcherState) {
 	}
 	metrics.SetLocalAggregateConfigs(names)
 	metrics.SetFeeds(a.LatestFeedDataMap, feedNames)
+	aggregators := state.localAggregators
+	metrics.SetFeedExclusions(func() []metrics.FeedExclusion {
+		var out []metrics.FeedExclusion
+		for _, localAggregator := range aggregators {
+			out = append(out, localAggregator.feedExclusions()...)
+		}
+		return out
+	})
 }
 
 func (a *App) buildState(ctx context.Context) (*fetcherState, error) {
