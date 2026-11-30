@@ -547,6 +547,8 @@ task local:script-test-connection
 task local:script-test-raft
 ```
 
+After a deploy, run the read-only go/no-go check (needs kube access): `go -C node run ./script/gonogo --net kairos`. See [script/gonogo/README.md](script/gonogo/README.md).
+
 ### CLI
 
 ```sh
