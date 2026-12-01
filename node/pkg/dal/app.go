@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"bisonai.com/orakl/node/pkg/common/types"
@@ -86,7 +87,13 @@ func Run(ctx context.Context) error {
 
 	startConfigReload(ctx, chain, len(configs), collector, hub)
 
-	err = apiv2.Start(ctx, apiv2.WithCollector(collector), apiv2.WithHub(hub), apiv2.WithKeyCache(keyCache), apiv2.WithKeyStore(keyStore), apiv2.WithHistory(historyStore))
+	wsMax, err := wsMaxConnectionsPerKey()
+	if err != nil {
+		log.Error().Err(err).Msg("Invalid " + envWSMaxConnectionsPerKey)
+		return err
+	}
+
+	err = apiv2.Start(ctx, apiv2.WithCollector(collector), apiv2.WithHub(hub), apiv2.WithKeyCache(keyCache), apiv2.WithKeyStore(keyStore), apiv2.WithHistory(historyStore), apiv2.WithWSMaxConnectionsPerKey(wsMax))
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to start DAL WS server")
 		return err
@@ -134,4 +141,21 @@ func fetchConfigs(ctx context.Context, chain string) ([]Config, error) {
 	}
 	log.Info().Str("chain", chain).Int("count", len(configs)).Msg("Loaded configs")
 	return configs, nil
+}
+
+const envWSMaxConnectionsPerKey = "DAL_WS_MAX_CONNECTIONS_PER_KEY"
+
+// wsMaxConnectionsPerKey reads DAL_WS_MAX_CONNECTIONS_PER_KEY: concurrent
+// websocket connections per API key, default apiv2.DefaultWSMaxConnectionsPerKey,
+// 0 = no limit.
+func wsMaxConnectionsPerKey() (int, error) {
+	raw := os.Getenv(envWSMaxConnectionsPerKey)
+	if raw == "" {
+		return apiv2.DefaultWSMaxConnectionsPerKey, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s=%q: want a non-negative integer", envWSMaxConnectionsPerKey, raw)
+	}
+	return n, nil
 }

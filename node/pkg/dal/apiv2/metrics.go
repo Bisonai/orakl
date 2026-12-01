@@ -32,6 +32,10 @@ var (
 		Name: "dal_websocket_connections_total",
 		Help: "Total number of WebSocket connections",
 	}, []string{"key"})
+	wsRejectedTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "dal_websocket_rejected_total",
+		Help: "WebSocket connections refused (429) because the API key holds the maximum, by key.",
+	}, []string{"key"})
 	wsSubscriptionsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "dal_websocket_subscriptions_total",
 		Help: "Total number of new WebSocket subscriptions to known symbols",
