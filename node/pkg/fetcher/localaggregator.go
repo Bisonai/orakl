@@ -88,7 +88,7 @@ func (c *LocalAggregator) Job(ctx context.Context) error {
 }
 
 func (c *LocalAggregator) processFeeds(ctx context.Context, feeds []*FeedData) error {
-	if isFXPricePair(c.Name) {
+	if isFXPricePair(c.Config) {
 		return c.processFXPricePair(ctx, feeds)
 	}
 	return c.processVolumeWeightedFeeds(ctx, feeds)

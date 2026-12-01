@@ -322,6 +322,11 @@ func (a *App) applyState(state *fetcherState) {
 		}
 	}
 	metrics.SetLocalAggregateConfigs(names)
+	categories := make(map[string]string, len(state.localAggregators))
+	for _, localAggregator := range state.localAggregators {
+		categories[localAggregator.Name] = localAggregator.Category
+	}
+	metrics.SetConfigCategories(categories)
 	metrics.SetFeeds(a.LatestFeedDataMap, feedNames)
 	aggregators := state.localAggregators
 	metrics.SetFeedExclusions(func() []metrics.FeedExclusion {

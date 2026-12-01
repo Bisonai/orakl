@@ -15,7 +15,7 @@ const bundle = `[
      {"name": "http-BTC-USDT", "definition": {"url": "https://example.com", "reducers": []}},
      {"name": "uni-BTC-USDT", "definition": {"type": "UniswapPool", "chainId": "1", "address": "0x1"}}
    ]},
-  {"name": "KRW-USD", "decimals": 16,
+  {"name": "KRW-USD", "decimals": 16, "category": "fx",
    "feeds": [{"name": "http-KRW-USD", "definition": {"url": "https://example.com/krw"}}]}
 ]`
 
@@ -55,6 +55,8 @@ func TestSetAndQuery(t *testing.T) {
 	assert.Equal(t, int32(DefaultAggregateInterval), krw.AggregateInterval)
 	assert.Equal(t, int32(DefaultSubmitInterval), krw.SubmitInterval)
 	assert.Equal(t, 16, *krw.Decimals)
+	assert.Equal(t, CategoryFX, krw.Category)
+	assert.Empty(t, btc.Category, "no category in the bundle")
 
 	assert.Len(t, s.Feeds(btc.ID), 3)
 	withFeeds := s.ConfigsWithFeeds()
