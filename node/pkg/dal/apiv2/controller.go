@@ -68,6 +68,9 @@ func Start(ctx context.Context, opts ...ServerV2Option) error {
 
 	wsServer := NewServer(config.Collector, config.KeyCache, config.KeyStore, config.Hub)
 	wsServer.SetHistory(config.History)
+	if config.WSMaxConnectionsPerKey != nil {
+		wsServer.wsMaxPerKey = *config.WSMaxConnectionsPerKey
+	}
 	httpServer := &http.Server{
 		Handler: wsServer,
 		// not cancelled by ctx, so Shutdown lets in-flight requests finish
@@ -107,6 +110,8 @@ func NewServer(collector *collector.Collector, keyCache *keycache.KeyCache, keyS
 		historyCache: newHistoryCache(),
 		pingInterval: wsPingInterval,
 		pingTimeout:  wsPingTimeout,
+		wsMaxPerKey:  DefaultWSMaxConnectionsPerKey,
+		wsConns:      make(map[string]int),
 	}
 	serveMux := http.NewServeMux()
 
@@ -173,6 +178,14 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// websocket traffic is tracked by the dal_websocket_* metrics
 	if isWS {
+		key := r.Header.Get("X-API-Key")
+		if !s.acquireWS(key) {
+			wsRejectedTotal.WithLabelValues(label).Inc()
+			writeError(w, http.StatusTooManyRequests, fmt.Sprintf("too many websocket connections for this API key (max %d)", s.wsMaxPerKey))
+			return
+		}
+		// WSHandler returns when the connection ends
+		defer s.releaseWS(key)
 		s.mux.ServeHTTP(w, r)
 		return
 	}
@@ -194,6 +207,9 @@ func (s *ServerV2) checkAPIKey(ctx context.Context, key string) (string, bool, e
 	if description, ok := s.keyCache.Get(key); ok {
 		return keyLabel(description), true, nil
 	}
+	if s.keyCache.IsInvalid(key) {
+		return "", false, nil
+	}
 
 	description, ok, err := s.keyStore.Lookup(ctx, key)
 	if err != nil {
@@ -201,6 +217,7 @@ func (s *ServerV2) checkAPIKey(ctx context.Context, key string) (string, bool, e
 		return "", false, err
 	}
 	if !ok {
+		s.keyCache.SetInvalid(key)
 		return "", false, nil
 	}
 
@@ -254,6 +271,28 @@ func (s *ServerV2) WSHandler(w http.ResponseWriter, r *http.Request) {
 			wsSubscriptionsTotal.WithLabelValues(label).Add(float64(valid))
 		}
 	}
+}
+
+// acquireWS reserves one of key's websocket connections; false when key
+// already holds wsMaxPerKey (0 = no limit).
+func (s *ServerV2) acquireWS(key string) bool {
+	s.wsMu.Lock()
+	defer s.wsMu.Unlock()
+	if s.wsMaxPerKey > 0 && s.wsConns[key] >= s.wsMaxPerKey {
+		return false
+	}
+	s.wsConns[key]++
+	return true
+}
+
+func (s *ServerV2) releaseWS(key string) {
+	s.wsMu.Lock()
+	defer s.wsMu.Unlock()
+	if s.wsConns[key] <= 1 {
+		delete(s.wsConns, key)
+		return
+	}
+	s.wsConns[key]--
 }
 
 // keepAlive pings c every interval and closes it when a pong does not arrive

@@ -360,6 +360,7 @@ DAL does not use PostgreSQL. API keys are stored in a SQLite file and usage is e
 | `DAL_HISTORY_PATH` | SQLite file of the price history. Default `history.db` in the directory of `DAL_SQLITE_PATH`. |
 | `DAL_HISTORY_INTERVAL` | Sampling window; the last value per symbol per window is kept. Default `5m`; must divide `1h`. |
 | `DAL_HISTORY_RETENTION` | History older than this is deleted hourly. Default `168h`, at least `24h`; `range=7d` needs `168h`. |
+| `DAL_WS_MAX_CONNECTIONS_PER_KEY` | Concurrent `/ws` connections per API key; more are refused with 429 (`dal_websocket_rejected_total`). Default `10`, `0` = no limit. |
 
 ### Price history
 
@@ -390,7 +391,7 @@ printf '%s,%s\n' "$k" "<description>" | dalbin keys import -
 unset k
 ```
 
-The description is used as the `key` label of the metrics, so give every key a short, unique one. A new key works immediately. A removed key, or a changed description, can take up to 1 hour (key cache TTL) to apply to new requests and new WebSocket connections. Established WebSocket connections are only checked at connect time and are not dropped when their key is removed; restart DAL to apply at once and drop them.
+The description is used as the `key` label of the metrics, so give every key a short, unique one. A new key works immediately, unless a client already tried it while it was missing: rejected keys are remembered for 30 s. A removed key, or a changed description, can take up to 1 hour (key cache TTL) to apply to new requests and new WebSocket connections. Established WebSocket connections are only checked at connect time and are not dropped when their key is removed; restart DAL to apply at once and drop them.
 
 `keys import` only adds or updates keys; it never deletes keys missing from the CSV.
 

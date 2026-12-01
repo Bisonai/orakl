@@ -41,7 +41,6 @@ type Hub struct {
 }
 
 const (
-	MAX_CONNECTIONS = 10
 	CleanupInterval = time.Hour
 	WriteTimeout    = 10 * time.Second
 )

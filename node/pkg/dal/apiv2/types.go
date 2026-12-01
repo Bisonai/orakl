@@ -2,6 +2,7 @@ package apiv2
 
 import (
 	"net/http"
+	"sync"
 	"time"
 
 	"bisonai.com/orakl/node/pkg/dal/collector"
@@ -32,7 +33,15 @@ type ServerV2 struct {
 	// websocket keepalive; set before serving
 	pingInterval time.Duration
 	pingTimeout  time.Duration
+	// open websocket connections per API key, limited to wsMaxPerKey (0 = no limit)
+	wsMaxPerKey int
+	wsMu        sync.Mutex
+	wsConns     map[string]int
 }
+
+// DefaultWSMaxConnectionsPerKey is the websocket connection limit per API key
+// unless WithWSMaxConnectionsPerKey sets another.
+const DefaultWSMaxConnectionsPerKey = 10
 
 type ServerV2Config struct {
 	Port      string
@@ -41,6 +50,8 @@ type ServerV2Config struct {
 	KeyCache  *keycache.KeyCache
 	KeyStore  *keystore.Store
 	History   *history.Store
+	// nil = DefaultWSMaxConnectionsPerKey
+	WSMaxConnectionsPerKey *int
 }
 
 type ServerV2Option func(*ServerV2Config)
@@ -79,5 +90,13 @@ func WithKeyCache(k *keycache.KeyCache) ServerV2Option {
 func WithHistory(h *history.Store) ServerV2Option {
 	return func(config *ServerV2Config) {
 		config.History = h
+	}
+}
+
+// WithWSMaxConnectionsPerKey limits concurrent websocket connections per API
+// key; 0 disables the limit.
+func WithWSMaxConnectionsPerKey(n int) ServerV2Option {
+	return func(config *ServerV2Config) {
+		config.WSMaxConnectionsPerKey = &n
 	}
 }
