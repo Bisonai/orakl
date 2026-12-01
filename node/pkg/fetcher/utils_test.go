@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 
+	"bisonai.com/orakl/node/pkg/nodeconfig"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -101,4 +102,22 @@ func TestFetchSingle(t *testing.T) {
 		t.Fatalf("error fetching single: %v", err)
 	}
 	assert.Greater(t, result, float64(0))
+}
+
+func TestIsFXPricePair(t *testing.T) {
+	cases := []struct {
+		cfg  Config
+		want bool
+	}{
+		{Config{Name: "SGD-USD", Category: nodeconfig.CategoryFX}, true},
+		{Config{Name: "KRW-USD", Category: nodeconfig.CategoryCrypto}, false}, // category wins over the legacy list
+		{Config{Name: "AAPL-USD", Category: nodeconfig.CategoryEquity}, false},
+		{Config{Name: "KRW-USD"}, true},  // no category: legacy list
+		{Config{Name: "SGD-USD"}, false}, // not in the legacy list
+		{Config{Name: "D-USD"}, false},   // substring of a listed name
+		{Config{Name: "BTC-USDT"}, false},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, isFXPricePair(tc.cfg), "%+v", tc.cfg)
+	}
 }

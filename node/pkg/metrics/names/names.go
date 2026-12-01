@@ -37,11 +37,16 @@ const (
 
 	SignerRotationFailures = "orakl_node_signer_rotation_failures_total"
 
+	// 1 per loaded config, labelled with its category (crypto/fx/equity, or
+	// "unknown"); join on name to select e.g. FX pairs in rules/dashboards.
+	ConfigInfo = "orakl_node_config_info"
+
 	NameLabel     = "name"
 	ConfigLabel   = "config"
 	FeedLabel     = "feed"
 	TypeLabel     = "type"
 	ReasonLabel   = "reason"
+	CategoryLabel = "category"
 	PeerTypeLabel = "peer_type"
 	KindLabel     = "kind"
 	PathLabel     = "path"

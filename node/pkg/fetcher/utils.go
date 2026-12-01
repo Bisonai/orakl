@@ -2,10 +2,12 @@ package fetcher
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
+	"bisonai.com/orakl/node/pkg/nodeconfig"
 	"bisonai.com/orakl/node/pkg/utils/calculator"
 	"bisonai.com/orakl/node/pkg/utils/reducer"
 	"bisonai.com/orakl/node/pkg/utils/request"
@@ -64,6 +66,12 @@ func calculateMedian(feedData []*FeedData) (float64, error) {
 	return calculator.GetFloatMed(prices)
 }
 
-func isFXPricePair(name string) bool {
-	return strings.Contains(ForeignExchangePricePairs, name)
+// isFXPricePair reports whether a config is aggregated as FX (plain median).
+// The config's category decides; without one, the legacy name list does
+// (exact match: substring matching also hit e.g. "D-USD").
+func isFXPricePair(c Config) bool {
+	if c.Category != "" {
+		return c.Category == nodeconfig.CategoryFX
+	}
+	return slices.Contains(strings.Split(ForeignExchangePricePairs, ","), c.Name)
 }
