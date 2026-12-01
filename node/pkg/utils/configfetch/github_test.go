@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -105,7 +104,7 @@ func verifyJWT(t *testing.T, pub *rsa.PublicKey, jwt, clientID string) bool {
 	return c.Iss == clientID && c.Iat < now && c.Exp > now && c.Exp-c.Iat <= 600
 }
 
-// writeKey writes a fresh RSA key as PEM (PKCS#1 or PKCS#8) and returns its path.
+// writeKey returns a fresh RSA key as PEM (PKCS#1 or PKCS#8).
 func writeKey(t *testing.T, pkcs8 bool) (string, *rsa.PrivateKey) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -116,9 +115,7 @@ func writeKey(t *testing.T, pkcs8 bool) (string, *rsa.PrivateKey) {
 		require.NoError(t, err)
 		block = &pem.Block{Type: "PRIVATE KEY", Bytes: der}
 	}
-	path := filepath.Join(t.TempDir(), "app.pem")
-	require.NoError(t, os.WriteFile(path, pem.EncodeToMemory(block), 0o600))
-	return path, key
+	return string(pem.EncodeToMemory(block)), key
 }
 
 // useGitHub configures the App env against f and resets the token cache.
@@ -132,7 +129,7 @@ func useGitHub(t *testing.T, f *fakeGitHub, keyFile string) {
 	appsMu.Unlock()
 	t.Setenv("CONFIG_GITHUB_APP_CLIENT_ID", "Iv1.test")
 	t.Setenv("CONFIG_GITHUB_INSTALLATION_ID", "123")
-	t.Setenv("CONFIG_GITHUB_APP_KEY_FILE", keyFile)
+	t.Setenv("CONFIG_GITHUB_APP_KEY", keyFile)
 	t.Setenv("CONFIG_GITHUB_REF", "")
 }
 
@@ -237,8 +234,19 @@ func TestGitHubAppPartialEnv(t *testing.T) {
 	fastPolicy(t)
 	t.Setenv("CONFIG_GITHUB_APP_CLIENT_ID", "Iv1.test")
 	t.Setenv("CONFIG_GITHUB_INSTALLATION_ID", "")
-	t.Setenv("CONFIG_GITHUB_APP_KEY_FILE", "")
+	t.Setenv("CONFIG_GITHUB_APP_KEY", "")
 
 	_, err := Fetch(context.Background(), FeedsPath("mainnet"))
 	require.ErrorContains(t, err, "must be set together")
+}
+
+func TestGitHubAppKeyEscapedNewlines(t *testing.T) {
+	fastPolicy(t)
+	keyPEM, key := writeKey(t, false)
+	f := newFakeGitHub(t, &key.PublicKey, "Iv1.test", "123", validBundle)
+	useGitHub(t, f, strings.ReplaceAll(keyPEM, "\n", `\n`)) // single-line env file form
+
+	_, err := Fetch(context.Background(), FeedsPath("mainnet"))
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, f.mints.Load())
 }

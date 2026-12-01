@@ -6,7 +6,7 @@
 //   - CONFIG_FALLBACK_URL: secondary source, tried after the primary in every
 //     round (default DefaultFallbackURL; set to an empty string to disable).
 //   - CONFIG_GITHUB_APP_CLIENT_ID, CONFIG_GITHUB_INSTALLATION_ID,
-//     CONFIG_GITHUB_APP_KEY_FILE, CONFIG_GITHUB_REF: read through the GitHub
+//     CONFIG_GITHUB_APP_KEY, CONFIG_GITHUB_REF: read through the GitHub
 //     contents API with a GitHub App token (see github.go). That source is tried
 //     first and the URL defaults above are dropped; CONFIG_BASE_URL /
 //     CONFIG_FALLBACK_URL are still tried after it when set explicitly.

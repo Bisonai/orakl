@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,7 +24,8 @@ import (
 )
 
 // GitHub App source: when CONFIG_GITHUB_APP_CLIENT_ID,
-// CONFIG_GITHUB_INSTALLATION_ID and CONFIG_GITHUB_APP_KEY_FILE are all set,
+// CONFIG_GITHUB_INSTALLATION_ID and CONFIG_GITHUB_APP_KEY (the App private key
+// PEM; escaped "\n" newlines are accepted for single-line env files) are all set,
 // configs are read from the orakl-config repo through the GitHub contents API
 // with a short-lived installation token, and that source is tried first.
 // CONFIG_GITHUB_REF (default master) selects the branch, tag or commit.
@@ -41,7 +44,7 @@ var githubAPI = "https://api.github.com"
 type githubApp struct {
 	clientID       string
 	installationID string
-	keyFile        string
+	keyPEM         []byte
 
 	mu      sync.Mutex
 	token   string
@@ -58,19 +61,23 @@ var (
 func githubFromEnv() (*githubApp, error) {
 	clientID := os.Getenv("CONFIG_GITHUB_APP_CLIENT_ID")
 	installationID := os.Getenv("CONFIG_GITHUB_INSTALLATION_ID")
-	keyFile := os.Getenv("CONFIG_GITHUB_APP_KEY_FILE")
-	if clientID == "" && installationID == "" && keyFile == "" {
+	keyPEM := os.Getenv("CONFIG_GITHUB_APP_KEY")
+	if clientID == "" && installationID == "" && keyPEM == "" {
 		return nil, nil
 	}
-	if clientID == "" || installationID == "" || keyFile == "" {
-		return nil, errors.New("CONFIG_GITHUB_APP_CLIENT_ID, CONFIG_GITHUB_INSTALLATION_ID and CONFIG_GITHUB_APP_KEY_FILE must be set together")
+	if clientID == "" || installationID == "" || keyPEM == "" {
+		return nil, errors.New("CONFIG_GITHUB_APP_CLIENT_ID, CONFIG_GITHUB_INSTALLATION_ID and CONFIG_GITHUB_APP_KEY must be set together")
 	}
-	k := clientID + "|" + installationID + "|" + keyFile
+	if !strings.Contains(keyPEM, "\n") {
+		keyPEM = strings.ReplaceAll(keyPEM, `\n`, "\n")
+	}
+	sum := sha256.Sum256([]byte(keyPEM))
+	k := clientID + "|" + installationID + "|" + hex.EncodeToString(sum[:])
 	appsMu.Lock()
 	defer appsMu.Unlock()
 	a, ok := apps[k]
 	if !ok {
-		a = &githubApp{clientID: clientID, installationID: installationID, keyFile: keyFile}
+		a = &githubApp{clientID: clientID, installationID: installationID, keyPEM: []byte(keyPEM)}
 		apps[k] = a
 	}
 	return a, nil
@@ -158,16 +165,11 @@ func (a *githubApp) Token(ctx context.Context) (token string, retryable bool, er
 	return a.token, false, nil
 }
 
-// jwt returns the App JWT (RS256) used to request an installation token. The
-// key file is read on every mint so a rotated key is picked up without restart.
+// jwt returns the App JWT (RS256) used to request an installation token.
 func (a *githubApp) jwt(now time.Time) (string, error) {
-	pemBytes, err := os.ReadFile(a.keyFile)
+	key, err := parseRSAKey(a.keyPEM)
 	if err != nil {
-		return "", fmt.Errorf("github app key: %w", err)
-	}
-	key, err := parseRSAKey(pemBytes)
-	if err != nil {
-		return "", fmt.Errorf("github app key %s: %w", a.keyFile, err)
+		return "", fmt.Errorf("CONFIG_GITHUB_APP_KEY: %w", err)
 	}
 	enc := base64.RawURLEncoding
 	header := enc.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
