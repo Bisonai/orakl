@@ -14,6 +14,7 @@ import (
 	"bisonai.com/orakl/node/pkg/nodeconfig"
 	"bisonai.com/orakl/node/pkg/testutil/testenv"
 	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 const (
@@ -231,6 +232,8 @@ func cleanup(ctx context.Context, testItems *TestItems) func() error {
 
 func TestMain(m *testing.M) {
 	zerolog.SetGlobalLevel(zerolog.ErrorLevel)
+	// set once, before any test goroutine logs; captureLogs swaps testLogs' target
+	log.Logger = zerolog.New(testLogs).With().Timestamp().Logger()
 	// setup
 	code := m.Run()
 
