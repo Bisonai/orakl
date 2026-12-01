@@ -149,9 +149,8 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			label = UnknownKeyLabel
 		}
-		rec := newStatusRecorder(w)
-		s.mux.ServeHTTP(rec, r)
-		observeREST(label, OtherEndpointLabel, rec.status)
+		writeError(w, http.StatusNotFound, "not found")
+		observeREST(label, OtherEndpointLabel, http.StatusNotFound)
 		return
 	}
 

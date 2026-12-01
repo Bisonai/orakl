@@ -43,5 +43,7 @@ type OutgoingSubmissionData struct {
 
 type UpdateTimes struct {
 	lastUpdates map[string]time.Time
-	mu          sync.RWMutex
+	// lastAggregates is the newest aggregateTime (unix ms) pushed per symbol
+	lastAggregates map[string]int64
+	mu             sync.RWMutex
 }

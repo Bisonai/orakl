@@ -27,6 +27,27 @@ func (u *UpdateTimes) Store(symbol string, time time.Time) {
 	u.lastUpdates[symbol] = time
 }
 
+// StorePush records a WebSocket push at now unless its aggregateTime (unix ms)
+// is not newer than the last one seen for symbol: DAL resends the latest value
+// as a snapshot on every (re)subscribe, which must not refresh a stale symbol.
+// An unparsable aggregateTime still counts as a push. It reports whether the
+// push was recorded.
+func (u *UpdateTimes) StorePush(symbol, aggregateTime string, now time.Time) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if agg, err := strconv.ParseInt(aggregateTime, 10, 64); err == nil {
+		if last, ok := u.lastAggregates[symbol]; ok && agg <= last {
+			return false
+		}
+		if u.lastAggregates == nil {
+			u.lastAggregates = make(map[string]int64)
+		}
+		u.lastAggregates[symbol] = agg
+	}
+	u.lastUpdates[symbol] = now
+	return true
+}
+
 // exportLastUpdates publishes the last WebSocket push time per expected
 // symbol. A symbol that is no longer expected (removed from config on reload,
 // or delisted) is dropped together with its series, so its frozen push time
@@ -39,6 +60,7 @@ func (u *UpdateTimes) exportLastUpdates(expected map[string]struct{}) {
 		if _, ok := expected[symbol]; !ok {
 			wsLastPushGauge.DeleteLabelValues(symbol)
 			delete(u.lastUpdates, symbol)
+			delete(u.lastAggregates, symbol)
 			continue
 		}
 		wsLastPushGauge.WithLabelValues(symbol).Set(float64(updateTime.UnixMilli()) / 1e3)
@@ -275,6 +297,6 @@ func handleWsMessage(ctx context.Context, data map[string]interface{}) error {
 	if err != nil {
 		return err
 	}
-	updateTimes.Store(wsData.Symbol, time.Now())
+	updateTimes.StorePush(wsData.Symbol, wsData.AggregateTime, time.Now())
 	return nil
 }
