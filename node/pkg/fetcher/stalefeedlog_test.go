@@ -3,25 +3,70 @@ package fetcher
 
 import (
 	"bytes"
+	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 )
 
-func captureLogs(t *testing.T) *bytes.Buffer {
+// testLogSink is the output of the package-global logger during tests
+// (installed once in TestMain). captureLogs redirects it under a mutex instead
+// of reassigning log.Logger: goroutines of earlier tests (a cancelled
+// fetcher's in-flight job) may still log, and reassigning the global while
+// they read it is a data race.
+type testLogSink struct {
+	mu  sync.Mutex
+	out io.Writer
+}
+
+func (s *testLogSink) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.out.Write(p)
+}
+
+func (s *testLogSink) swap(w io.Writer) io.Writer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.out
+	s.out = w
+	return prev
+}
+
+var testLogs = &testLogSink{out: os.Stderr}
+
+// capturedLogs is a buffer read while other goroutines may still write.
+type capturedLogs struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (c *capturedLogs) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.Write(p)
+}
+
+func (c *capturedLogs) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.String()
+}
+
+func captureLogs(t *testing.T) *capturedLogs {
 	t.Helper()
-	prevLogger, prevLevel := log.Logger, zerolog.GlobalLevel()
+	prevLevel := zerolog.GlobalLevel()
+	buf := &capturedLogs{}
+	prevOut := testLogs.swap(buf)
 	t.Cleanup(func() {
-		log.Logger = prevLogger
+		testLogs.swap(prevOut)
 		zerolog.SetGlobalLevel(prevLevel)
 	})
-	buf := &bytes.Buffer{}
-	log.Logger = zerolog.New(buf)
 	zerolog.SetGlobalLevel(zerolog.InfoLevel)
 	return buf
 }
