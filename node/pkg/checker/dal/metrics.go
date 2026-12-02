@@ -6,13 +6,12 @@ import (
 
 const (
 	apiLabel = "api"
-	apiV1    = "v1"
 	apiV2    = "v2"
 )
 
 var (
-	// Every series carries api="v1" (/latest-data-feeds/all, /ws) or "v2"
-	// (/v2/feeds, /v2/ws): both DAL API versions are probed while v1 exists.
+	// Every series carries api="v2" (/v2/feeds, /v2/ws): the label is kept so
+	// alert rules grouping by api keep working after v1 was dropped.
 	restAggregateTimestampGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "orakl_dal_check_rest_aggregate_timestamp_seconds",
 		Help: "aggregateTime (Unix seconds) of the latest DAL REST entry per api and symbol.",
