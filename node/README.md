@@ -364,7 +364,7 @@ DAL does not use PostgreSQL. API keys are stored in a SQLite file and usage is e
 
 ### API v2
 
-`/v2/symbols`, `/v2/latest-data-feeds`, `/v2/history` and `/v2/ws` serve the v2 API next to the v1 routes; design and message formats in [#3075](https://github.com/Bisonai/orakl/issues/3075). `/v2/ws` requests are counted in `dal_websocket_requests_total{key,method,result}`. A reverse proxy in front of DAL must forward WebSocket upgrades for `/v2/ws` as for `/ws`.
+`/v2/symbols`, `/v2/feeds`, `/v2/feeds/history` and `/v2/ws` serve the v2 API next to the v1 routes; design and message formats in [#3075](https://github.com/Bisonai/orakl/issues/3075). `/v2/ws` requests are counted in `dal_websocket_requests_total{key,method,result}`. A reverse proxy in front of DAL must forward WebSocket upgrades for `/v2/ws` as for `/ws`.
 
 ### Price history
 
