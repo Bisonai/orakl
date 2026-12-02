@@ -46,7 +46,7 @@ func newFakeDalWs(t *testing.T) (*fakeDalWs, string) {
 		f.open.Add(1)
 		defer f.open.Add(-1)
 		for {
-			var msg Subscription
+			var msg dalSubscribe
 			if err := wsjson.Read(r.Context(), c, &msg); err != nil {
 				return
 			}
@@ -135,7 +135,7 @@ func TestApplyConfigsDiff(t *testing.T) {
 	// new websocket subscribed to the new set; old one closed after the grace
 	require.Eventually(t, func() bool {
 		s := ws.lastSubs()
-		return len(s) == 3 && s[2] == "submission@G-H"
+		return len(s) == 3 && s[2] == "G-H"
 	}, 5*time.Second, 20*time.Millisecond)
 	require.Eventually(t, func() bool { return ws.open.Load() == 1 }, 5*time.Second, 20*time.Millisecond)
 
@@ -227,13 +227,24 @@ func TestResubscribeUntilAddedPairHasData(t *testing.T) {
 func TestHandleWsMessageKeepsNewest(t *testing.T) {
 	a := New()
 	msg := func(ts string) map[string]interface{} {
-		return map[string]interface{}{"symbol": "A-B", "value": "1", "aggregateTime": ts, "proof": "0x01", "feedHash": "0x02"}
+		return map[string]interface{}{"event": "update", "data": map[string]interface{}{"symbol": "A-B", "value": "1", "aggregateTime": ts, "proof": "0x01", "feedHash": "0x02", "decimals": float64(8)}}
 	}
+	// replies (also error replies) are not data
+	require.NoError(t, a.HandleWsMessage(context.Background(), map[string]interface{}{"id": float64(1), "result": map[string]interface{}{"subscribed": []interface{}{"A-B"}, "invalid": []interface{}{"X-Y"}}}))
+	require.NoError(t, a.HandleWsMessage(context.Background(), map[string]interface{}{"id": nil, "error": map[string]interface{}{"code": "invalid_request"}}))
+	_, ok := GetLatestData(a.LatestDataMap, "A-B")
+	require.False(t, ok, "reply stored as data")
 	require.NoError(t, a.HandleWsMessage(context.Background(), msg("200")))
 	require.NoError(t, a.HandleWsMessage(context.Background(), msg("100")))
 	got, ok := GetLatestData(a.LatestDataMap, "A-B")
 	require.True(t, ok)
 	assert.Equal(t, int64(200), got.AggregateTime)
+	// a snapshot is data too (kept only if newer)
+	snap := msg("250")
+	snap["event"] = "snapshot"
+	require.NoError(t, a.HandleWsMessage(context.Background(), snap))
+	got, _ = GetLatestData(a.LatestDataMap, "A-B")
+	assert.Equal(t, int64(250), got.AggregateTime)
 	require.NoError(t, a.HandleWsMessage(context.Background(), msg("300")))
 	got, _ = GetLatestData(a.LatestDataMap, "A-B")
 	assert.Equal(t, int64(300), got.AggregateTime)

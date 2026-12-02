@@ -58,7 +58,7 @@ func (a *App) setReporters(ctx context.Context) (_ []Config, err error) {
 
 		dalWsEndpoint = os.Getenv("DAL_WS_URL")
 		if dalWsEndpoint == "" {
-			dalWsEndpoint = "ws://orakl-dal.orakl.svc.cluster.local/ws"
+			dalWsEndpoint = "ws://orakl-dal.orakl.svc.cluster.local/v2/ws"
 		}
 
 		dalRestEndpoint = os.Getenv("DAL_REST_URL")
@@ -233,7 +233,11 @@ func groupConfigsBySubmitIntervals(reporterConfigs []Config) map[int][]Config {
 }
 
 func (a *App) HandleWsMessage(ctx context.Context, data map[string]interface{}) error {
-	submissionData, err := ProcessDalWsRawData(data)
+	feed, ok := dalWsFeed(data)
+	if !ok {
+		return nil
+	}
+	submissionData, err := ProcessDalWsRawData(feed)
 	if err != nil {
 		log.Error().Str("Player", "Reporter").Err(err).Msg("failed to process dal ws raw data")
 		return err
