@@ -109,7 +109,7 @@ func TestV2Symbols(t *testing.T) {
 func TestV2LatestAll(t *testing.T) {
 	s := newV2Server(t)
 	var got latestRows
-	status, body := getV2(t, s.srv.URL+"/v2/latest-data-feeds", namedKey, &got)
+	status, body := getV2(t, s.srv.URL+"/v2/feeds", namedKey, &got)
 	require.Equal(t, http.StatusOK, status)
 	assert.Equal(t, []dalcommon.FeedV2{
 		{Symbol: testSymbol, Value: "100", AggregateTime: "1700000000000", Proof: "0xp", FeedHash: "0xf", Decimals: 8},
@@ -124,7 +124,7 @@ func TestV2LatestStrictAndPartial(t *testing.T) {
 	s := newV2Server(t)
 
 	// strict: every unknown or data-less symbol listed
-	status, body := getV2(t, s.srv.URL+"/v2/latest-data-feeds?symbols="+testSymbol+",NOPE-USDT,"+otherSymbol, namedKey, nil)
+	status, body := getV2(t, s.srv.URL+"/v2/feeds?symbols="+testSymbol+",NOPE-USDT,"+otherSymbol, namedKey, nil)
 	require.Equal(t, http.StatusNotFound, status)
 	e := errorOf(t, body)
 	assert.Equal(t, codeSymbolNotFound, e.Code)
@@ -132,7 +132,7 @@ func TestV2LatestStrictAndPartial(t *testing.T) {
 
 	// partial: known ones returned, rest in missing
 	var got latestRows
-	status, _ = getV2(t, s.srv.URL+"/v2/latest-data-feeds?partial=true&symbols=nope-usdt,test-usdt,"+testSymbol, namedKey, &got)
+	status, _ = getV2(t, s.srv.URL+"/v2/feeds?partial=true&symbols=nope-usdt,test-usdt,"+testSymbol, namedKey, &got)
 	require.Equal(t, http.StatusOK, status)
 	require.Len(t, got.Data, 1)
 	assert.Equal(t, testSymbol, got.Data[0].Symbol)
@@ -145,7 +145,7 @@ func TestV2LatestColumnar(t *testing.T) {
 		Data    ColumnarV2 `json:"data"`
 		Missing []string   `json:"missing"`
 	}
-	status, _ := getV2(t, s.srv.URL+"/v2/latest-data-feeds?format=columnar", namedKey, &got)
+	status, _ := getV2(t, s.srv.URL+"/v2/feeds?format=columnar", namedKey, &got)
 	require.Equal(t, http.StatusOK, status)
 	assert.Equal(t, []string{testSymbol, lowerSymbol}, got.Data.Symbols)
 	assert.Equal(t, []string{"100", "7"}, got.Data.Values)
@@ -160,15 +160,15 @@ func TestV2Errors(t *testing.T) {
 		status    int
 		code      string
 	}{
-		{"/v2/latest-data-feeds?symbols=BADSYMBOL", namedKey, 400, codeInvalidSymbol},
-		{"/v2/latest-data-feeds?symbols=", namedKey, 400, codeInvalidSymbol},
-		{"/v2/latest-data-feeds?format=xml", namedKey, 400, codeInvalidParameter},
-		{"/v2/latest-data-feeds?partial=maybe", namedKey, 400, codeInvalidParameter},
-		{"/v2/latest-data-feeds", "", 401, codeUnauthorized},
-		{"/v2/latest-data-feeds", "wrong-key", 401, codeUnauthorized},
+		{"/v2/feeds?symbols=BADSYMBOL", namedKey, 400, codeInvalidSymbol},
+		{"/v2/feeds?symbols=", namedKey, 400, codeInvalidSymbol},
+		{"/v2/feeds?format=xml", namedKey, 400, codeInvalidParameter},
+		{"/v2/feeds?partial=maybe", namedKey, 400, codeInvalidParameter},
+		{"/v2/feeds", "", 401, codeUnauthorized},
+		{"/v2/feeds", "wrong-key", 401, codeUnauthorized},
 		{"/v2/nope", namedKey, 404, codeNotFound},
 		{"/v2/nope", "", 404, codeNotFound},
-		{"/v2/history", namedKey, 503, codeHistoryDisabled},
+		{"/v2/feeds/history", namedKey, 503, codeHistoryDisabled},
 	}
 	for _, c := range cases {
 		status, body := getV2(t, s.srv.URL+c.path, c.key, nil)
@@ -190,30 +190,30 @@ func TestV2History(t *testing.T) {
 	var got struct {
 		Data map[string]SeriesV2 `json:"data"`
 	}
-	status, _ := getV2(t, srv.URL+"/v2/history?symbols="+testSymbol+",eth-usdt", namedKey, &got)
+	status, _ := getV2(t, srv.URL+"/v2/feeds/history?symbols="+testSymbol+",eth-usdt", namedKey, &got)
 	require.Equal(t, http.StatusOK, status)
 	assert.Equal(t, map[string]SeriesV2{
 		testSymbol:  {Decimals: 6, Points: []history.Point{{Time: hour.Add(-5 * time.Minute).UnixMilli(), Value: "3"}}},
 		otherSymbol: {Decimals: 8, Points: []history.Point{}},
 	}, got.Data)
 
-	status, _ = getV2(t, srv.URL+"/v2/history?range=7d&step=1h", namedKey, &got)
+	status, _ = getV2(t, srv.URL+"/v2/feeds/history?range=7d&step=1h", namedKey, &got)
 	require.Equal(t, http.StatusOK, status)
 	assert.Len(t, got.Data, 2, "no symbols = all")
 
-	status, body := getV2(t, srv.URL+"/v2/history?symbols=NOPE-USDT", namedKey, nil)
+	status, body := getV2(t, srv.URL+"/v2/feeds/history?symbols=NOPE-USDT", namedKey, nil)
 	assert.Equal(t, http.StatusNotFound, status)
 	assert.Equal(t, codeSymbolNotFound, errorOf(t, body).Code)
-	status, body = getV2(t, srv.URL+"/v2/history?range=1y", namedKey, nil)
+	status, body = getV2(t, srv.URL+"/v2/feeds/history?range=1y", namedKey, nil)
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.Equal(t, codeInvalidParameter, errorOf(t, body).Code)
 }
 
 func TestV2RESTMetricsLabel(t *testing.T) {
 	s := newV2Server(t)
-	before := restCount(keyDesc, "/v2/latest-data-feeds", "200")
-	getV2(t, s.srv.URL+"/v2/latest-data-feeds", namedKey, nil)
-	assert.Equal(t, before+1, restCount(keyDesc, "/v2/latest-data-feeds", "200"))
+	before := restCount(keyDesc, "/v2/feeds", "200")
+	getV2(t, s.srv.URL+"/v2/feeds", namedKey, nil)
+	assert.Equal(t, before+1, restCount(keyDesc, "/v2/feeds", "200"))
 }
 
 // wsMsg is any /v2/ws server message.

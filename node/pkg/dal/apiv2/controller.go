@@ -129,8 +129,8 @@ func NewServer(collector *collector.Collector, keyCache *keycache.KeyCache, keyS
 	// v2 (orakl#3075)
 	serveMux.HandleFunc("/v2/ws", s.WSHandlerV2)
 	serveMux.HandleFunc("GET /v2/symbols", s.SymbolsHandlerV2)
-	serveMux.HandleFunc("GET /v2/latest-data-feeds", s.LatestFeedsHandlerV2)
-	serveMux.HandleFunc("GET /v2/history", s.HistoryHandlerV2)
+	serveMux.HandleFunc("GET /v2/feeds", s.LatestFeedsHandlerV2)
+	serveMux.HandleFunc("GET /v2/feeds/history", s.HistoryHandlerV2)
 
 	serveMux.Handle("GET /metrics", promhttp.Handler())
 	serveMux.HandleFunc("GET /version", buildinfo.HTTPHandler)

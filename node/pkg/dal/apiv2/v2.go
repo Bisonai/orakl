@@ -21,7 +21,7 @@ import (
 	"nhooyr.io/websocket"
 )
 
-// DAL API v2 (orakl#3075): /v2/symbols, /v2/latest-data-feeds, /v2/history,
+// DAL API v2 (orakl#3075): /v2/symbols, /v2/feeds (latest), /v2/feeds/history,
 // /v2/ws. Success bodies are {"data": ...}; errors are {"error": ErrorV2}.
 
 // v2 error codes.
@@ -52,13 +52,13 @@ type DataResponseV2 struct {
 	Data any `json:"data"`
 }
 
-// LatestResponseV2 is the body of GET /v2/latest-data-feeds.
+// LatestResponseV2 is the body of GET /v2/feeds.
 type LatestResponseV2 struct {
 	Data    any      `json:"data"`
 	Missing []string `json:"missing"`
 }
 
-// ColumnarV2 is the format=columnar body of GET /v2/latest-data-feeds.
+// ColumnarV2 is the format=columnar body of GET /v2/feeds.
 type ColumnarV2 struct {
 	Symbols        []string `json:"symbols"`
 	Values         []string `json:"values"`
@@ -68,7 +68,7 @@ type ColumnarV2 struct {
 	Decimals       []int    `json:"decimals"`
 }
 
-// SeriesV2 is one symbol's history in GET /v2/history.
+// SeriesV2 is one symbol's history in GET /v2/feeds/history.
 type SeriesV2 struct {
 	Decimals int             `json:"decimals"`
 	Points   []history.Point `json:"points"`
@@ -207,7 +207,7 @@ func (s *ServerV2) HistoryHandlerV2(w http.ResponseWriter, r *http.Request) {
 	s.serveHistory(w, r, symbols, false, true)
 }
 
-// buildHistoryV2 queries the store and encodes the /v2/history response.
+// buildHistoryV2 queries the store and encodes the /v2/feeds/history response.
 func (s *ServerV2) buildHistoryV2(ctx context.Context, symbols []string, window, step time.Duration) ([]byte, error) {
 	result, err := s.queryHistory(ctx, symbols, window, step)
 	if err != nil {
