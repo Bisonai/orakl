@@ -56,7 +56,7 @@ func wsMsg(t *testing.T, raw string) map[string]interface{} {
 
 // Only v2 update events refresh a symbol's push time; snapshots and replies don't.
 func TestHandleWsMessageV2(t *testing.T) {
-	updateTimesV2 = newUpdateTimes(apiV2)
+	updateTimes = newUpdateTimes(apiV2)
 	ctx := context.Background()
 
 	for _, raw := range []string{
@@ -68,19 +68,16 @@ func TestHandleWsMessageV2(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(updateTimesV2.lastUpdates) != 0 {
-		t.Fatalf("snapshot or reply recorded a push: %v", updateTimesV2.lastUpdates)
+	if len(updateTimes.lastUpdates) != 0 {
+		t.Fatalf("snapshot or reply recorded a push: %v", updateTimes.lastUpdates)
 	}
 
 	before := time.Now()
 	if err := handleWsMessageV2(ctx, wsMsg(t, `{"event":"update","data":{"symbol":"BTC-USDT","aggregateTime":"1001","decimals":8}}`)); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := updateTimesV2.lastUpdates["BTC-USDT"]; !ok || got.Before(before) {
-		t.Fatalf("update not recorded: %v", updateTimesV2.lastUpdates)
-	}
-	if _, ok := updateTimesV1.lastUpdates["BTC-USDT"]; ok {
-		t.Fatal("v2 update recorded as v1")
+	if got, ok := updateTimes.lastUpdates["BTC-USDT"]; !ok || got.Before(before) {
+		t.Fatalf("update not recorded: %v", updateTimes.lastUpdates)
 	}
 }
 
@@ -89,6 +86,8 @@ func TestWsV2URL(t *testing.T) {
 		"ws://orakl-dal.orakl.svc.cluster.local/ws": "ws://orakl-dal.orakl.svc.cluster.local/v2/ws",
 		"wss://dal.mainnet.orakl.network/ws":        "wss://dal.mainnet.orakl.network/v2/ws",
 		"wss://dal.mainnet.orakl.network/ws/":       "wss://dal.mainnet.orakl.network/v2/ws",
+		"wss://dal.mainnet.orakl.network/v2/ws":     "wss://dal.mainnet.orakl.network/v2/ws",
+		"ws://orakl-dal/v2/ws/":                     "ws://orakl-dal/v2/ws",
 	} {
 		if got := wsV2URL(in); got != want {
 			t.Errorf("wsV2URL(%q) = %q, want %q", in, got, want)

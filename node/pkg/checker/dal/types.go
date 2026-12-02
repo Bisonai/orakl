@@ -12,19 +12,8 @@ const (
 )
 
 var (
-	updateTimesV1 = newUpdateTimes(apiV1)
-	updateTimesV2 = newUpdateTimes(apiV2)
+	updateTimes = newUpdateTimes(apiV2)
 )
-
-type WsResponse struct {
-	Symbol        string `json:"symbol"`
-	AggregateTime string `json:"aggregateTime"`
-}
-
-type Subscription struct {
-	Method string   `json:"method"`
-	Params []string `json:"params"`
-}
 
 type Config struct {
 	Name           string `json:"name"`
@@ -43,9 +32,7 @@ type OutgoingSubmissionData struct {
 type UpdateTimes struct {
 	api         string // metric label
 	lastUpdates map[string]time.Time
-	// lastAggregates is the newest aggregateTime (unix ms) pushed per symbol
-	lastAggregates map[string]int64
-	mu             sync.RWMutex
+	mu          sync.RWMutex
 }
 
 func newUpdateTimes(api string) *UpdateTimes {
