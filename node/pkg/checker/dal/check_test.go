@@ -34,13 +34,13 @@ func TestCheckDalExportsAndDropsSymbols(t *testing.T) {
 	restAggregateTimestampGauge.Reset()
 	symbols := map[string]struct{}{}
 
-	if err := checkDal(srv.URL, "key", nil, symbols); err != nil {
+	if err := checkDal(restV1, srv.URL, "key", nil, symbols); err != nil {
 		t.Fatal(err)
 	}
-	if v := testutil.ToFloat64(restAggregateTimestampGauge.WithLabelValues("ETH-USDT")); v != 1700000001.5 {
+	if v := testutil.ToFloat64(restAggregateTimestampGauge.WithLabelValues(apiV1, "ETH-USDT")); v != 1700000001.5 {
 		t.Fatalf("ETH timestamp: got %v", v)
 	}
-	if v := testutil.ToFloat64(restEmptyFeedsGauge); v != 1 {
+	if v := testutil.ToFloat64(restEmptyFeedsGauge.WithLabelValues(apiV1)); v != 1 {
 		t.Fatalf("empty feeds: got %v, want 1", v)
 	}
 	if n := testutil.CollectAndCount(restAggregateTimestampGauge); n != 3 {
@@ -48,7 +48,7 @@ func TestCheckDalExportsAndDropsSymbols(t *testing.T) {
 	}
 
 	data = data[:1]
-	if err := checkDal(srv.URL, "key", nil, symbols); err != nil {
+	if err := checkDal(restV1, srv.URL, "key", nil, symbols); err != nil {
 		t.Fatal(err)
 	}
 	if n := testutil.CollectAndCount(restAggregateTimestampGauge); n != 1 {
@@ -57,11 +57,11 @@ func TestCheckDalExportsAndDropsSymbols(t *testing.T) {
 }
 
 func TestCheckDalErrorKeepsLastSuccess(t *testing.T) {
-	restLastSuccessGauge.Set(42)
-	if err := checkDal("http://127.0.0.1:0", "key", nil, map[string]struct{}{}); err == nil {
+	restLastSuccessGauge.WithLabelValues(apiV1).Set(42)
+	if err := checkDal(restV1, "http://127.0.0.1:0", "key", nil, map[string]struct{}{}); err == nil {
 		t.Fatal("expected error")
 	}
-	if v := testutil.ToFloat64(restLastSuccessGauge); v != 42 {
+	if v := testutil.ToFloat64(restLastSuccessGauge.WithLabelValues(apiV1)); v != 42 {
 		t.Fatalf("last success changed on error: %v", v)
 	}
 }
@@ -87,37 +87,37 @@ func TestCheckDalEmptyResponseIsFailure(t *testing.T) {
 	expected := expectedOf("BTC-USDT", "ETH-USDT", checker.SymbolsToBeDelisted[0]) // delisted symbols are not expected
 	symbols := map[string]struct{}{}
 
-	if err := checkDal(srv.URL, "key", expected, symbols); err != nil {
+	if err := checkDal(restV1, srv.URL, "key", expected, symbols); err != nil {
 		t.Fatal(err)
 	}
-	if v := testutil.ToFloat64(restMissingFeedsGauge); v != 0 {
+	if v := testutil.ToFloat64(restMissingFeedsGauge.WithLabelValues(apiV1)); v != 0 {
 		t.Fatalf("missing feeds: got %v, want 0 (delisted not expected)", v)
 	}
 
 	symbols["GONE-USDT"] = struct{}{} // exported earlier, no longer configured
-	restAggregateTimestampGauge.WithLabelValues("GONE-USDT").Set(1)
-	restLastSuccessGauge.Set(42)
+	restAggregateTimestampGauge.WithLabelValues(apiV1, "GONE-USDT").Set(1)
+	restLastSuccessGauge.WithLabelValues(apiV1).Set(42)
 	data = []OutgoingSubmissionData{}
-	if err := checkDal(srv.URL, "key", expected, symbols); err == nil {
+	if err := checkDal(restV1, srv.URL, "key", expected, symbols); err == nil {
 		t.Fatal("expected error for empty response")
 	}
-	if v := testutil.ToFloat64(restLastSuccessGauge); v != 42 {
+	if v := testutil.ToFloat64(restLastSuccessGauge.WithLabelValues(apiV1)); v != 42 {
 		t.Fatalf("last success changed on empty response: %v", v)
 	}
-	if v := testutil.ToFloat64(restMissingFeedsGauge); v != 2 {
+	if v := testutil.ToFloat64(restMissingFeedsGauge.WithLabelValues(apiV1)); v != 2 {
 		t.Fatalf("missing feeds: got %v, want 2", v)
 	}
 	if n := testutil.CollectAndCount(restAggregateTimestampGauge); n != 3 {
 		t.Fatalf("failed check must keep all series, got %d", n)
 	}
-	if v := testutil.ToFloat64(restAggregateTimestampGauge.WithLabelValues("BTC-USDT")); v != 1700000000 {
+	if v := testutil.ToFloat64(restAggregateTimestampGauge.WithLabelValues(apiV1, "BTC-USDT")); v != 1700000000 {
 		t.Fatalf("BTC timestamp: got %v", v)
 	}
 }
 
 func TestExportLastUpdatesDropsUnexpectedSymbols(t *testing.T) {
 	wsLastPushGauge.Reset()
-	u := &UpdateTimes{lastUpdates: map[string]time.Time{}}
+	u := &UpdateTimes{api: apiV1, lastUpdates: map[string]time.Time{}}
 	u.Store("BTC-USDT", time.UnixMilli(1700000000000))
 	u.Store("BTT-KRW", time.UnixMilli(1700000001500))
 	u.Store(checker.SymbolsToBeDelisted[0], time.UnixMilli(1700000000000))
@@ -126,7 +126,7 @@ func TestExportLastUpdatesDropsUnexpectedSymbols(t *testing.T) {
 	if n := testutil.CollectAndCount(wsLastPushGauge); n != 2 {
 		t.Fatalf("expected BTC + BTT series (delisted skipped), got %d", n)
 	}
-	if v := testutil.ToFloat64(wsLastPushGauge.WithLabelValues("BTT-KRW")); v != 1700000001.5 {
+	if v := testutil.ToFloat64(wsLastPushGauge.WithLabelValues(apiV1, "BTT-KRW")); v != 1700000001.5 {
 		t.Fatalf("BTT push time: got %v", v)
 	}
 
@@ -138,7 +138,7 @@ func TestExportLastUpdatesDropsUnexpectedSymbols(t *testing.T) {
 	if _, ok := u.lastUpdates["BTT-KRW"]; ok {
 		t.Fatal("removed symbol should be dropped from lastUpdates")
 	}
-	if v := testutil.ToFloat64(wsLastPushGauge.WithLabelValues("BTC-USDT")); v != 1700000000 {
+	if v := testutil.ToFloat64(wsLastPushGauge.WithLabelValues(apiV1, "BTC-USDT")); v != 1700000000 {
 		t.Fatalf("BTC push time: got %v", v)
 	}
 }
@@ -153,24 +153,24 @@ func TestCheckDalMissingConfiguredSymbol(t *testing.T) {
 	restAggregateTimestampGauge.Reset()
 	symbols := map[string]struct{}{}
 
-	if err := checkDal(srv.URL, "key", expectedOf("BTC-USDT", "ETH-USDT", "OLD-USDT", "NEW-USDT"), symbols); err != nil {
+	if err := checkDal(restV1, srv.URL, "key", expectedOf("BTC-USDT", "ETH-USDT", "OLD-USDT", "NEW-USDT"), symbols); err != nil {
 		t.Fatal(err)
 	}
-	if v := testutil.ToFloat64(restMissingFeedsGauge); v != 1 {
+	if v := testutil.ToFloat64(restMissingFeedsGauge.WithLabelValues(apiV1)); v != 1 {
 		t.Fatalf("missing feeds: got %v, want 1 (NEW-USDT)", v)
 	}
 
 	// ETH-USDT stops being served while still configured; OLD-USDT is removed
 	// from config and no longer served.
-	restLastSuccessGauge.Set(42)
+	restLastSuccessGauge.WithLabelValues(apiV1).Set(42)
 	data = data[:1]
-	if err := checkDal(srv.URL, "key", expectedOf("BTC-USDT", "ETH-USDT", "NEW-USDT"), symbols); err != nil {
+	if err := checkDal(restV1, srv.URL, "key", expectedOf("BTC-USDT", "ETH-USDT", "NEW-USDT"), symbols); err != nil {
 		t.Fatal(err)
 	}
-	if v := testutil.ToFloat64(restMissingFeedsGauge); v != 2 {
+	if v := testutil.ToFloat64(restMissingFeedsGauge.WithLabelValues(apiV1)); v != 2 {
 		t.Fatalf("missing feeds: got %v, want 2", v)
 	}
-	if v := testutil.ToFloat64(restLastSuccessGauge); v == 42 {
+	if v := testutil.ToFloat64(restLastSuccessGauge.WithLabelValues(apiV1)); v == 42 {
 		t.Fatal("partial response should still update last success")
 	}
 	if n := testutil.CollectAndCount(restAggregateTimestampGauge); n != 2 {
@@ -187,7 +187,7 @@ func TestCheckDalMissingConfiguredSymbol(t *testing.T) {
 // A snapshot resent on resubscribe (same aggregateTime) or older data does not
 // refresh a symbol's push time; newer data does.
 func TestStorePushSkipsRepeatedAggregate(t *testing.T) {
-	u := &UpdateTimes{lastUpdates: map[string]time.Time{}}
+	u := &UpdateTimes{api: apiV1, lastUpdates: map[string]time.Time{}}
 	t0 := time.UnixMilli(1700000000000)
 
 	if !u.StorePush("BTC-USDT", "1000", t0) {
