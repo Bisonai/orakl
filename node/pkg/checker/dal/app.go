@@ -2,7 +2,6 @@ package dal
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -27,27 +26,6 @@ func (u *UpdateTimes) Store(symbol string, time time.Time) {
 	u.lastUpdates[symbol] = time
 }
 
-// StorePush records a WebSocket push at now unless its aggregateTime (unix ms)
-// is not newer than the last one seen for symbol: DAL resends the latest value
-// as a snapshot on every (re)subscribe, which must not refresh a stale symbol.
-// An unparsable aggregateTime still counts as a push. It reports whether the
-// push was recorded.
-func (u *UpdateTimes) StorePush(symbol, aggregateTime string, now time.Time) bool {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if agg, err := strconv.ParseInt(aggregateTime, 10, 64); err == nil {
-		if last, ok := u.lastAggregates[symbol]; ok && agg <= last {
-			return false
-		}
-		if u.lastAggregates == nil {
-			u.lastAggregates = make(map[string]int64)
-		}
-		u.lastAggregates[symbol] = agg
-	}
-	u.lastUpdates[symbol] = now
-	return true
-}
-
 // exportLastUpdates publishes the last WebSocket push time per expected
 // symbol. A symbol that is no longer expected (removed from config on reload,
 // or delisted) is dropped together with its series, so its frozen push time
@@ -60,7 +38,6 @@ func (u *UpdateTimes) exportLastUpdates(expected map[string]struct{}) {
 		if _, ok := expected[symbol]; !ok {
 			wsLastPushGauge.DeleteLabelValues(u.api, symbol)
 			delete(u.lastUpdates, symbol)
-			delete(u.lastAggregates, symbol)
 			continue
 		}
 		wsLastPushGauge.WithLabelValues(u.api, symbol).Set(float64(updateTime.UnixMilli()) / 1e3)
@@ -88,7 +65,7 @@ func Start(ctx context.Context) error {
 	// value so it keeps selecting in-cluster after a CHAIN flip baobab->kairos.
 	if chain == "kairos" {
 		endpoint = "http://orakl-dal.orakl.svc.cluster.local"
-		wsEndpoint = "ws://orakl-dal.orakl.svc.cluster.local/ws"
+		wsEndpoint = "ws://orakl-dal.orakl.svc.cluster.local/v2/ws"
 	} else {
 		// External host is REAL external DNS (not a served config name), so the
 		// raw chain is used here unchanged: CHAIN=mainnet yields
@@ -97,7 +74,7 @@ func Start(ctx context.Context) error {
 		// different host.
 		endpoint = fmt.Sprintf("https://dal.%s.orakl.network", chain)
 		// wss: the API key header must not cross the internet in plaintext.
-		wsEndpoint = fmt.Sprintf("wss://dal.%s.orakl.network/ws", chain)
+		wsEndpoint = fmt.Sprintf("wss://dal.%s.orakl.network/v2/ws", chain)
 	}
 	// Phase-4 infra seam: if set, these overrides win verbatim over the
 	// chain-based construction above (and over the in-cluster default).
@@ -105,11 +82,8 @@ func Start(ctx context.Context) error {
 		endpoint = v
 	}
 	if v := os.Getenv("DAL_CHECK_WS_URL"); v != "" {
-		wsEndpoint = v
-	}
-	wsV2Endpoint := wsV2URL(wsEndpoint)
-	if v := os.Getenv("DAL_CHECK_WS_V2_URL"); v != "" {
-		wsV2Endpoint = v
+		// a v1-style .../ws value (older configs) means the same host's /v2/ws
+		wsEndpoint = wsV2URL(v)
 	}
 
 	configs, err := fetchConfigs()
@@ -127,61 +101,45 @@ func Start(ctx context.Context) error {
 		})
 	go reloader.Run(ctx, configreload.Interval(), nil)
 
-	subscription := Subscription{
-		Method: "SUBSCRIBE",
-		Params: buildSubscriptionParams(configs),
-	}
-
-	wsHelper, err := wss.NewWebsocketHelper(
-		ctx,
-		wss.WithEndpoint(wsEndpoint),
-		wss.WithSubscriptions([]interface{}{subscription}),
-		wss.WithRequestHeaders(map[string]string{"X-API-Key": key}),
-	)
-	if err != nil {
-		return err
-	}
-
-	go wsHelper.Run(ctx, handleWsMessage)
-
 	names := make([]string, len(configs))
 	for i, c := range configs {
 		names[i] = c.Name
 	}
-	wsV2Helper, err := wss.NewWebsocketHelper(
+	wsHelper, err := wss.NewWebsocketHelper(
 		ctx,
-		wss.WithEndpoint(wsV2Endpoint),
+		wss.WithEndpoint(wsEndpoint),
 		wss.WithSubscriptions([]interface{}{map[string]any{"id": 1, "method": "SUBSCRIBE", "params": names}}),
 		wss.WithRequestHeaders(map[string]string{"X-API-Key": key}),
 	)
 	if err != nil {
 		return err
 	}
-	go wsV2Helper.Run(ctx, handleWsMessageV2)
+	go wsHelper.Run(ctx, handleWsMessageV2)
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	// Alerts: Prometheus rules on the exported orakl_dal_check_* metrics.
-	apis := []restAPI{restV1, restV2}
-	restSymbols := map[string]map[string]struct{}{apiV1: {}, apiV2: {}}
+	restSymbols := map[string]struct{}{}
 	for range ticker.C {
 		current := expected.get()
-		for _, api := range apis {
-			if err := checkDal(api, endpoint, key, current, restSymbols[api.name]); err != nil {
-				restErrorsCounter.WithLabelValues(api.name).Inc()
-				log.Error().Str("Player", "DalChecker").Str("api", api.name).Err(err).Msg("error in checkDal")
-			}
+		if err := checkDal(restV2, endpoint, key, current, restSymbols); err != nil {
+			restErrorsCounter.WithLabelValues(restV2.name).Inc()
+			log.Error().Str("Player", "DalChecker").Err(err).Msg("error in checkDal")
 		}
-		updateTimesV1.exportLastUpdates(current)
-		updateTimesV2.exportLastUpdates(current)
+		updateTimes.exportLastUpdates(current)
 	}
 	return nil
 }
 
-// wsV2URL derives the /v2/ws URL from the v1 /ws URL (same host and scheme).
-func wsV2URL(wsV1 string) string {
-	return strings.TrimSuffix(strings.TrimSuffix(wsV1, "/"), "/ws") + "/v2/ws"
+// wsV2URL returns the /v2/ws URL for a DAL WebSocket URL ending in /v2/ws or
+// the old /ws (same host and scheme).
+func wsV2URL(ws string) string {
+	ws = strings.TrimSuffix(ws, "/")
+	if strings.HasSuffix(ws, "/v2/ws") {
+		return ws
+	}
+	return strings.TrimSuffix(ws, "/ws") + "/v2/ws"
 }
 
 // restAPI is one DAL REST API version probed by checkDal.
@@ -191,13 +149,6 @@ type restAPI struct {
 }
 
 var (
-	restV1 = restAPI{name: apiV1, fetch: func(endpoint, key string) ([]OutgoingSubmissionData, error) {
-		return request.Request[[]OutgoingSubmissionData](
-			request.WithEndpoint(endpoint+"/latest-data-feeds/all"),
-			request.WithHeaders(map[string]string{"X-API-Key": key}),
-			request.WithTimeout(RestTimeout),
-		)
-	}}
 	restV2 = restAPI{name: apiV2, fetch: func(endpoint, key string) ([]OutgoingSubmissionData, error) {
 		resp, err := request.Request[feedsResponseV2](
 			request.WithEndpoint(endpoint+"/v2/feeds"),
@@ -217,14 +168,6 @@ var (
 		return out, nil
 	}}
 )
-
-func buildSubscriptionParams(configs []Config) []string {
-	params := make([]string, len(configs))
-	for i, config := range configs {
-		params[i] = "submission@" + config.Name
-	}
-	return params
-}
 
 // expectedSymbols is the configured (non-delisted) symbol set, replaced on
 // config reload.
@@ -345,31 +288,17 @@ func configChain() string {
 	return chain
 }
 
-func handleWsMessage(ctx context.Context, data map[string]interface{}) error {
-	wsData := WsResponse{}
-	jsonMarshalData, err := json.Marshal(data)
-	if err != nil {
-		return err
-	}
-	err = json.Unmarshal(jsonMarshalData, &wsData)
-	if err != nil {
-		return err
-	}
-	updateTimesV1.StorePush(wsData.Symbol, wsData.AggregateTime, time.Now())
-	return nil
-}
-
 // handleWsMessageV2 handles one /v2/ws message: update events refresh the
-// symbol's push time; snapshots (resent on every subscribe) never do. Replies
+// symbol's push time; snapshots (resent on every subscribe) never do, so a
+// reconnect cannot make a stale symbol look fresh. Replies
 // are only logged: unknown symbols or an error reply.
 func handleWsMessageV2(ctx context.Context, msg map[string]interface{}) error {
 	switch event, _ := msg["event"].(string); event {
 	case "update":
 		data, _ := msg["data"].(map[string]interface{})
 		symbol, _ := data["symbol"].(string)
-		aggregateTime, _ := data["aggregateTime"].(string)
 		if symbol != "" {
-			updateTimesV2.StorePush(symbol, aggregateTime, time.Now())
+			updateTimes.Store(symbol, time.Now())
 		}
 	case "snapshot":
 	default:
