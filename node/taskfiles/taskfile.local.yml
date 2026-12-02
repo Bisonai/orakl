@@ -58,14 +58,6 @@ tasks:
     dotenv: [".env"]
     cmds:
       - go run ./script/test_websocketdexfetcher/main.go
-  script-test-dal:
-    dotenv: [".env"]
-    cmds:
-      - go run ./script/test_dal_consumer/main.go
-  script-test-dal-ws:
-    dotenv: [".env"]
-    cmds:
-      - go run ./script/test_dal_consumer_ws/main.go
   script-test-single-fetch:
     dotenv: [".env"]
     cmds:
