@@ -64,7 +64,7 @@ func getJSON(t *testing.T, url string, out any) (int, string) {
 	return resp.StatusCode, string(body)
 }
 
-func symbolsOf(data []dalcommon.OutgoingSubmissionData) []string {
+func symbolsOf(data []dalcommon.FeedV2) []string {
 	out := make([]string, len(data))
 	for i, d := range data {
 		out[i] = d.Symbol
@@ -74,79 +74,88 @@ func symbolsOf(data []dalcommon.OutgoingSubmissionData) []string {
 
 func TestLatestUnknownSymbolIsNotFound(t *testing.T) {
 	srv := newLatestServer(t)
-	for _, path := range []string{
-		"/latest-data-feeds/" + testSymbol + ",NOPE-USDT",
-		"/latest-data-feeds/" + otherSymbol, // configured, no data yet
-		"/latest-data-feeds/transpose/NOPE-USDT",
+	for _, query := range []string{
+		"?symbols=" + testSymbol + ",NOPE-USDT",
+		"?symbols=" + otherSymbol, // configured, no data yet
+		"?format=columnar&symbols=NOPE-USDT",
 	} {
-		var body ErrorResponse
-		status, _ := getJSON(t, srv.URL+path, &body)
-		assert.Equal(t, http.StatusNotFound, status, path)
-		assert.Contains(t, body.Error, "symbol not found", path)
+		var body ErrorResponseV2
+		status, _ := getJSON(t, srv.URL+"/v2/feeds"+query, &body)
+		assert.Equal(t, http.StatusNotFound, status, query)
+		assert.Equal(t, codeSymbolNotFound, body.Error.Code, query)
+		assert.Contains(t, body.Error.Message, "symbol not found", query)
 	}
 }
 
 func TestLatestErrorsAreJSON(t *testing.T) {
 	srv := newLatestServer(t)
-	var body ErrorResponse
-	status, _ := getJSON(t, srv.URL+"/latest-data-feeds/BADSYMBOL", &body)
+	var body ErrorResponseV2
+	status, _ := getJSON(t, srv.URL+"/v2/feeds?symbols=BADSYMBOL", &body)
 	assert.Equal(t, http.StatusBadRequest, status)
-	assert.Contains(t, body.Error, "wrong symbol format")
+	assert.Equal(t, codeInvalidSymbol, body.Error.Code)
+	assert.Contains(t, body.Error.Message, "wrong symbol format")
 
-	resp, err := http.Get(srv.URL + "/symbols")
+	resp, err := http.Get(srv.URL + "/v2/symbols")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	assert.Equal(t, "Unauthorized", body.Error)
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"error":{"code":"unauthorized","message":"Unauthorized"}}`, string(raw))
 
-	// unmatched route, with or without a key
-	for _, key := range []string{"", namedKey} {
-		req, err := http.NewRequest(http.MethodGet, srv.URL+"/no-such-route", nil)
-		require.NoError(t, err)
-		if key != "" {
-			req.Header.Set("X-API-Key", key)
+	// unmatched route (v1 routes are gone), with or without a key
+	for _, path := range []string{"/no-such-route", "/symbols", "/history/all", "/ws"} {
+		for _, key := range []string{"", namedKey} {
+			req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+			require.NoError(t, err)
+			if key != "" {
+				req.Header.Set("X-API-Key", key)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusNotFound, resp.StatusCode, path)
+			assert.Equal(t, "application/json", resp.Header.Get("Content-Type"), path)
+			raw, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			_ = resp.Body.Close()
+			assert.JSONEq(t, `{"error":{"code":"not_found","message":"not found"}}`, string(raw), path)
 		}
-		resp, err := http.DefaultClient.Do(req)
-		require.NoError(t, err)
-		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
-		assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-		_ = resp.Body.Close()
-		assert.Equal(t, "not found", body.Error)
 	}
 }
 
 func TestLatestParsesSymbols(t *testing.T) {
 	srv := newLatestServer(t)
-	var got []dalcommon.OutgoingSubmissionData
+	var got latestRows
 	// lower-cased, duplicated, spaced and empty entries; configured lower-case symbol kept as is
-	status, _ := getJSON(t, srv.URL+"/latest-data-feeds/test-usdt,%20TEST-USDT,,"+lowerSymbol, &got)
+	status, _ := getJSON(t, srv.URL+"/v2/feeds?symbols=test-usdt,%20TEST-USDT,,"+lowerSymbol, &got)
 	require.Equal(t, http.StatusOK, status)
-	assert.Equal(t, []string{testSymbol, lowerSymbol}, symbolsOf(got))
+	assert.Equal(t, []string{testSymbol, lowerSymbol}, symbolsOf(got.Data))
 }
 
-func TestLatestUnstrictSkipsMissing(t *testing.T) {
+func TestLatestPartialSkipsMissing(t *testing.T) {
 	srv := newLatestServer(t)
-	var got []dalcommon.OutgoingSubmissionData
-	status, _ := getJSON(t, srv.URL+"/latest-data-feeds-unstrict/NOPE-USDT,"+testSymbol+","+otherSymbol, &got)
+	var got latestRows
+	status, _ := getJSON(t, srv.URL+"/v2/feeds?partial=true&symbols=NOPE-USDT,"+testSymbol+","+otherSymbol, &got)
 	require.Equal(t, http.StatusOK, status)
-	assert.Equal(t, []string{testSymbol}, symbolsOf(got))
+	assert.Equal(t, []string{testSymbol}, symbolsOf(got.Data))
+	assert.Equal(t, []string{otherSymbol, "NOPE-USDT"}, got.Missing)
 }
 
 func TestLatestAllIsSorted(t *testing.T) {
 	srv := newLatestServer(t)
 	want := []string{"AAA-USDT", testSymbol, lowerSymbol}
 	for i := 0; i < 5; i++ { // map order is random per call
-		var got []dalcommon.OutgoingSubmissionData
-		status, _ := getJSON(t, srv.URL+"/latest-data-feeds/all", &got)
+		var got latestRows
+		status, _ := getJSON(t, srv.URL+"/v2/feeds", &got)
 		require.Equal(t, http.StatusOK, status)
-		assert.Equal(t, want, symbolsOf(got))
+		assert.Equal(t, want, symbolsOf(got.Data))
 
-		var bulk BulkResponse
-		status, _ = getJSON(t, srv.URL+"/latest-data-feeds/transpose/all", &bulk)
+		var columnar struct {
+			Data ColumnarV2 `json:"data"`
+		}
+		status, _ = getJSON(t, srv.URL+"/v2/feeds?format=columnar", &columnar)
 		require.Equal(t, http.StatusOK, status)
-		assert.Equal(t, want, bulk.Symbols)
+		assert.Equal(t, want, columnar.Data.Symbols)
 	}
 }
 
@@ -156,7 +165,7 @@ func activeWS() float64 {
 
 func dialWS(ctx context.Context, t *testing.T, srv *httptest.Server) *websocket.Conn {
 	t.Helper()
-	c, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):]+"/ws", &websocket.DialOptions{
+	c, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):]+"/v2/ws", &websocket.DialOptions{
 		HTTPHeader: http.Header{"X-API-Key": []string{namedKey}},
 	})
 	require.NoError(t, err)

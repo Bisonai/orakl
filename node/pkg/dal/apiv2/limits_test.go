@@ -38,17 +38,17 @@ func newLimitServer(t *testing.T, maxPerKey int) (*httptest.Server, *keystore.St
 	return srv, store
 }
 
-// dialKey dials /ws with key; on refusal it returns the HTTP status and error body.
+// dialKey dials /v2/ws with key; on refusal it returns the HTTP status and error body.
 func dialKey(ctx context.Context, t *testing.T, srv *httptest.Server, key string) (*websocket.Conn, int, string) {
 	t.Helper()
-	c, resp, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):]+"/ws", &websocket.DialOptions{
+	c, resp, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):]+"/v2/ws", &websocket.DialOptions{
 		HTTPHeader: http.Header{"X-API-Key": []string{key}},
 	})
 	if err != nil {
 		require.NotNil(t, resp, err)
-		var body ErrorResponse
+		var body ErrorResponseV2
 		_ = json.NewDecoder(resp.Body).Decode(&body)
-		return nil, resp.StatusCode, body.Error
+		return nil, resp.StatusCode, body.Error.Message
 	}
 	t.Cleanup(func() { _ = c.CloseNow() })
 	return c, http.StatusSwitchingProtocols, ""
@@ -99,9 +99,9 @@ func TestWebsocketNoLimit(t *testing.T) {
 // while a key never seen needs the store (503).
 func TestInvalidKeyCached(t *testing.T) {
 	srv, store := newLimitServer(t, DefaultWSMaxConnectionsPerKey)
-	assert.Equal(t, http.StatusUnauthorized, get(t, srv.URL+"/symbols", "wrong-key"))
+	assert.Equal(t, http.StatusUnauthorized, get(t, srv.URL+"/v2/symbols", "wrong-key"))
 
 	require.NoError(t, store.Close())
-	assert.Equal(t, http.StatusUnauthorized, get(t, srv.URL+"/symbols", "wrong-key"))
-	assert.Equal(t, http.StatusServiceUnavailable, get(t, srv.URL+"/symbols", "other-wrong-key"))
+	assert.Equal(t, http.StatusUnauthorized, get(t, srv.URL+"/v2/symbols", "wrong-key"))
+	assert.Equal(t, http.StatusServiceUnavailable, get(t, srv.URL+"/v2/symbols", "other-wrong-key"))
 }

@@ -2,7 +2,6 @@ package apiv2
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -22,54 +21,35 @@ var historyRanges = map[string]time.Duration{
 const defaultHistoryRange = "24h"
 
 // maxHistoryPoints bounds the points one request may ask for (symbols x range/step),
-// e.g. /history/all?range=7d needs step=1h. A var so tests can lower it.
+// e.g. all symbols with range=7d need step=1h. A var so tests can lower it.
 var maxHistoryPoints int64 = 100_000
 
-func (s *ServerV2) AllHistoryHandler(w http.ResponseWriter, r *http.Request) {
-	s.serveHistory(w, r, s.collector.Symbols(), true, false)
-}
-
-func (s *ServerV2) HistoryHandler(w http.ResponseWriter, r *http.Request) {
-	symbols, err := s.parseHistorySymbols(r.PathValue("symbols"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	s.serveHistory(w, r, symbols, false, false)
-}
-
-// serveHistory serves the history of symbols; v2 selects the v2 body and
-// error format.
-func (s *ServerV2) serveHistory(w http.ResponseWriter, r *http.Request, symbols []string, all, v2 bool) {
+// serveHistory serves the history of symbols (all: every symbol).
+func (s *ServerV2) serveHistory(w http.ResponseWriter, r *http.Request, symbols []string, all bool) {
 	if s.history == nil {
-		writeErrorFor(w, v2, http.StatusServiceUnavailable, codeHistoryDisabled, "history disabled")
+		writeErrorV2(w, http.StatusServiceUnavailable, codeHistoryDisabled, "history disabled", nil)
 		return
 	}
 	window, step, err := parseHistoryParams(r.URL.Query(), s.history.Interval(), s.history.Retention())
 	if err != nil {
-		writeErrorFor(w, v2, http.StatusBadRequest, codeInvalidParameter, err.Error())
+		writeErrorV2(w, http.StatusBadRequest, codeInvalidParameter, err.Error(), nil)
 		return
 	}
 
 	if points := int64(len(symbols)) * int64(window/step); points > maxHistoryPoints {
-		writeErrorFor(w, v2, http.StatusBadRequest, codeInvalidParameter, fmt.Sprintf("too many points (%d symbols x %d steps), use a larger step or fewer symbols", len(symbols), window/step))
+		writeErrorV2(w, http.StatusBadRequest, codeInvalidParameter, fmt.Sprintf("too many points (%d symbols x %d steps), use a larger step or fewer symbols", len(symbols), window/step), nil)
 		return
 	}
 
 	key := historyCacheKey(all, symbols, window, step)
-	build := s.buildHistory
-	if v2 {
-		key = "v2|" + key
-		build = s.buildHistoryV2
-	}
 	body, err := s.historyCache.get(r.Context(), key, func(ctx context.Context) ([]byte, error) {
-		return build(ctx, symbols, window, step)
+		return s.buildHistoryV2(ctx, symbols, window, step)
 	})
 	if err != nil {
 		if r.Context().Err() == nil {
 			log.Error().Err(err).Msg("failed to query history")
 		}
-		writeErrorFor(w, v2, http.StatusInternalServerError, codeInternal, "failed to query history")
+		writeErrorV2(w, http.StatusInternalServerError, codeInternal, "failed to query history", nil)
 		return
 	}
 
@@ -80,24 +60,15 @@ func (s *ServerV2) serveHistory(w http.ResponseWriter, r *http.Request, symbols 
 	}
 }
 
-// buildHistory queries the store and encodes the /history response.
-func (s *ServerV2) buildHistory(ctx context.Context, symbols []string, window, step time.Duration) ([]byte, error) {
-	result, err := s.queryHistory(ctx, symbols, window, step)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(result)
-}
-
 // queryHistory queries the store; symbols without history in range get the
-// decimals the latest-data endpoints serve.
+// decimals /v2/feeds serves.
 func (s *ServerV2) queryHistory(ctx context.Context, symbols []string, window, step time.Duration) (map[string]history.Series, error) {
 	result, err := s.history.Query(ctx, symbols, time.Now().Add(-window), step)
 	if err != nil {
 		return nil, err
 	}
 	for symbol, series := range result {
-		// decimals as the latest-data endpoints serve them, for symbols without history in range
+		// decimals as /v2/feeds serves them, for symbols without history in range
 		if series.Decimals == "" {
 			decimals, ok := s.collector.Decimals(symbol)
 			if !ok { // removed by a reload during the request
@@ -108,21 +79,6 @@ func (s *ServerV2) queryHistory(ctx context.Context, symbols []string, window, s
 		}
 	}
 	return result, nil
-}
-
-// parseHistorySymbols parses raw like /latest-data-feeds/{symbols}; unknown
-// symbols are an error.
-func (s *ServerV2) parseHistorySymbols(raw string) ([]string, error) {
-	symbols, err := s.parseSymbols(raw)
-	if err != nil {
-		return nil, err
-	}
-	for _, symbol := range symbols {
-		if _, ok := s.collector.Decimals(symbol); !ok {
-			return nil, fmt.Errorf("unknown symbol: %s", symbol)
-		}
-	}
-	return symbols, nil
 }
 
 // parseHistoryParams validates range (24h or 7d, default 24h, within

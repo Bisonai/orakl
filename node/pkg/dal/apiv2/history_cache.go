@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// historyCacheTTL is how long a built /history response is served from memory.
+// historyCacheTTL is how long a built /v2/feeds/history response is served from memory.
 // History changes only per flush and window, so a short TTL bounds SQLite to
 // about one query per distinct request per TTL. Vars so tests can change them.
 var (
@@ -24,7 +24,7 @@ type historyCacheEntry struct {
 	done    chan struct{} // closed once body/err are set
 }
 
-// historyCache keeps encoded /history responses for historyCacheTTL and lets
+// historyCache keeps encoded /v2/feeds/history responses for historyCacheTTL and lets
 // concurrent requests for the same key share one build.
 type historyCache struct {
 	mu      sync.Mutex

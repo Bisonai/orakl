@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"strings"
 	"sync"
 	"time"
 
@@ -16,25 +15,16 @@ import (
 	"nhooyr.io/websocket/wsjson"
 )
 
-type Subscription struct {
-	Method string   `json:"method"`
-	Params []string `json:"params"`
-}
-
 type Hub struct {
 	Symbols map[string]struct{}
 	// streams is the stream currently broadcast for each served symbol. Data
 	// from any other stream (removed symbol, or a re-added symbol's old stream
 	// still draining) is not delivered.
-	streams    map[string]chan *dalcommon.OutgoingSubmissionData
-	Clients    map[*websocket.Conn]map[string]struct{}
-	Register   chan *websocket.Conn
-	Unregister chan *websocket.Conn
+	streams map[string]chan *dalcommon.OutgoingSubmissionData
+	Clients map[*websocket.Conn]map[string]struct{}
 	// senders queues each client's messages for its writer goroutine, so a
 	// slow client never delays a broadcast to the others.
 	senders map[*websocket.Conn]chan any
-	// v2 marks clients of /v2/ws: they get EventV2 messages and replies.
-	v2 map[*websocket.Conn]struct{}
 	// collector serves the snapshot sent on subscribe; set by Start.
 	collector *collector.Collector
 	// ctx is set by Start; symbols added after it get their broadcaster at once.
@@ -64,20 +54,15 @@ func HubSetup(ctx context.Context, configs []types.Config) *Hub {
 
 func NewHub(symbols map[string]struct{}) *Hub {
 	return &Hub{
-		Symbols:    symbols,
-		streams:    make(map[string]chan *dalcommon.OutgoingSubmissionData),
-		Clients:    make(map[*websocket.Conn]map[string]struct{}),
-		senders:    make(map[*websocket.Conn]chan any),
-		v2:         make(map[*websocket.Conn]struct{}),
-		Register:   make(chan *websocket.Conn),
-		Unregister: make(chan *websocket.Conn),
+		Symbols: symbols,
+		streams: make(map[string]chan *dalcommon.OutgoingSubmissionData),
+		Clients: make(map[*websocket.Conn]map[string]struct{}),
+		senders: make(map[*websocket.Conn]chan any),
 	}
 }
 
 // Start starts the hub's goroutines and returns.
 func (h *Hub) Start(ctx context.Context, collector *collector.Collector) {
-	go h.handleClientRegistration(ctx)
-
 	h.mu.Lock()
 	h.ctx = ctx
 	h.collector = collector
@@ -135,61 +120,6 @@ func (h *Hub) RemoveSymbols(symbols []string) {
 	}
 }
 
-// HandleSubscription subscribes client to the known symbols in msg, queues
-// each new subscription's latest value (if any) as a snapshot, and returns the
-// number of new subscriptions (known symbols not already subscribed).
-func (h *Hub) HandleSubscription(client *websocket.Conn, msg Subscription) int {
-	// read the snapshot before taking h.mu: collector locks are never taken under it
-	h.mu.RLock()
-	col := h.collector
-	h.mu.RUnlock()
-	snapshot := map[string]*dalcommon.OutgoingSubmissionData{}
-	if col != nil {
-		for _, param := range msg.Params {
-			symbol := strings.TrimPrefix(param, "submission@")
-			if data, err := col.GetLatestData(symbol); err == nil {
-				snapshot[symbol] = data
-			}
-		}
-	}
-
-	h.mu.Lock()
-	subscriptions, ok := h.Clients[client]
-	if !ok {
-		subscriptions = map[string]struct{}{}
-	}
-	send := h.senderLocked(client)
-
-	valid := 0
-	full := false
-	for _, param := range msg.Params {
-		symbol := strings.TrimPrefix(param, "submission@")
-		if _, ok := h.Symbols[symbol]; !ok {
-			continue
-		}
-		if _, dup := subscriptions[symbol]; dup {
-			continue
-		}
-		subscriptions[symbol] = struct{}{}
-		valid++
-		// queued under h.mu, so it precedes any broadcast for symbol
-		if data, ok := snapshot[symbol]; ok && !full {
-			select {
-			case send <- data:
-			default:
-				full = true
-			}
-		}
-	}
-	h.Clients[client] = subscriptions
-	h.mu.Unlock()
-
-	if full {
-		h.dropClient(client, websocket.StatusPolicyViolation, "send queue full")
-	}
-	return valid
-}
-
 // senderLocked returns client's send queue, starting its writer if needed.
 // h.mu must be held for writing.
 func (h *Hub) senderLocked(client *websocket.Conn) chan any {
@@ -244,33 +174,11 @@ func (h *Hub) deleteClientLocked(client *websocket.Conn) bool {
 		delete(h.senders, client)
 	}
 	delete(h.Clients, client)
-	delete(h.v2, client)
 	return known || hasSender
 }
 
-func (h *Hub) handleClientRegistration(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case client := <-h.Register:
-			h.addClient(client)
-		case client := <-h.Unregister:
-			h.removeClient(client)
-		}
-	}
-}
-
-func (h *Hub) addClient(client *websocket.Conn) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if _, ok := h.Clients[client]; !ok {
-		h.Clients[client] = make(map[string]struct{})
-	}
-	h.senderLocked(client)
-}
-
-func (h *Hub) removeClient(client *websocket.Conn) {
+// RemoveClient forgets client and closes it (its handler returned).
+func (h *Hub) RemoveClient(client *websocket.Conn) {
 	// Closed after unlock: the close handshake can block for seconds.
 	h.dropClient(client, websocket.StatusNormalClosure, "")
 }
@@ -300,7 +208,7 @@ func (h *Hub) broadcastDataForSymbol(ctx context.Context, symbol string, stream 
 // queue is full is disconnected.
 func (h *Hub) castSubmissionData(_ context.Context, data *dalcommon.OutgoingSubmissionData, symbol string, stream chan *dalcommon.OutgoingSubmissionData) {
 	var full []*websocket.Conn
-	var v2msg any // built once, on the first v2 subscriber
+	var msg any // built once, on the first subscriber
 
 	h.mu.RLock()
 	if current, ok := h.streams[symbol]; !ok || current != stream {
@@ -315,12 +223,8 @@ func (h *Hub) castSubmissionData(_ context.Context, data *dalcommon.OutgoingSubm
 		if !ok {
 			continue
 		}
-		var msg any = data
-		if _, isV2 := h.v2[client]; isV2 {
-			if v2msg == nil {
-				v2msg = dalcommon.EventV2{Event: dalcommon.EventUpdate, Data: data.ToV2()}
-			}
-			msg = v2msg
+		if msg == nil {
+			msg = dalcommon.EventV2{Event: dalcommon.EventUpdate, Data: data.ToV2()}
 		}
 		select {
 		case send <- msg:

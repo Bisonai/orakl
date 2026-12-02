@@ -10,7 +10,6 @@ import (
 	"bisonai.com/orakl/node/pkg/dal/apiv2"
 	"bisonai.com/orakl/node/pkg/dal/common"
 	"bisonai.com/orakl/node/pkg/dal/history"
-	"bisonai.com/orakl/node/pkg/dal/hub"
 	"bisonai.com/orakl/node/pkg/utils/request"
 	wsfcommon "bisonai.com/orakl/node/pkg/websocketfetcher/common"
 	"bisonai.com/orakl/node/pkg/wss"
@@ -65,13 +64,13 @@ func TestApiGetSymbols(t *testing.T) {
 		}
 	}()
 
-	result, err := request.Request[[]string](request.WithEndpoint(testItems.MockDal.URL+"/symbols"), request.WithHeaders(map[string]string{"X-API-Key": testItems.ApiKey}))
+	result, err := request.Request[symbolsResponse](request.WithEndpoint(testItems.MockDal.URL+"/v2/symbols"), request.WithHeaders(map[string]string{"X-API-Key": testItems.ApiKey}))
 	if err != nil {
 		t.Fatalf("error getting latest data: %v", err)
 	}
 
-	assert.Greater(t, len(result), 0)
-	assert.NotEmpty(t, result)
+	assert.Greater(t, len(result.Data), 0)
+	assert.NotEmpty(t, result.Data)
 }
 
 func TestApiGetLatestAll(t *testing.T) {
@@ -99,7 +98,7 @@ func TestApiGetLatestAll(t *testing.T) {
 
 	publishAndAwait(ctx, t, testItems, "test-aggregate", *sampleSubmissionData)
 
-	result, err := request.Request[[]common.OutgoingSubmissionData](request.WithEndpoint(testItems.MockDal.URL+"/latest-data-feeds/all"), request.WithHeaders(map[string]string{"X-API-Key": testItems.ApiKey}))
+	result, err := request.Request[latestResponse](request.WithEndpoint(testItems.MockDal.URL+"/v2/feeds"), request.WithHeaders(map[string]string{"X-API-Key": testItems.ApiKey}))
 	if err != nil {
 		t.Fatalf("error getting latest data: %v", err)
 	}
@@ -108,10 +107,11 @@ func TestApiGetLatestAll(t *testing.T) {
 		t.Fatalf("error converting sample submission data to outgoing data: %v", err)
 	}
 
-	assert.Greater(t, len(result), 0)
-	if len(result) > 0 {
-		assert.Equal(t, *expected, result[0])
+	assert.Greater(t, len(result.Data), 0)
+	if len(result.Data) > 0 {
+		assert.Equal(t, expected.ToV2(), result.Data[0])
 	}
+	assert.Empty(t, result.Missing)
 }
 
 func TestShouldFailWithoutApiKey(t *testing.T) {
@@ -133,7 +133,7 @@ func TestShouldFailWithoutApiKey(t *testing.T) {
 
 	assert.Equal(t, 200, resp.StatusCode)
 
-	result, err := request.RequestRaw(request.WithEndpoint(testItems.MockDal.URL + "/latest-data-feeds/test-aggregate"))
+	result, err := request.RequestRaw(request.WithEndpoint(testItems.MockDal.URL + "/v2/feeds?symbols=test-aggregate"))
 
 	if err != nil {
 		t.Fatalf("error getting latest data: %v", err)
@@ -167,7 +167,7 @@ func TestApiGetLatest(t *testing.T) {
 
 	publishAndAwait(ctx, t, testItems, "test-aggregate", *sampleSubmissionData)
 
-	result, err := request.Request[[]common.OutgoingSubmissionData](request.WithEndpoint(testItems.MockDal.URL+"/latest-data-feeds/test-aggregate"), request.WithHeaders(map[string]string{"X-API-Key": testItems.ApiKey}))
+	result, err := request.Request[latestResponse](request.WithEndpoint(testItems.MockDal.URL+"/v2/feeds?symbols=test-aggregate"), request.WithHeaders(map[string]string{"X-API-Key": testItems.ApiKey}))
 	if err != nil {
 		t.Fatalf("error getting latest data: %v", err)
 	}
@@ -175,10 +175,12 @@ func TestApiGetLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("error converting sample submission data to outgoing data: %v", err)
 	}
-	assert.Equal(t, *expected, result[0])
+	if assert.Len(t, result.Data, 1) {
+		assert.Equal(t, expected.ToV2(), result.Data[0])
+	}
 }
 
-func TestApiGetLatestTransposeAll(t *testing.T) {
+func TestApiGetLatestColumnarAll(t *testing.T) {
 	ctx := context.Background()
 	clean, testItems, err := setup(t, ctx)
 	if err != nil {
@@ -203,7 +205,7 @@ func TestApiGetLatestTransposeAll(t *testing.T) {
 
 	publishAndAwait(ctx, t, testItems, "test-aggregate", *sampleSubmissionData)
 
-	result, err := request.Request[apiv2.BulkResponse](request.WithEndpoint(testItems.MockDal.URL+"/latest-data-feeds/transpose/all"), request.WithHeaders(map[string]string{"X-API-Key": testItems.ApiKey}))
+	resp, err := request.Request[columnarResponse](request.WithEndpoint(testItems.MockDal.URL+"/v2/feeds?format=columnar"), request.WithHeaders(map[string]string{"X-API-Key": testItems.ApiKey}))
 	if err != nil {
 		t.Fatalf("error getting latest data: %v", err)
 	}
@@ -211,17 +213,21 @@ func TestApiGetLatestTransposeAll(t *testing.T) {
 	if err != nil {
 		t.Fatalf("error converting sample submission data to outgoing data: %v", err)
 	}
-	assert.NotNil(t, result)
+	result := resp.Data
+	want := expected.ToV2()
+	if !assert.Len(t, result.Symbols, 1) {
+		return
+	}
 
-	assert.Equal(t, expected.Symbol, result.Symbols[0])
-	assert.Equal(t, expected.Value, result.Values[0])
-	assert.Equal(t, expected.AggregateTime, result.AggregateTimes[0])
-	assert.Equal(t, expected.Proof, result.Proofs[0])
-	assert.Equal(t, expected.FeedHash, result.FeedHashes[0])
-	assert.Equal(t, expected.Decimals, result.Decimals[0])
+	assert.Equal(t, want.Symbol, result.Symbols[0])
+	assert.Equal(t, want.Value, result.Values[0])
+	assert.Equal(t, want.AggregateTime, result.AggregateTimes[0])
+	assert.Equal(t, want.Proof, result.Proofs[0])
+	assert.Equal(t, want.FeedHash, result.FeedHashes[0])
+	assert.Equal(t, want.Decimals, result.Decimals[0])
 }
 
-func TestApiGetLatestTranspose(t *testing.T) {
+func TestApiGetLatestColumnar(t *testing.T) {
 	ctx := context.Background()
 	clean, testItems, err := setup(t, ctx)
 	if err != nil {
@@ -246,7 +252,7 @@ func TestApiGetLatestTranspose(t *testing.T) {
 
 	publishAndAwait(ctx, t, testItems, "test-aggregate", *sampleSubmissionData)
 
-	result, err := request.Request[apiv2.BulkResponse](request.WithEndpoint(testItems.MockDal.URL+"/latest-data-feeds/transpose/test-aggregate"), request.WithHeaders(map[string]string{"X-API-Key": testItems.ApiKey}))
+	resp, err := request.Request[columnarResponse](request.WithEndpoint(testItems.MockDal.URL+"/v2/feeds?format=columnar&symbols=test-aggregate"), request.WithHeaders(map[string]string{"X-API-Key": testItems.ApiKey}))
 	if err != nil {
 		t.Fatalf("error getting latest data: %v", err)
 	}
@@ -254,22 +260,63 @@ func TestApiGetLatestTranspose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("error converting sample submission data to outgoing data: %v", err)
 	}
-	assert.NotNil(t, result)
+	result := resp.Data
+	want := expected.ToV2()
+	if !assert.Len(t, result.Symbols, 1) {
+		return
+	}
 
-	assert.Equal(t, expected.Symbol, result.Symbols[0])
-	assert.Equal(t, expected.Value, result.Values[0])
-	assert.Equal(t, expected.AggregateTime, result.AggregateTimes[0])
-	assert.Equal(t, expected.Proof, result.Proofs[0])
-	assert.Equal(t, expected.FeedHash, result.FeedHashes[0])
-	assert.Equal(t, expected.Decimals, result.Decimals[0])
+	assert.Equal(t, want.Symbol, result.Symbols[0])
+	assert.Equal(t, want.Value, result.Values[0])
+	assert.Equal(t, want.AggregateTime, result.AggregateTimes[0])
+	assert.Equal(t, want.Proof, result.Proofs[0])
+	assert.Equal(t, want.FeedHash, result.FeedHashes[0])
+	assert.Equal(t, want.Decimals, result.Decimals[0])
 }
 
-// awaitWSSubmission re-publishes freshly-timestamped data for `name` and reads ch until a submission
-// message for that symbol arrives (or the deadline passes). The collector subscribes to redis and
-// the hub registers websocket subscriptions asynchronously, and a push happens only once per unique
-// timestamp, so surviving a push that lands before those subscriptions are ready requires retrying
-// with a fresh timestamp — a single publish + a blocking read otherwise hangs forever.
-func awaitWSSubmission(ctx context.Context, t *testing.T, testItems *TestItems, ch chan any, name string) common.OutgoingSubmissionData {
+type symbolsResponse struct {
+	Data []string `json:"data"`
+}
+
+type latestResponse struct {
+	Data    []common.FeedV2 `json:"data"`
+	Missing []string        `json:"missing"`
+}
+
+type columnarResponse struct {
+	Data apiv2.ColumnarV2 `json:"data"`
+}
+
+// subscribeMsg is a /v2/ws SUBSCRIBE request for symbols.
+func subscribeMsg(symbols ...string) map[string]any {
+	return map[string]any{"id": 1, "method": "SUBSCRIBE", "params": symbols}
+}
+
+// wsEvent returns the data of a /v2/ws snapshot or update message; false for
+// replies.
+func wsEvent(t *testing.T, sample any) (common.FeedV2, bool) {
+	t.Helper()
+	msg, ok := sample.(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected websocket message: %v", sample)
+	}
+	event, err := wsfcommon.MessageToStruct[common.EventV2](msg)
+	if err != nil {
+		t.Fatalf("error converting websocket message to struct: %v", err)
+	}
+	if event.Event == "" {
+		return common.FeedV2{}, false
+	}
+	return event.Data, true
+}
+
+// awaitWSSubmission re-publishes freshly-timestamped data for `name` and reads ch until a data
+// message for that symbol arrives (or the deadline passes); replies are skipped. The collector
+// subscribes to redis and the hub registers websocket subscriptions asynchronously, and a push
+// happens only once per unique timestamp, so surviving a push that lands before those
+// subscriptions are ready requires retrying with a fresh timestamp — a single publish + a blocking
+// read otherwise hangs forever.
+func awaitWSSubmission(ctx context.Context, t *testing.T, testItems *TestItems, ch chan any, name string) common.FeedV2 {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -280,17 +327,20 @@ func awaitWSSubmission(ctx context.Context, t *testing.T, testItems *TestItems, 
 		if err := testPublishData(ctx, name, *data); err != nil {
 			t.Fatalf("error publishing sample submission data: %v", err)
 		}
-		select {
-		case sample := <-ch:
-			result, err := wsfcommon.MessageToStruct[common.OutgoingSubmissionData](sample.(map[string]any))
-			if err != nil {
-				t.Fatalf("error converting sample to struct: %v", err)
+		wait := time.After(300 * time.Millisecond)
+	read:
+		for {
+			select {
+			case sample := <-ch:
+				if result, ok := wsEvent(t, sample); ok {
+					return result
+				}
+			case <-wait:
+				break read
 			}
-			return result
-		case <-time.After(300 * time.Millisecond):
-			if time.Now().After(deadline) {
-				t.Fatalf("did not receive a websocket submission for %q within timeout", name)
-			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("did not receive a websocket submission for %q within timeout", name)
 		}
 	}
 }
@@ -311,7 +361,7 @@ func TestApiWebsocket(t *testing.T) {
 
 	t.Run("test subscription", func(t *testing.T) {
 
-		conn, err := wss.NewWebsocketHelper(ctx, wss.WithEndpoint(testItems.MockDal.URL+"/ws"), wss.WithRequestHeaders(headers))
+		conn, err := wss.NewWebsocketHelper(ctx, wss.WithEndpoint(testItems.MockDal.URL+"/v2/ws"), wss.WithRequestHeaders(headers))
 		if err != nil {
 			t.Fatalf("error creating websocket helper: %v", err)
 		}
@@ -321,10 +371,7 @@ func TestApiWebsocket(t *testing.T) {
 			t.Fatalf("error dialing websocket: %v", err)
 		}
 
-		err = conn.Write(ctx, hub.Subscription{
-			Method: "SUBSCRIBE",
-			Params: []string{"submission@test-aggregate"},
-		})
+		err = conn.Write(ctx, subscribeMsg("test-aggregate"))
 		if err != nil {
 			t.Fatalf("error subscribing to websocket: %v", err)
 		}
@@ -354,7 +401,7 @@ func TestApiWebsocket(t *testing.T) {
 			}
 		}()
 		for i := 0; i < 11; i++ {
-			conn, err := wss.NewWebsocketHelper(ctx, wss.WithEndpoint(testItems.MockDal.URL+"/ws"), wss.WithRequestHeaders(headers))
+			conn, err := wss.NewWebsocketHelper(ctx, wss.WithEndpoint(testItems.MockDal.URL+"/v2/ws"), wss.WithRequestHeaders(headers))
 			if err != nil {
 				t.Fatalf("error creating websocket helper: %v", err)
 			}
@@ -379,8 +426,8 @@ func TestApiWebsocket(t *testing.T) {
 		// receives one of them unchanged (earlier data, e.g. the subscribe
 		// snapshot, is skipped)
 		var mu sync.Mutex
-		published := map[string]common.OutgoingSubmissionData{}
-		isPublished := func(r common.OutgoingSubmissionData) bool {
+		published := map[string]common.FeedV2{}
+		isPublished := func(r common.FeedV2) bool {
 			mu.Lock()
 			defer mu.Unlock()
 			e, ok := published[r.AggregateTime]
@@ -396,7 +443,7 @@ func TestApiWebsocket(t *testing.T) {
 				markReady := sync.OnceFunc(ready.Done)
 				defer markReady()
 
-				conn, err := wss.NewWebsocketHelper(ctx, wss.WithEndpoint(testItems.MockDal.URL+"/ws"), wss.WithRequestHeaders(headers))
+				conn, err := wss.NewWebsocketHelper(ctx, wss.WithEndpoint(testItems.MockDal.URL+"/v2/ws"), wss.WithRequestHeaders(headers))
 				if err != nil {
 					t.Errorf("error creating websocket helper for client %d: %v", clientID, err)
 					return
@@ -411,7 +458,7 @@ func TestApiWebsocket(t *testing.T) {
 					}
 				}()
 
-				if err := conn.Write(ctx, hub.Subscription{Method: "SUBSCRIBE", Params: []string{"submission@test-aggregate"}}); err != nil {
+				if err := conn.Write(ctx, subscribeMsg("test-aggregate")); err != nil {
 					t.Errorf("error subscribing for client %d: %v", clientID, err)
 					return
 				}
@@ -423,11 +470,20 @@ func TestApiWebsocket(t *testing.T) {
 				for {
 					select {
 					case sample := <-ch:
-						result, err := wsfcommon.MessageToStruct[common.OutgoingSubmissionData](sample.(map[string]any))
+						msg, ok := sample.(map[string]any)
+						if !ok {
+							t.Errorf("unexpected message for client %d: %v", clientID, sample)
+							return
+						}
+						event, err := wsfcommon.MessageToStruct[common.EventV2](msg)
 						if err != nil {
 							t.Errorf("error converting sample to struct for client %d: %v", clientID, err)
 							return
 						}
+						if event.Event == "" { // SUBSCRIBE reply
+							continue
+						}
+						result := event.Data
 						if result.Symbol != "test-aggregate" {
 							t.Errorf("unexpected data received by client %d: %v", clientID, result)
 							return
@@ -459,7 +515,7 @@ func TestApiWebsocket(t *testing.T) {
 				t.Fatalf("error converting sample submission data to outgoing data: %v", err)
 			}
 			mu.Lock()
-			published[expected.AggregateTime] = *expected
+			published[expected.AggregateTime] = expected.ToV2()
 			mu.Unlock()
 			if err := testPublishData(ctx, "test-aggregate", *data); err != nil {
 				t.Fatalf("error publishing sample submission data: %v", err)
@@ -497,18 +553,21 @@ func TestApiGetHistory(t *testing.T) {
 	}
 
 	headers := map[string]string{"X-API-Key": testItems.ApiKey}
-	for _, path := range []string{"/history/test-aggregate", "/history/all?range=24h&step=1h"} {
-		result, err := request.Request[map[string]history.Series](request.WithEndpoint(testItems.MockDal.URL+path), request.WithHeaders(headers))
+	const single = "/v2/feeds/history?symbols=test-aggregate"
+	for _, path := range []string{single, "/v2/feeds/history?range=24h&step=1h"} {
+		result, err := request.Request[struct {
+			Data map[string]apiv2.SeriesV2 `json:"data"`
+		}](request.WithEndpoint(testItems.MockDal.URL+path), request.WithHeaders(headers))
 		if err != nil {
 			t.Fatalf("error getting history %s: %v", path, err)
 		}
 		step := history.DefaultInterval
-		if path != "/history/test-aggregate" {
+		if path != single {
 			step = time.Hour
 		}
-		assert.Equal(t, history.Series{
-			Decimals: "8",
+		assert.Equal(t, apiv2.SeriesV2{
+			Decimals: 8,
 			Points:   []history.Point{{Time: now.Truncate(step).UnixMilli(), Value: "15"}},
-		}, result["test-aggregate"], path)
+		}, result.Data["test-aggregate"], path)
 	}
 }

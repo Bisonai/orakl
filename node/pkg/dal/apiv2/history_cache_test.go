@@ -26,7 +26,7 @@ func TestHistoryServedFromCache(t *testing.T) {
 	h.Record(testSymbol, 1, "6", now.Add(-time.Hour))
 	require.NoError(t, h.Flush(context.Background()))
 
-	url := srv.URL + "/history/" + testSymbol + "," + otherSymbol
+	url := srv.URL + "/v2/feeds/history?symbols=" + testSymbol + "," + otherSymbol
 	status, first := getHistory(t, url, namedKey)
 	require.Equal(t, http.StatusOK, status)
 	require.Len(t, first[testSymbol].Points, 1)
@@ -39,7 +39,7 @@ func TestHistoryServedFromCache(t *testing.T) {
 	assert.Equal(t, first, again)
 
 	// symbol order doesn't matter
-	status, reordered := getHistory(t, srv.URL+"/history/"+otherSymbol+","+testSymbol, namedKey)
+	status, reordered := getHistory(t, srv.URL+"/v2/feeds/history?symbols="+otherSymbol+","+testSymbol, namedKey)
 	require.Equal(t, http.StatusOK, status)
 	assert.Equal(t, first, reordered)
 }
@@ -51,7 +51,7 @@ func TestHistoryCacheExpires(t *testing.T) {
 	h.Record(testSymbol, 1, "6", now.Add(-time.Hour))
 	require.NoError(t, h.Flush(context.Background()))
 
-	url := srv.URL + "/history/" + testSymbol
+	url := srv.URL + "/v2/feeds/history?symbols=" + testSymbol
 	_, first := getHistory(t, url, namedKey)
 	require.Len(t, first[testSymbol].Points, 1)
 

@@ -49,7 +49,7 @@ func newHistoryServer(t *testing.T, withHistory bool) (*httptest.Server, *histor
 	return srv, h
 }
 
-func getHistory(t *testing.T, url, key string) (int, map[string]history.Series) {
+func getHistory(t *testing.T, url, key string) (int, map[string]SeriesV2) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	require.NoError(t, err)
@@ -59,26 +59,30 @@ func getHistory(t *testing.T, url, key string) (int, map[string]history.Series) 
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
-	var body map[string]history.Series
+	var body struct {
+		Data map[string]SeriesV2 `json:"data"`
+	}
 	if resp.StatusCode == http.StatusOK {
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 	}
-	return resp.StatusCode, body
+	return resp.StatusCode, body.Data
 }
+
+const historyPath = "/v2/feeds/history"
 
 func TestHistoryRequiresAPIKey(t *testing.T) {
 	srv, _ := newHistoryServer(t, true)
-	before := restCount(UnknownKeyLabel, "/history/{symbols}", "401")
-	status, _ := getHistory(t, srv.URL+"/history/"+testSymbol, "")
+	before := restCount(UnknownKeyLabel, historyPath, "401")
+	status, _ := getHistory(t, srv.URL+historyPath+"?symbols="+testSymbol, "")
 	assert.Equal(t, http.StatusUnauthorized, status)
-	status, _ = getHistory(t, srv.URL+"/history/all", "wrong")
+	status, _ = getHistory(t, srv.URL+historyPath, "wrong")
 	assert.Equal(t, http.StatusUnauthorized, status)
-	assert.Equal(t, before+1, restCount(UnknownKeyLabel, "/history/{symbols}", "401"))
+	assert.Equal(t, before+2, restCount(UnknownKeyLabel, historyPath, "401"))
 
-	okBefore := restCount(keyDesc, "/history/all", "200")
-	status, _ = getHistory(t, srv.URL+"/history/all", namedKey)
+	okBefore := restCount(keyDesc, historyPath, "200")
+	status, _ = getHistory(t, srv.URL+historyPath, namedKey)
 	assert.Equal(t, http.StatusOK, status)
-	assert.Equal(t, okBefore+1, restCount(keyDesc, "/history/all", "200"))
+	assert.Equal(t, okBefore+1, restCount(keyDesc, historyPath, "200"))
 }
 
 func TestHistoryResponse(t *testing.T) {
@@ -91,19 +95,19 @@ func TestHistoryResponse(t *testing.T) {
 	h.Record(testSymbol, 4, "6", now.Add(-25*time.Hour)) // outside 24h
 	require.NoError(t, h.Flush(context.Background()))
 
-	status, body := getHistory(t, srv.URL+"/history/"+testSymbol+",eth-usdt", namedKey)
+	status, body := getHistory(t, srv.URL+historyPath+"?symbols="+testSymbol+",eth-usdt", namedKey)
 	require.Equal(t, http.StatusOK, status)
 	w := func(ts time.Time) int64 { return ts.Truncate(5 * time.Minute).UnixMilli() }
-	assert.Equal(t, map[string]history.Series{
-		testSymbol: {Decimals: "6", Points: []history.Point{
+	assert.Equal(t, map[string]SeriesV2{
+		testSymbol: {Decimals: 6, Points: []history.Point{
 			{Time: w(hour.Add(-90 * time.Minute)), Value: "1"},
 			{Time: w(hour.Add(-65 * time.Minute)), Value: "2"},
 			{Time: w(hour.Add(-5 * time.Minute)), Value: "3"},
 		}},
-		otherSymbol: {Decimals: collector.DefaultDecimals, Points: []history.Point{}},
+		otherSymbol: {Decimals: 8, Points: []history.Point{}}, // collector.DefaultDecimals
 	}, body)
 
-	status, body = getHistory(t, srv.URL+"/history/all?range=7d&step=1h", namedKey)
+	status, body = getHistory(t, srv.URL+historyPath+"?range=7d&step=1h", namedKey)
 	require.Equal(t, http.StatusOK, status)
 	assert.Equal(t, []history.Point{
 		{Time: now.Add(-25 * time.Hour).Truncate(time.Hour).UnixMilli(), Value: "4"},
@@ -115,25 +119,29 @@ func TestHistoryResponse(t *testing.T) {
 
 func TestHistoryBadRequests(t *testing.T) {
 	srv, _ := newHistoryServer(t, true)
-	for _, path := range []string{
-		"/history/UNKNOWN-USDT",
-		"/history/" + testSymbol + ",UNKNOWN-USDT",
-		"/history/BTCUSDT",
-		"/history/all?range=30d",
-		"/history/all?range=1h",
-		"/history/all?step=7m",
-		"/history/all?step=0s",
-		"/history/all?step=bogus",
-		"/history/all?step=48h",
+	for _, tc := range []struct {
+		query  string
+		status int
+	}{
+		{"?symbols=UNKNOWN-USDT", http.StatusNotFound},
+		{"?symbols=" + testSymbol + ",UNKNOWN-USDT", http.StatusNotFound},
+		{"?symbols=BTCUSDT", http.StatusBadRequest},
+		{"?symbols=", http.StatusBadRequest},
+		{"?range=30d", http.StatusBadRequest},
+		{"?range=1h", http.StatusBadRequest},
+		{"?step=7m", http.StatusBadRequest},
+		{"?step=0s", http.StatusBadRequest},
+		{"?step=bogus", http.StatusBadRequest},
+		{"?step=48h", http.StatusBadRequest},
 	} {
-		status, _ := getHistory(t, srv.URL+path, namedKey)
-		assert.Equal(t, http.StatusBadRequest, status, path)
+		status, _ := getHistory(t, srv.URL+historyPath+tc.query, namedKey)
+		assert.Equal(t, tc.status, status, tc.query)
 	}
 }
 
 func TestHistoryDisabled(t *testing.T) {
 	srv, _ := newHistoryServer(t, false)
-	status, _ := getHistory(t, srv.URL+"/history/all", namedKey)
+	status, _ := getHistory(t, srv.URL+historyPath, namedKey)
 	assert.Equal(t, http.StatusServiceUnavailable, status)
 }
 
@@ -175,10 +183,10 @@ func TestHistoryPointLimit(t *testing.T) {
 	t.Cleanup(func() { maxHistoryPoints = old })
 	srv, _ := newHistoryServer(t, true)
 
-	status, _ := getHistory(t, srv.URL+"/history/all", namedKey)
+	status, _ := getHistory(t, srv.URL+historyPath, namedKey)
 	assert.Equal(t, http.StatusOK, status)
-	status, _ = getHistory(t, srv.URL+"/history/all?range=7d", namedKey)
+	status, _ = getHistory(t, srv.URL+historyPath+"?range=7d", namedKey)
 	assert.Equal(t, http.StatusBadRequest, status)
-	status, _ = getHistory(t, srv.URL+"/history/all?range=7d&step=1h", namedKey)
+	status, _ = getHistory(t, srv.URL+historyPath+"?range=7d&step=1h", namedKey)
 	assert.Equal(t, http.StatusOK, status)
 }

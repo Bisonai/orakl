@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"sort"
@@ -115,17 +114,6 @@ func NewServer(collector *collector.Collector, keyCache *keycache.KeyCache, keyS
 	}
 	serveMux := http.NewServeMux()
 
-	serveMux.HandleFunc("/ws", s.WSHandler)
-
-	serveMux.HandleFunc("GET /symbols", s.SymbolsHandler)
-	serveMux.HandleFunc("GET /latest-data-feeds/all", s.AllLatestFeedsHandler)
-	serveMux.HandleFunc("GET /latest-data-feeds/transpose/all", s.AllLatestFeedsTransposedHandler)
-	serveMux.HandleFunc("GET /latest-data-feeds/transpose/{symbols}", s.TransposedLatestFeedsHandler)
-	serveMux.HandleFunc("GET /latest-data-feeds/{symbols}", s.LatestFeedsHandler)
-	serveMux.HandleFunc("GET /latest-data-feeds-unstrict/{symbols}", s.LatestFeedsHandlerUnstrict)
-	serveMux.HandleFunc("GET /history/all", s.AllHistoryHandler)
-	serveMux.HandleFunc("GET /history/{symbols}", s.HistoryHandler)
-
 	// v2 (orakl#3075)
 	serveMux.HandleFunc("/v2/ws", s.WSHandlerV2)
 	serveMux.HandleFunc("GET /v2/symbols", s.SymbolsHandlerV2)
@@ -141,7 +129,7 @@ func NewServer(collector *collector.Collector, keyCache *keycache.KeyCache, keyS
 	return s
 }
 
-// SetHistory sets the history store served by /history; call before serving.
+// SetHistory sets the history store served by /v2/feeds/history; call before serving.
 func (s *ServerV2) SetHistory(h *history.Store) {
 	s.history = h
 }
@@ -153,9 +141,6 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// v2 routes answer errors in the v2 format (orakl#3075)
-	v2 := isV2Path(r.URL.Path)
-
 	// no route: 404 whatever the key (the "/" catch-all also takes wrong methods); the key only labels the metric
 	_, pattern := s.mux.Handler(r)
 	if pattern == "" || pattern == "/" {
@@ -163,12 +148,12 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			label = UnknownKeyLabel
 		}
-		writeErrorFor(w, v2, http.StatusNotFound, codeNotFound, "not found")
+		writeErrorV2(w, http.StatusNotFound, codeNotFound, "not found", nil)
 		observeREST(label, OtherEndpointLabel, http.StatusNotFound)
 		return
 	}
 
-	isWS := r.URL.Path == "/ws" || r.URL.Path == "/v2/ws"
+	isWS := r.URL.Path == "/v2/ws"
 
 	label, ok, err := s.checkAPIKey(r.Context(), r.Header.Get("X-API-Key"))
 	if err != nil || !ok {
@@ -179,7 +164,7 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !isWS {
 			observeREST(metricKey, endpointLabel(pattern), status)
 		}
-		writeErrorFor(w, v2, status, code, body)
+		writeErrorV2(w, status, code, body, nil)
 		return
 	}
 
@@ -190,10 +175,10 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get("X-API-Key")
 		if !s.acquireWS(key) {
 			wsRejectedTotal.WithLabelValues(label).Inc()
-			writeErrorFor(w, v2, http.StatusTooManyRequests, codeTooManyConnections, fmt.Sprintf("too many websocket connections for this API key (max %d)", s.wsMaxPerKey))
+			writeErrorV2(w, http.StatusTooManyRequests, codeTooManyConnections, fmt.Sprintf("too many websocket connections for this API key (max %d)", s.wsMaxPerKey), nil)
 			return
 		}
-		// WSHandler returns when the connection ends
+		// WSHandlerV2 returns when the connection ends
 		defer s.releaseWS(key)
 		s.mux.ServeHTTP(w, r)
 		return
@@ -232,54 +217,6 @@ func (s *ServerV2) checkAPIKey(ctx context.Context, key string) (string, bool, e
 
 	s.keyCache.Set(key, description)
 	return keyLabel(description), true, nil
-}
-
-func (s *ServerV2) WSHandler(w http.ResponseWriter, r *http.Request) {
-	c, err := websocket.Accept(w, r, nil)
-	if err != nil {
-		log.Error().Err(err).Msg("failed to accept websocket connection")
-		return
-	}
-	// closed by the hub on Unregister (or earlier, when it drops the client)
-
-	label := keyLabelFrom(r.Context())
-
-	s.hub.Register <- c
-	wsConnectionsTotal.WithLabelValues(label).Inc()
-	wsActiveConnections.WithLabelValues(label).Inc()
-
-	defer func() {
-		wsActiveConnections.WithLabelValues(label).Dec()
-		s.hub.Unregister <- c
-	}()
-
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	go keepAlive(ctx, c, s.pingInterval, s.pingTimeout)
-
-	for {
-		_, data, err := c.Read(ctx)
-		if err != nil {
-			if websocket.CloseStatus(err) != -1 || errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
-				log.Debug().Err(err).Msg("websocket client disconnected")
-			} else {
-				log.Warn().Err(err).Msg("failed to read websocket message")
-			}
-			return
-		}
-
-		var msg hub.Subscription
-		if err := json.Unmarshal(data, &msg); err != nil {
-			log.Debug().Err(err).Msg("invalid websocket message")
-			_ = c.Close(websocket.StatusUnsupportedData, "invalid JSON message")
-			return
-		}
-
-		if msg.Method == "SUBSCRIBE" {
-			valid := s.hub.HandleSubscription(c, msg)
-			wsSubscriptionsTotal.WithLabelValues(label).Add(float64(valid))
-		}
-	}
 }
 
 // acquireWS reserves one of key's websocket connections; false when key
@@ -341,79 +278,11 @@ func (s *ServerV2) HealthCheckHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *ServerV2) SymbolsHandler(w http.ResponseWriter, r *http.Request) {
-	result := s.hub.SymbolList()
-	sort.Strings(result)
-	writeJSON(w, http.StatusOK, result)
-}
-
-func (s *ServerV2) AllLatestFeedsHandler(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.allLatestSorted())
-}
-
-func (s *ServerV2) AllLatestFeedsTransposedHandler(w http.ResponseWriter, r *http.Request) {
-	result := s.allLatestSorted()
-	data := make([]*dalcommon.OutgoingSubmissionData, len(result))
-	for i := range result {
-		data[i] = &result[i]
-	}
-	writeJSON(w, http.StatusOK, transpose(data))
-}
-
-func (s *ServerV2) TransposedLatestFeedsHandler(w http.ResponseWriter, r *http.Request) {
-	results, ok := s.latestFor(w, r.PathValue("symbols"), true)
-	if !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, transpose(results))
-}
-
-func (s *ServerV2) LatestFeedsHandler(w http.ResponseWriter, r *http.Request) {
-	results, ok := s.latestFor(w, r.PathValue("symbols"), true)
-	if !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, results)
-}
-
-func (s *ServerV2) LatestFeedsHandlerUnstrict(w http.ResponseWriter, r *http.Request) {
-	results, ok := s.latestFor(w, r.PathValue("symbols"), false)
-	if !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, results)
-}
-
 // allLatestSorted returns the latest data of every symbol, ordered by symbol.
 func (s *ServerV2) allLatestSorted() []dalcommon.OutgoingSubmissionData {
 	result := s.collector.GetAllLatestData()
 	sort.Slice(result, func(i, j int) bool { return result[i].Symbol < result[j].Symbol })
 	return result
-}
-
-// latestFor returns the latest data of the symbols in raw, in request order. A
-// symbol without data is a 404 when strict and skipped otherwise. On error it
-// writes the response and returns false.
-func (s *ServerV2) latestFor(w http.ResponseWriter, raw string, strict bool) ([]*dalcommon.OutgoingSubmissionData, bool) {
-	symbols, err := s.parseSymbols(raw)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return nil, false
-	}
-
-	results := make([]*dalcommon.OutgoingSubmissionData, 0, len(symbols))
-	for _, symbol := range symbols {
-		result, err := s.collector.GetLatestData(symbol)
-		if err != nil {
-			if strict {
-				writeError(w, http.StatusNotFound, "symbol not found: "+symbol)
-				return nil, false
-			}
-			continue
-		}
-		results = append(results, result)
-	}
-	return results, true
 }
 
 // parseSymbols parses a comma-separated {BASE}-{QUOTE} list, dropping spaces,
@@ -443,39 +312,10 @@ func (s *ServerV2) parseSymbols(raw string) ([]string, error) {
 	return symbols, nil
 }
 
-func transpose(data []*dalcommon.OutgoingSubmissionData) BulkResponse {
-	bulk := BulkResponse{
-		Symbols:        make([]string, len(data)),
-		Values:         make([]string, len(data)),
-		AggregateTimes: make([]string, len(data)),
-		Proofs:         make([]string, len(data)),
-		FeedHashes:     make([]string, len(data)),
-		Decimals:       make([]string, len(data)),
-	}
-	for i, d := range data {
-		bulk.Symbols[i] = d.Symbol
-		bulk.Values[i] = d.Value
-		bulk.AggregateTimes[i] = d.AggregateTime
-		bulk.Proofs[i] = d.Proof
-		bulk.FeedHashes[i] = d.FeedHash
-		bulk.Decimals[i] = d.Decimals
-	}
-	return bulk
-}
-
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		log.Error().Err(err).Msg("failed to encode response")
 	}
-}
-
-// ErrorResponse is the body of every non-2xx API response.
-type ErrorResponse struct {
-	Error string `json:"error"`
-}
-
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, ErrorResponse{Error: msg})
 }

@@ -38,11 +38,7 @@ const (
 	codeInvalidRequest      = "invalid_request"
 )
 
-func isV2Path(path string) bool {
-	return path == "/v2" || strings.HasPrefix(path, "/v2/")
-}
-
-// ErrorResponseV2 is the body of every non-2xx v2 response.
+// ErrorResponseV2 is the body of every non-2xx response.
 type ErrorResponseV2 struct {
 	Error dalcommon.ErrorV2 `json:"error"`
 }
@@ -76,15 +72,6 @@ type SeriesV2 struct {
 
 func writeErrorV2(w http.ResponseWriter, status int, code, message string, symbols []string) {
 	writeJSON(w, status, ErrorResponseV2{Error: dalcommon.ErrorV2{Code: code, Message: message, Symbols: symbols}})
-}
-
-// writeErrorFor writes a v1 or v2 error body.
-func writeErrorFor(w http.ResponseWriter, v2 bool, status int, code, message string) {
-	if v2 {
-		writeErrorV2(w, status, code, message, nil)
-		return
-	}
-	writeError(w, status, message)
 }
 
 func (s *ServerV2) SymbolsHandlerV2(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +177,7 @@ func (s *ServerV2) HistoryHandlerV2(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if symbols == nil {
-		s.serveHistory(w, r, s.collector.Symbols(), true, true)
+		s.serveHistory(w, r, s.collector.Symbols(), true)
 		return
 	}
 	var unknown []string
@@ -204,7 +191,7 @@ func (s *ServerV2) HistoryHandlerV2(w http.ResponseWriter, r *http.Request) {
 		writeErrorV2(w, http.StatusNotFound, codeSymbolNotFound, "symbol not found: "+strings.Join(unknown, ","), unknown)
 		return
 	}
-	s.serveHistory(w, r, symbols, false, true)
+	s.serveHistory(w, r, symbols, false)
 }
 
 // buildHistoryV2 queries the store and encodes the /v2/feeds/history response.
@@ -253,7 +240,7 @@ func (s *ServerV2) WSHandlerV2(w http.ResponseWriter, r *http.Request) {
 		log.Error().Err(err).Msg("failed to accept websocket connection")
 		return
 	}
-	// closed by the hub on Unregister (or earlier, when it drops the client)
+	// closed by the hub on RemoveClient (or earlier, when it drops the client)
 
 	label := keyLabelFrom(r.Context())
 
@@ -263,7 +250,7 @@ func (s *ServerV2) WSHandlerV2(w http.ResponseWriter, r *http.Request) {
 
 	defer func() {
 		wsActiveConnections.WithLabelValues(label).Dec()
-		s.hub.Unregister <- c
+		s.hub.RemoveClient(c)
 	}()
 
 	ctx, cancel := context.WithCancel(r.Context())

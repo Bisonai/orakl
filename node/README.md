@@ -356,25 +356,25 @@ DAL does not use PostgreSQL. API keys are stored in a SQLite file and usage is e
 | `DAL_SQLITE_PATH` | Required. Path of the SQLite key file, e.g. `/app/data/dal.db`. Put it on a persistent volume. DAL refuses to start if the file does not exist; `keys add`/`keys import` create it. The directory must be writable (SQLite WAL files). |
 | `CHAIN`           | Required. `kairos`, `mainnet` or `test`.                                                          |
 | `REDIS_HOST`, `REDIS_PORT` | Redis used by the collector.                                                            |
-| `DAL_HISTORY_ENABLED` | Price history for `GET /history/...`; on by default, `false` turns it off. Also off when neither `DAL_HISTORY_PATH` nor `DAL_SQLITE_PATH` is set. If the file cannot be opened DAL runs without history, unless this is set to `true` (then it fails to start, also when no path is set). |
+| `DAL_HISTORY_ENABLED` | Price history for `GET /v2/feeds/history`; on by default, `false` turns it off. Also off when neither `DAL_HISTORY_PATH` nor `DAL_SQLITE_PATH` is set. If the file cannot be opened DAL runs without history, unless this is set to `true` (then it fails to start, also when no path is set). |
 | `DAL_HISTORY_PATH` | SQLite file of the price history. Default `history.db` in the directory of `DAL_SQLITE_PATH`. |
 | `DAL_HISTORY_INTERVAL` | Sampling window; the last value per symbol per window is kept. Default `5m`; must divide `1h`. |
 | `DAL_HISTORY_RETENTION` | History older than this is deleted hourly. Default `168h`, at least `24h`; `range=7d` needs `168h`. |
-| `DAL_WS_MAX_CONNECTIONS_PER_KEY` | Concurrent `/ws` and `/v2/ws` connections per API key (both count); more are refused with 429 (`dal_websocket_rejected_total`). Default `10`, `0` = no limit. |
+| `DAL_WS_MAX_CONNECTIONS_PER_KEY` | Concurrent `/v2/ws` connections per API key; more are refused with 429 (`dal_websocket_rejected_total`). Default `10`, `0` = no limit. |
 
-### API v2
+### API
 
-`/v2/symbols`, `/v2/feeds`, `/v2/feeds/history` and `/v2/ws` serve the v2 API next to the v1 routes; design and message formats in [#3075](https://github.com/Bisonai/orakl/issues/3075). `/v2/ws` requests are counted in `dal_websocket_requests_total{key,method,result}`. A reverse proxy in front of DAL must forward WebSocket upgrades for `/v2/ws` as for `/ws`.
+`GET /v2/symbols`, `GET /v2/feeds`, `GET /v2/feeds/history` and `/v2/ws` (WebSocket), all with `X-API-Key`; design and message formats in [#3075](https://github.com/Bisonai/orakl/issues/3075). Errors are `{"error": {"code", "message"}}` on every path. `/v2/ws` requests are counted in `dal_websocket_requests_total{key,method,result}`. A reverse proxy in front of DAL must forward WebSocket upgrades for `/v2/ws`. `GET /`, `/version` and `/metrics` need no key.
 
 ### Price history
 
-`GET /history/{symbols}` (comma-separated) and `GET /history/all` return the stored history, with the same `X-API-Key` auth as the other routes. `range` is `24h` (default) or `7d`; `step` (default `DAL_HISTORY_INTERVAL`) is a multiple of the interval and keeps the last value per step. Unknown symbols and invalid parameters are 400; with history off, 503.
+`GET /v2/feeds/history?symbols=BTC-USDT,ETH-USDT` (`symbols` optional, default all) returns the stored history. `range` is `24h` (default) or `7d`; `step` (default `DAL_HISTORY_INTERVAL`) is a multiple of the interval and keeps the last value per step. Unknown symbols are 404, invalid parameters 400; with history off, 503.
 
 ```json
-{"BTC-USDT": {"decimals": "8", "points": [{"time": 1700000000000, "value": "9876543210000"}]}}
+{"data": {"BTC-USDT": {"decimals": 8, "points": [{"time": 1700000000000, "value": "9876543210000"}]}}}
 ```
 
-`time` is the window (or step) start in unix ms, `value` the raw value. A window without updates has no point. After a decimals change only points at the current decimals are returned. A request may cover at most 100k points (symbols x range/step), so `/history/all?range=7d` needs `step=1h`. Responses are cached in memory for 1 minute per symbols/range/step, and concurrent identical requests share one query, so new samples can show up to a minute late.
+`time` is the window (or step) start in unix ms, `value` the raw value. A window without updates has no point. After a decimals change only points at the current decimals are returned. A request may cover at most 100k points (symbols x range/step), so all symbols with `range=7d` need `step=1h`. Responses are cached in memory for 1 minute per symbols/range/step, and concurrent identical requests share one query, so new samples can show up to a minute late.
 
 ### API keys
 
@@ -403,7 +403,7 @@ The file can also be edited with `sqlite3` (`keys(key TEXT UNIQUE, description T
 
 ### Metrics
 
-Served at `GET /metrics` on the API port (8090). `key` is the key description, `unknown` for a missing or invalid key, `unnamed` for a key with an empty description. `endpoint` is the route template (e.g. `/latest-data-feeds/{symbols}`), `other` for unmatched paths. Descriptions equal to a reserved label (`unknown`, `error`, `unnamed`) or starting with `key_` are exported as `key_<description>`, so distinct descriptions never share a label. A key-store failure returns 503 (`key="error"`). `dal_websocket_subscriptions_total` counts new subscriptions to known symbols (repeats not counted).
+Served at `GET /metrics` on the API port (8090). `key` is the key description, `unknown` for a missing or invalid key, `unnamed` for a key with an empty description. `endpoint` is the route (e.g. `/v2/feeds`), `other` for unmatched paths. Descriptions equal to a reserved label (`unknown`, `error`, `unnamed`) or starting with `key_` are exported as `key_<description>`, so distinct descriptions never share a label. A key-store failure returns 503 (`key="error"`). `dal_websocket_subscriptions_total` counts new subscriptions to known symbols (repeats not counted).
 
 `/metrics` needs no API key and exposes key descriptions with their traffic; do not expose it publicly.
 
@@ -435,7 +435,7 @@ Because `import` never deletes, re-running it against an existing file keeps key
 
 ### DAL stream (SSE)
 
-`dal-stream` (`cmd/dal_stream`, image `orakl-dal-stream`) pushes DAL prices to browsers over Server-Sent Events without exposing a DAL API key. It runs as its own process, keeps one WebSocket to DAL subscribed to every symbol from `GET /symbols` (re-fetched periodically), and once per tick sends each client only the requested symbols whose **value** changed. A new `aggregateTime` alone is not a change.
+`dal-stream` (`cmd/dal_stream`, image `orakl-dal-stream`) pushes DAL prices to browsers over Server-Sent Events without exposing a DAL API key. It runs as its own process, keeps one WebSocket to DAL subscribed to every symbol from `GET /v2/symbols` (re-fetched periodically), and once per tick sends each client only the requested symbols whose **value** changed. A new `aggregateTime` alone is not a change.
 
 `GET /stream?symbols=BTC-USDT,ETH-USDT` (`symbols` optional, default all; unknown symbols are 400) answers `text/event-stream`:
 

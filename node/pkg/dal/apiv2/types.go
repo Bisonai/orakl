@@ -12,22 +12,13 @@ import (
 	"bisonai.com/orakl/node/pkg/dal/utils/keystore"
 )
 
-type BulkResponse struct {
-	Symbols        []string `json:"symbols"`
-	Values         []string `json:"values"`
-	AggregateTimes []string `json:"aggregateTimes"`
-	Proofs         []string `json:"proofs"`
-	FeedHashes     []string `json:"feedHashes"`
-	Decimals       []string `json:"decimals"`
-}
-
 type ServerV2 struct {
 	collector *collector.Collector
 	hub       *hub.Hub
 	keyCache  *keycache.KeyCache
 	keyStore  *keystore.Store
 	history   *history.Store
-	// historyCache serves repeated /history requests from memory
+	// historyCache serves repeated /v2/feeds/history requests from memory
 	historyCache *historyCache
 	mux          *http.ServeMux
 	// websocket keepalive; set before serving
@@ -86,7 +77,7 @@ func WithKeyCache(k *keycache.KeyCache) ServerV2Option {
 	}
 }
 
-// WithHistory serves /history from h; without it the routes answer 503.
+// WithHistory serves /v2/feeds/history from h; without it the route answers 503.
 func WithHistory(h *history.Store) ServerV2Option {
 	return func(config *ServerV2Config) {
 		config.History = h
