@@ -154,7 +154,7 @@ func (r *sseReader) next(t *testing.T, timeout time.Duration) (sseEvent, bool) {
 	}
 }
 
-// fakeDAL serves GET /symbols and /ws like DAL.
+// fakeDAL serves GET /v2/symbols and /v2/ws like DAL (API v2).
 type fakeDAL struct {
 	mu         sync.Mutex
 	symbols    []string
@@ -187,12 +187,12 @@ func (f *fakeDAL) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/symbols":
+	case "/v2/symbols":
 		f.mu.Lock()
-		b, _ := json.Marshal(f.symbols)
+		b, _ := json.Marshal(map[string]any{"data": f.symbols})
 		f.mu.Unlock()
 		_, _ = w.Write(b)
-	case "/ws":
+	case "/v2/ws":
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -208,15 +208,31 @@ func (f *fakeDAL) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			var sub struct {
-				Method string   `json:"method"`
-				Params []string `json:"params"`
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params []string        `json:"params"`
 			}
 			if json.Unmarshal(data, &sub) == nil && sub.Method == "SUBSCRIBE" {
 				f.mu.Lock()
+				served := map[string]bool{}
+				for _, s := range f.symbols {
+					served[s] = true
+				}
+				subscribed, invalid := []string{}, []string{}
 				for _, p := range sub.Params {
-					f.subscribed[strings.TrimPrefix(p, "submission@")] = struct{}{}
+					if strings.HasPrefix(p, "submission@") {
+						p = "!" + p // v1 form: never a v2 symbol
+					}
+					if served[p] {
+						f.subscribed[p] = struct{}{}
+						subscribed = append(subscribed, p)
+					} else {
+						invalid = append(invalid, p)
+					}
 				}
 				f.mu.Unlock()
+				reply, _ := json.Marshal(map[string]any{"id": sub.ID, "result": map[string]any{"subscribed": subscribed, "invalid": invalid}})
+				_ = c.Write(context.Background(), websocket.MessageText, reply)
 			}
 		}
 	default:
@@ -224,9 +240,10 @@ func (f *fakeDAL) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// send pushes m as a v2 update event.
 func send(t *testing.T, c *websocket.Conn, m dalcommon.OutgoingSubmissionData) {
 	t.Helper()
-	b, _ := json.Marshal(m)
+	b, _ := json.Marshal(dalcommon.EventV2{Event: dalcommon.EventUpdate, Data: m.ToV2()})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if err := c.Write(ctx, websocket.MessageText, b); err != nil {

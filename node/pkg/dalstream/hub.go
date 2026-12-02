@@ -46,7 +46,7 @@ type client struct {
 type Hub struct {
 	mu sync.Mutex
 
-	known  map[string]struct{} // symbols served by DAL (GET /symbols)
+	known  map[string]struct{} // symbols served by DAL (GET /v2/symbols)
 	latest map[string]*entry
 	// published is the state as of the last tick; snapshots come from it, so
 	// a new client and the following updates agree with older clients

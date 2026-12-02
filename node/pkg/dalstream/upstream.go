@@ -8,8 +8,10 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	dalcommon "bisonai.com/orakl/node/pkg/dal/common"
@@ -31,6 +33,8 @@ type Upstream struct {
 	cfg  Config
 	hub  *Hub
 	http *http.Client
+	// nextID numbers /v2/ws requests
+	nextID atomic.Int64
 }
 
 func NewUpstream(cfg Config, hub *Hub) *Upstream {
@@ -112,18 +116,52 @@ func (u *Upstream) runOnce(ctx context.Context) (received bool, err error) {
 			return received, err
 		}
 		received = true
-		var msg dalcommon.OutgoingSubmissionData
-		if err := json.Unmarshal(data, &msg); err != nil {
-			log.Warn().Err(err).Msg("invalid DAL message")
-			continue
-		}
-		if err := u.hub.Apply(msg); err != nil {
-			log.Warn().Err(err).Msg("invalid DAL message")
-		}
+		u.handleMessage(data)
 	}
 }
 
-// refreshSymbols re-fetches /symbols and subscribes to all of them. Only
+// messageV2 is any /v2/ws message: a data event (Event set) or a reply to a
+// request (ID echoed, Result or Error set).
+type messageV2 struct {
+	Event  string             `json:"event"`
+	Data   dalcommon.FeedV2   `json:"data"`
+	Result *subscribeResult   `json:"result"`
+	Error  *dalcommon.ErrorV2 `json:"error"`
+}
+
+type subscribeResult struct {
+	Invalid []string `json:"invalid"`
+}
+
+// handleMessage applies snapshot and update events (Apply keeps the newest
+// per symbol) and logs subscribe replies that name unknown symbols or errors.
+func (u *Upstream) handleMessage(data []byte) {
+	var msg messageV2
+	if err := json.Unmarshal(data, &msg); err != nil {
+		log.Warn().Err(err).Msg("invalid DAL message")
+		return
+	}
+	switch {
+	case msg.Event == dalcommon.EventSnapshot || msg.Event == dalcommon.EventUpdate:
+		d := msg.Data
+		if err := u.hub.Apply(dalcommon.OutgoingSubmissionData{
+			Symbol:        d.Symbol,
+			Value:         d.Value,
+			AggregateTime: d.AggregateTime,
+			Proof:         d.Proof,
+			FeedHash:      d.FeedHash,
+			Decimals:      strconv.Itoa(d.Decimals),
+		}); err != nil {
+			log.Warn().Err(err).Msg("invalid DAL message")
+		}
+	case msg.Error != nil:
+		log.Warn().Str("code", msg.Error.Code).Str("message", msg.Error.Message).Msg("DAL error reply")
+	case msg.Result != nil && len(msg.Result.Invalid) > 0:
+		log.Warn().Strs("invalid", msg.Result.Invalid).Msg("DAL does not serve subscribed symbols")
+	}
+}
+
+// refreshSymbols re-fetches /v2/symbols and subscribes to all of them. Only
 // symbols DAL did not serve at connect time need it (DAL keeps subscriptions
 // of removed symbols and ignores duplicates); re-sending all is cheap and does
 // not depend on that. A failed subscribe closes the connection, so it is
@@ -159,11 +197,7 @@ func (u *Upstream) refreshSymbols(ctx context.Context, cancel context.CancelFunc
 func (u *Upstream) subscribe(ctx context.Context, conn *websocket.Conn, symbols []string) error {
 	for i := 0; i < len(symbols); i += subscribeChunk {
 		chunk := symbols[i:min(i+subscribeChunk, len(symbols))]
-		params := make([]string, len(chunk))
-		for j, s := range chunk {
-			params[j] = "submission@" + s
-		}
-		b, err := json.Marshal(map[string]any{"method": "SUBSCRIBE", "params": params})
+		b, err := json.Marshal(map[string]any{"id": u.nextID.Add(1), "method": "SUBSCRIBE", "params": chunk})
 		if err != nil {
 			return err
 		}
@@ -178,23 +212,25 @@ func (u *Upstream) subscribe(ctx context.Context, conn *websocket.Conn, symbols 
 }
 
 func (u *Upstream) fetchSymbols(ctx context.Context) ([]string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.cfg.DALURL+"/symbols", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.cfg.DALURL+"/v2/symbols", nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("X-API-Key", u.cfg.APIKey)
 	resp, err := u.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("GET /symbols: %w", err)
+		return nil, fmt.Errorf("GET /v2/symbols: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
-		return nil, fmt.Errorf("GET /symbols: %s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("GET /v2/symbols: %s: %s", resp.Status, strings.TrimSpace(string(body)))
 	}
-	var symbols []string
-	if err := json.NewDecoder(io.LimitReader(resp.Body, readLimit)).Decode(&symbols); err != nil {
-		return nil, fmt.Errorf("GET /symbols: %w", err)
+	var body struct {
+		Data []string `json:"data"`
 	}
-	return symbols, nil
+	if err := json.NewDecoder(io.LimitReader(resp.Body, readLimit)).Decode(&body); err != nil {
+		return nil, fmt.Errorf("GET /v2/symbols: %w", err)
+	}
+	return body.Data, nil
 }

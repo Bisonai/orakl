@@ -457,7 +457,7 @@ data: {"t":1763856001000,"d":{"BTC-USDT":["61411.02",1763856000800]}}
 
 | Env | Description |
 | --- | --- |
-| `DAL_URL` | Required. DAL base URL, `http(s)://host:port`; the WebSocket is `<DAL_URL>/ws`. |
+| `DAL_URL` | Required. DAL base URL, `http(s)://host:port`. dal-stream uses DAL API v2: `GET <DAL_URL>/v2/symbols` and the WebSocket `<DAL_URL>/v2/ws` (DAL ≥ v0.0.37). |
 | `DAL_API_KEY` | Required. DAL API key (`X-API-Key`). |
 | `DAL_STREAM_ADDR` | Public listen address (`/stream`, `/health`). Default `:8080`. |
 | `DAL_STREAM_METRICS_ADDR` | Listen address of `/metrics` and `/version`. Default `:8081`; do not expose publicly. |
@@ -466,7 +466,7 @@ data: {"t":1763856001000,"d":{"BTC-USDT":["61411.02",1763856000800]}}
 | `DAL_STREAM_MAX_CONNECTIONS_PER_IP` | Max open streams per client IP. Default `10`. |
 | `DAL_STREAM_TRUSTED_PROXIES` | Comma-separated IPs/CIDRs of reverse proxies. `X-Forwarded-For` is used for the client IP only when the direct peer is listed (rightmost untrusted hop wins). Default none. |
 | `DAL_STREAM_ALLOWED_ORIGINS` | Comma-separated exact browser origins, e.g. `https://orakl.network`. Default none (browser requests with an `Origin` are rejected). |
-| `DAL_STREAM_SYMBOLS_REFRESH` | How often `GET /symbols` is re-fetched to pick up DAL config reloads. Default `5m`. |
+| `DAL_STREAM_SYMBOLS_REFRESH` | How often `GET /v2/symbols` is re-fetched to pick up DAL config reloads. Default `5m`. |
 | `DAL_STREAM_STALE_AFTER` | No DAL message for this long fails `/health` and reconnects the upstream. Default `10s`. |
 
 ## Running tests

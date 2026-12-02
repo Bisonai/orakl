@@ -199,15 +199,15 @@ func ParseOrigins(s string) map[string]struct{} {
 	return out
 }
 
-// wsURL maps the DAL http(s) base to its /ws endpoint.
+// wsURL maps the DAL http(s) base to its /v2/ws endpoint (DAL API v2, orakl#3075).
 func wsURL(base string) string {
 	switch {
 	case strings.HasPrefix(base, "https://"):
-		return "wss://" + strings.TrimPrefix(base, "https://") + "/ws"
+		return "wss://" + strings.TrimPrefix(base, "https://") + "/v2/ws"
 	case strings.HasPrefix(base, "http://"):
-		return "ws://" + strings.TrimPrefix(base, "http://") + "/ws"
+		return "ws://" + strings.TrimPrefix(base, "http://") + "/v2/ws"
 	}
-	return base + "/ws"
+	return base + "/v2/ws"
 }
 
 // limitKey is the per-IP limit bucket: the IPv4 address, or the /64 of an

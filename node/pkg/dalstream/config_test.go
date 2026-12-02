@@ -20,10 +20,10 @@ func TestConfigFromEnv(t *testing.T) {
 		len(cfg.AllowedOrigins) != 1 || len(cfg.TrustedProxies) != 1 || cfg.Addr != ":8080" || cfg.MetricsAddr != ":8081" {
 		t.Fatalf("cfg = %+v", cfg)
 	}
-	if got := wsURL(cfg.DALURL); got != "ws://dal:8090/ws" {
+	if got := wsURL(cfg.DALURL); got != "ws://dal:8090/v2/ws" {
 		t.Fatalf("wsURL = %q", got)
 	}
-	if got := wsURL("https://dal.example"); got != "wss://dal.example/ws" {
+	if got := wsURL("https://dal.example"); got != "wss://dal.example/v2/ws" {
 		t.Fatalf("wsURL = %q", got)
 	}
 }
