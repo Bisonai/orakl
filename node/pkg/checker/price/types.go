@@ -1,6 +1,9 @@
 package price
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 type baseAndQuote struct {
 	base, quote string
@@ -12,6 +15,23 @@ func (b *baseAndQuote) toBinanceSymbol() string {
 
 type dalResponse struct {
 	Symbol, Value, Decimals string
+}
+
+// dalFeedsResponseV2 is the body of DAL GET /v2/feeds (decimals is a number).
+type dalFeedsResponseV2 struct {
+	Data []struct {
+		Symbol   string `json:"symbol"`
+		Value    string `json:"value"`
+		Decimals int    `json:"decimals"`
+	} `json:"data"`
+}
+
+func (r dalFeedsResponseV2) tickers() []dalResponse {
+	out := make([]dalResponse, len(r.Data))
+	for i, d := range r.Data {
+		out[i] = dalResponse{Symbol: d.Symbol, Value: d.Value, Decimals: strconv.Itoa(d.Decimals)}
+	}
+	return out
 }
 
 // /api/v3/ticker/bookTicker element

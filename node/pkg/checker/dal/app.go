@@ -58,12 +58,12 @@ func (u *UpdateTimes) exportLastUpdates(expected map[string]struct{}) {
 
 	for symbol, updateTime := range u.lastUpdates {
 		if _, ok := expected[symbol]; !ok {
-			wsLastPushGauge.DeleteLabelValues(symbol)
+			wsLastPushGauge.DeleteLabelValues(u.api, symbol)
 			delete(u.lastUpdates, symbol)
 			delete(u.lastAggregates, symbol)
 			continue
 		}
-		wsLastPushGauge.WithLabelValues(symbol).Set(float64(updateTime.UnixMilli()) / 1e3)
+		wsLastPushGauge.WithLabelValues(u.api, symbol).Set(float64(updateTime.UnixMilli()) / 1e3)
 	}
 }
 
@@ -96,7 +96,8 @@ func Start(ctx context.Context) error {
 		// The DAL_CHECK_* overrides below remain a seam for infra to set a
 		// different host.
 		endpoint = fmt.Sprintf("https://dal.%s.orakl.network", chain)
-		wsEndpoint = fmt.Sprintf("ws://dal.%s.orakl.network/ws", chain)
+		// wss: the API key header must not cross the internet in plaintext.
+		wsEndpoint = fmt.Sprintf("wss://dal.%s.orakl.network/ws", chain)
 	}
 	// Phase-4 infra seam: if set, these overrides win verbatim over the
 	// chain-based construction above (and over the in-cluster default).
@@ -105,6 +106,10 @@ func Start(ctx context.Context) error {
 	}
 	if v := os.Getenv("DAL_CHECK_WS_URL"); v != "" {
 		wsEndpoint = v
+	}
+	wsV2Endpoint := wsV2URL(wsEndpoint)
+	if v := os.Getenv("DAL_CHECK_WS_V2_URL"); v != "" {
+		wsV2Endpoint = v
 	}
 
 	configs, err := fetchConfigs()
@@ -139,22 +144,79 @@ func Start(ctx context.Context) error {
 
 	go wsHelper.Run(ctx, handleWsMessage)
 
+	names := make([]string, len(configs))
+	for i, c := range configs {
+		names[i] = c.Name
+	}
+	wsV2Helper, err := wss.NewWebsocketHelper(
+		ctx,
+		wss.WithEndpoint(wsV2Endpoint),
+		wss.WithSubscriptions([]interface{}{map[string]any{"id": 1, "method": "SUBSCRIBE", "params": names}}),
+		wss.WithRequestHeaders(map[string]string{"X-API-Key": key}),
+	)
+	if err != nil {
+		return err
+	}
+	go wsV2Helper.Run(ctx, handleWsMessageV2)
+
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	// Alerts: Prometheus rules on the exported orakl_dal_check_* metrics.
-	restSymbols := map[string]struct{}{}
+	apis := []restAPI{restV1, restV2}
+	restSymbols := map[string]map[string]struct{}{apiV1: {}, apiV2: {}}
 	for range ticker.C {
 		current := expected.get()
-		err := checkDal(endpoint, key, current, restSymbols)
-		if err != nil {
-			restErrorsCounter.Inc()
-			log.Error().Str("Player", "DalChecker").Err(err).Msg("error in checkDal")
+		for _, api := range apis {
+			if err := checkDal(api, endpoint, key, current, restSymbols[api.name]); err != nil {
+				restErrorsCounter.WithLabelValues(api.name).Inc()
+				log.Error().Str("Player", "DalChecker").Str("api", api.name).Err(err).Msg("error in checkDal")
+			}
 		}
-		updateTimes.exportLastUpdates(current)
+		updateTimesV1.exportLastUpdates(current)
+		updateTimesV2.exportLastUpdates(current)
 	}
 	return nil
 }
+
+// wsV2URL derives the /v2/ws URL from the v1 /ws URL (same host and scheme).
+func wsV2URL(wsV1 string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(wsV1, "/"), "/ws") + "/v2/ws"
+}
+
+// restAPI is one DAL REST API version probed by checkDal.
+type restAPI struct {
+	name  string // metric label
+	fetch func(endpoint, key string) ([]OutgoingSubmissionData, error)
+}
+
+var (
+	restV1 = restAPI{name: apiV1, fetch: func(endpoint, key string) ([]OutgoingSubmissionData, error) {
+		return request.Request[[]OutgoingSubmissionData](
+			request.WithEndpoint(endpoint+"/latest-data-feeds/all"),
+			request.WithHeaders(map[string]string{"X-API-Key": key}),
+			request.WithTimeout(RestTimeout),
+		)
+	}}
+	restV2 = restAPI{name: apiV2, fetch: func(endpoint, key string) ([]OutgoingSubmissionData, error) {
+		resp, err := request.Request[feedsResponseV2](
+			request.WithEndpoint(endpoint+"/v2/feeds"),
+			request.WithHeaders(map[string]string{"X-API-Key": key}),
+			request.WithTimeout(RestTimeout),
+		)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]OutgoingSubmissionData, len(resp.Data))
+		for i, f := range resp.Data {
+			out[i] = OutgoingSubmissionData{Symbol: f.Symbol, Value: f.Value, AggregateTime: f.AggregateTime, Proof: f.Proof, FeedHash: f.FeedHash}
+			if f.Decimals != nil { // missing decimals counts as an empty field
+				out[i].Decimals = strconv.Itoa(*f.Decimals)
+			}
+		}
+		return out, nil
+	}}
+)
 
 func buildSubscriptionParams(configs []Config) []string {
 	params := make([]string, len(configs))
@@ -197,14 +259,10 @@ func (e *expectedSymbols) get() map[string]struct{} {
 // keeps its last series so staleness alerts fire; only symbols that are
 // neither served nor configured are dropped. A response without any valid
 // feed is a failed check and leaves the series untouched.
-func checkDal(endpoint string, key string, expected map[string]struct{}, restSymbols map[string]struct{}) error {
+func checkDal(api restAPI, endpoint string, key string, expected map[string]struct{}, restSymbols map[string]struct{}) error {
 	now := time.Now()
-	resp, err := request.Request[[]OutgoingSubmissionData](
-		request.WithEndpoint(endpoint+"/latest-data-feeds/all"),
-		request.WithHeaders(map[string]string{"X-API-Key": key}),
-		request.WithTimeout(RestTimeout),
-	)
-	restDurationGauge.Set(time.Since(now).Seconds())
+	resp, err := api.fetch(endpoint, key)
+	restDurationGauge.WithLabelValues(api.name).Set(time.Since(now).Seconds())
 	if err != nil {
 		return err
 	}
@@ -230,7 +288,7 @@ func checkDal(endpoint string, key string, expected map[string]struct{}, restSym
 		}
 		log.Debug().Str("Player", "DalChecker").Str("symbol", data.Symbol).Dur("offset", time.Since(time.UnixMilli(rawTimestamp))).Msg("DAL price check")
 
-		restAggregateTimestampGauge.WithLabelValues(data.Symbol).Set(float64(rawTimestamp) / 1e3)
+		restAggregateTimestampGauge.WithLabelValues(api.name, data.Symbol).Set(float64(rawTimestamp) / 1e3)
 		seen[data.Symbol] = struct{}{}
 	}
 
@@ -240,13 +298,13 @@ func checkDal(endpoint string, key string, expected map[string]struct{}, restSym
 			missing = append(missing, symbol)
 		}
 	}
-	restMissingFeedsGauge.Set(float64(len(missing)))
+	restMissingFeedsGauge.WithLabelValues(api.name).Set(float64(len(missing)))
 	if len(missing) > 0 {
 		slices.Sort(missing)
-		log.Warn().Str("Player", "DalChecker").Int("count", len(missing)).Str("symbols", strings.Join(missing, ",")).Msg("configured feeds missing from DAL REST response or with invalid aggregateTime")
+		log.Warn().Str("Player", "DalChecker").Str("api", api.name).Int("count", len(missing)).Str("symbols", strings.Join(missing, ",")).Msg("configured feeds missing from DAL REST response or with invalid aggregateTime")
 	}
 
-	restEmptyFeedsGauge.Set(float64(empty))
+	restEmptyFeedsGauge.WithLabelValues(api.name).Set(float64(empty))
 	if len(seen) == 0 {
 		// Failed check: keep all series as they are.
 		return fmt.Errorf("DAL REST response has no valid feeds (%d entries)", len(resp))
@@ -259,14 +317,14 @@ func checkDal(endpoint string, key string, expected map[string]struct{}, restSym
 		if _, ok := expected[symbol]; ok {
 			continue
 		}
-		restAggregateTimestampGauge.DeleteLabelValues(symbol)
+		restAggregateTimestampGauge.DeleteLabelValues(api.name, symbol)
 		delete(restSymbols, symbol)
 	}
 	for symbol := range seen {
 		restSymbols[symbol] = struct{}{}
 	}
 
-	restLastSuccessGauge.Set(float64(time.Now().Unix()))
+	restLastSuccessGauge.WithLabelValues(api.name).Set(float64(time.Now().Unix()))
 	return nil
 }
 
@@ -297,6 +355,31 @@ func handleWsMessage(ctx context.Context, data map[string]interface{}) error {
 	if err != nil {
 		return err
 	}
-	updateTimes.StorePush(wsData.Symbol, wsData.AggregateTime, time.Now())
+	updateTimesV1.StorePush(wsData.Symbol, wsData.AggregateTime, time.Now())
+	return nil
+}
+
+// handleWsMessageV2 handles one /v2/ws message: update events refresh the
+// symbol's push time; snapshots (resent on every subscribe) never do. Replies
+// are only logged: unknown symbols or an error reply.
+func handleWsMessageV2(ctx context.Context, msg map[string]interface{}) error {
+	switch event, _ := msg["event"].(string); event {
+	case "update":
+		data, _ := msg["data"].(map[string]interface{})
+		symbol, _ := data["symbol"].(string)
+		aggregateTime, _ := data["aggregateTime"].(string)
+		if symbol != "" {
+			updateTimesV2.StorePush(symbol, aggregateTime, time.Now())
+		}
+	case "snapshot":
+	default:
+		if e, ok := msg["error"]; ok {
+			log.Warn().Str("Player", "DalChecker").Any("error", e).Msg("DAL /v2/ws error reply")
+		} else if result, ok := msg["result"].(map[string]interface{}); ok {
+			if invalid, _ := result["invalid"].([]interface{}); len(invalid) > 0 {
+				log.Warn().Str("Player", "DalChecker").Any("invalid", invalid).Msg("DAL /v2/ws does not serve subscribed symbols")
+			}
+		}
+	}
 	return nil
 }

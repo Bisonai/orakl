@@ -227,9 +227,13 @@ func (a *App) getBinanceTickers() ([]binanceResponse, error) {
 }
 
 func (a *App) getDalTickers() ([]dalResponse, error) {
-	return request.Request[[]dalResponse](
-		request.WithEndpoint(dalEndpoint+"/latest-data-feeds/all"),
+	resp, err := request.Request[dalFeedsResponseV2](
+		request.WithEndpoint(dalEndpoint+"/v2/feeds"),
 		request.WithTimeout(defaultTimeout),
 		request.WithHeaders(map[string]string{"X-API-KEY": a.dalApiKey}),
 	)
+	if err != nil {
+		return nil, err
+	}
+	return resp.tickers(), nil
 }

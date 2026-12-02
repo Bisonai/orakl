@@ -684,7 +684,7 @@ Reads Orakl service wallets regularly and sends an alarm if the amount is less t
 
 ### DAL Checker
 
-Checks DAL service status
+Checks DAL service status: REST freshness and WebSocket pushes, for API v1 (`/latest-data-feeds/all`, `/ws`) and v2 (`/v2/feeds`, `/v2/ws`). Every `orakl_dal_check_*` metric carries `api="v1"|"v2"`; on `/v2/ws` only `update` events count as pushes (snapshots never refresh a stale symbol). Endpoint overrides: `.env.sentinel.example`.
 
 ### Peers Checker
 
