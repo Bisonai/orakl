@@ -360,7 +360,11 @@ DAL does not use PostgreSQL. API keys are stored in a SQLite file and usage is e
 | `DAL_HISTORY_PATH` | SQLite file of the price history. Default `history.db` in the directory of `DAL_SQLITE_PATH`. |
 | `DAL_HISTORY_INTERVAL` | Sampling window; the last value per symbol per window is kept. Default `5m`; must divide `1h`. |
 | `DAL_HISTORY_RETENTION` | History older than this is deleted hourly. Default `168h`, at least `24h`; `range=7d` needs `168h`. |
-| `DAL_WS_MAX_CONNECTIONS_PER_KEY` | Concurrent `/ws` connections per API key; more are refused with 429 (`dal_websocket_rejected_total`). Default `10`, `0` = no limit. |
+| `DAL_WS_MAX_CONNECTIONS_PER_KEY` | Concurrent `/ws` and `/v2/ws` connections per API key (both count); more are refused with 429 (`dal_websocket_rejected_total`). Default `10`, `0` = no limit. |
+
+### API v2
+
+`/v2/symbols`, `/v2/latest-data-feeds`, `/v2/history` and `/v2/ws` serve the v2 API next to the v1 routes; design and message formats in [#3075](https://github.com/Bisonai/orakl/issues/3075). `/v2/ws` requests are counted in `dal_websocket_requests_total{key,method,result}`. A reverse proxy in front of DAL must forward WebSocket upgrades for `/v2/ws` as for `/ws`.
 
 ### Price history
 

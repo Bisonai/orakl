@@ -32,7 +32,9 @@ type Hub struct {
 	Unregister chan *websocket.Conn
 	// senders queues each client's messages for its writer goroutine, so a
 	// slow client never delays a broadcast to the others.
-	senders map[*websocket.Conn]chan *dalcommon.OutgoingSubmissionData
+	senders map[*websocket.Conn]chan any
+	// v2 marks clients of /v2/ws: they get EventV2 messages and replies.
+	v2 map[*websocket.Conn]struct{}
 	// collector serves the snapshot sent on subscribe; set by Start.
 	collector *collector.Collector
 	// ctx is set by Start; symbols added after it get their broadcaster at once.
@@ -65,7 +67,8 @@ func NewHub(symbols map[string]struct{}) *Hub {
 		Symbols:    symbols,
 		streams:    make(map[string]chan *dalcommon.OutgoingSubmissionData),
 		Clients:    make(map[*websocket.Conn]map[string]struct{}),
-		senders:    make(map[*websocket.Conn]chan *dalcommon.OutgoingSubmissionData),
+		senders:    make(map[*websocket.Conn]chan any),
+		v2:         make(map[*websocket.Conn]struct{}),
 		Register:   make(chan *websocket.Conn),
 		Unregister: make(chan *websocket.Conn),
 	}
@@ -189,7 +192,7 @@ func (h *Hub) HandleSubscription(client *websocket.Conn, msg Subscription) int {
 
 // senderLocked returns client's send queue, starting its writer if needed.
 // h.mu must be held for writing.
-func (h *Hub) senderLocked(client *websocket.Conn) chan *dalcommon.OutgoingSubmissionData {
+func (h *Hub) senderLocked(client *websocket.Conn) chan any {
 	if send, ok := h.senders[client]; ok {
 		return send
 	}
@@ -197,7 +200,7 @@ func (h *Hub) senderLocked(client *websocket.Conn) chan *dalcommon.OutgoingSubmi
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	send := make(chan *dalcommon.OutgoingSubmissionData, sendQueueSize)
+	send := make(chan any, sendQueueSize)
 	h.senders[client] = send
 	go h.writeLoop(ctx, client, send)
 	return send
@@ -205,7 +208,7 @@ func (h *Hub) senderLocked(client *websocket.Conn) chan *dalcommon.OutgoingSubmi
 
 // writeLoop writes client's queued messages until the queue is closed (client
 // removed) or a write fails (client dropped).
-func (h *Hub) writeLoop(ctx context.Context, client *websocket.Conn, send chan *dalcommon.OutgoingSubmissionData) {
+func (h *Hub) writeLoop(ctx context.Context, client *websocket.Conn, send chan any) {
 	for data := range send {
 		writeCtx, cancel := context.WithTimeout(ctx, WriteTimeout)
 		err := wsjson.Write(writeCtx, client, data)
@@ -241,6 +244,7 @@ func (h *Hub) deleteClientLocked(client *websocket.Conn) bool {
 		delete(h.senders, client)
 	}
 	delete(h.Clients, client)
+	delete(h.v2, client)
 	return known || hasSender
 }
 
@@ -296,6 +300,7 @@ func (h *Hub) broadcastDataForSymbol(ctx context.Context, symbol string, stream 
 // queue is full is disconnected.
 func (h *Hub) castSubmissionData(_ context.Context, data *dalcommon.OutgoingSubmissionData, symbol string, stream chan *dalcommon.OutgoingSubmissionData) {
 	var full []*websocket.Conn
+	var v2msg any // built once, on the first v2 subscriber
 
 	h.mu.RLock()
 	if current, ok := h.streams[symbol]; !ok || current != stream {
@@ -310,8 +315,15 @@ func (h *Hub) castSubmissionData(_ context.Context, data *dalcommon.OutgoingSubm
 		if !ok {
 			continue
 		}
+		var msg any = data
+		if _, isV2 := h.v2[client]; isV2 {
+			if v2msg == nil {
+				v2msg = dalcommon.EventV2{Event: dalcommon.EventUpdate, Data: data.ToV2()}
+			}
+			msg = v2msg
+		}
 		select {
-		case send <- data:
+		case send <- msg:
 		default:
 			full = append(full, client)
 		}

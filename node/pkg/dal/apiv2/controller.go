@@ -126,6 +126,12 @@ func NewServer(collector *collector.Collector, keyCache *keycache.KeyCache, keyS
 	serveMux.HandleFunc("GET /history/all", s.AllHistoryHandler)
 	serveMux.HandleFunc("GET /history/{symbols}", s.HistoryHandler)
 
+	// v2 (orakl#3075)
+	serveMux.HandleFunc("/v2/ws", s.WSHandlerV2)
+	serveMux.HandleFunc("GET /v2/symbols", s.SymbolsHandlerV2)
+	serveMux.HandleFunc("GET /v2/latest-data-feeds", s.LatestFeedsHandlerV2)
+	serveMux.HandleFunc("GET /v2/history", s.HistoryHandlerV2)
+
 	serveMux.Handle("GET /metrics", promhttp.Handler())
 	serveMux.HandleFunc("GET /version", buildinfo.HTTPHandler)
 	serveMux.HandleFunc("/", s.HealthCheckHandler)
@@ -147,6 +153,9 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// v2 routes answer errors in the v2 format (orakl#3075)
+	v2 := isV2Path(r.URL.Path)
+
 	// no route: 404 whatever the key (the "/" catch-all also takes wrong methods); the key only labels the metric
 	_, pattern := s.mux.Handler(r)
 	if pattern == "" || pattern == "/" {
@@ -154,23 +163,23 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			label = UnknownKeyLabel
 		}
-		writeError(w, http.StatusNotFound, "not found")
+		writeErrorFor(w, v2, http.StatusNotFound, codeNotFound, "not found")
 		observeREST(label, OtherEndpointLabel, http.StatusNotFound)
 		return
 	}
 
-	isWS := r.URL.Path == "/ws"
+	isWS := r.URL.Path == "/ws" || r.URL.Path == "/v2/ws"
 
 	label, ok, err := s.checkAPIKey(r.Context(), r.Header.Get("X-API-Key"))
 	if err != nil || !ok {
-		status, body, metricKey := http.StatusUnauthorized, "Unauthorized", UnknownKeyLabel
+		status, code, body, metricKey := http.StatusUnauthorized, codeUnauthorized, "Unauthorized", UnknownKeyLabel
 		if err != nil {
-			status, body, metricKey = http.StatusServiceUnavailable, "Service Unavailable", KeyStoreErrorLabel
+			status, code, body, metricKey = http.StatusServiceUnavailable, codeKeyStoreUnavailable, "Service Unavailable", KeyStoreErrorLabel
 		}
 		if !isWS {
 			observeREST(metricKey, endpointLabel(pattern), status)
 		}
-		writeError(w, status, body)
+		writeErrorFor(w, v2, status, code, body)
 		return
 	}
 
@@ -181,7 +190,7 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get("X-API-Key")
 		if !s.acquireWS(key) {
 			wsRejectedTotal.WithLabelValues(label).Inc()
-			writeError(w, http.StatusTooManyRequests, fmt.Sprintf("too many websocket connections for this API key (max %d)", s.wsMaxPerKey))
+			writeErrorFor(w, v2, http.StatusTooManyRequests, codeTooManyConnections, fmt.Sprintf("too many websocket connections for this API key (max %d)", s.wsMaxPerKey))
 			return
 		}
 		// WSHandler returns when the connection ends
