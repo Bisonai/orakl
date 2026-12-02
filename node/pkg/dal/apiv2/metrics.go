@@ -36,6 +36,10 @@ var (
 		Name: "dal_websocket_rejected_total",
 		Help: "WebSocket connections refused (429) because the API key holds the maximum, by key.",
 	}, []string{"key"})
+	wsRequestsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "dal_websocket_requests_total",
+		Help: "/v2/ws requests by key, method (SUBSCRIBE, UNSUBSCRIBE, LIST_SUBSCRIPTIONS, invalid) and result (ok, error).",
+	}, []string{"key", "method", "result"})
 	wsSubscriptionsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "dal_websocket_subscriptions_total",
 		Help: "Total number of new WebSocket subscriptions to known symbols",
@@ -122,3 +126,10 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 func (r *statusRecorder) Unwrap() http.ResponseWriter {
 	return r.ResponseWriter
 }
+
+// dal_websocket_requests_total label values besides the v2 method names.
+const (
+	methodLabelInvalid = "invalid"
+	resultOK           = "ok"
+	resultError        = "error"
+)

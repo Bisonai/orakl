@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"bisonai.com/orakl/node/pkg/dal/collector"
+	"bisonai.com/orakl/node/pkg/dal/history"
 	"github.com/rs/zerolog/log"
 )
 
@@ -25,7 +26,7 @@ const defaultHistoryRange = "24h"
 var maxHistoryPoints int64 = 100_000
 
 func (s *ServerV2) AllHistoryHandler(w http.ResponseWriter, r *http.Request) {
-	s.serveHistory(w, r, s.collector.Symbols(), true)
+	s.serveHistory(w, r, s.collector.Symbols(), true, false)
 }
 
 func (s *ServerV2) HistoryHandler(w http.ResponseWriter, r *http.Request) {
@@ -34,34 +35,41 @@ func (s *ServerV2) HistoryHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.serveHistory(w, r, symbols, false)
+	s.serveHistory(w, r, symbols, false, false)
 }
 
-func (s *ServerV2) serveHistory(w http.ResponseWriter, r *http.Request, symbols []string, all bool) {
+// serveHistory serves the history of symbols; v2 selects the v2 body and
+// error format.
+func (s *ServerV2) serveHistory(w http.ResponseWriter, r *http.Request, symbols []string, all, v2 bool) {
 	if s.history == nil {
-		writeError(w, http.StatusServiceUnavailable, "history disabled")
+		writeErrorFor(w, v2, http.StatusServiceUnavailable, codeHistoryDisabled, "history disabled")
 		return
 	}
 	window, step, err := parseHistoryParams(r.URL.Query(), s.history.Interval(), s.history.Retention())
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeErrorFor(w, v2, http.StatusBadRequest, codeInvalidParameter, err.Error())
 		return
 	}
 
 	if points := int64(len(symbols)) * int64(window/step); points > maxHistoryPoints {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("too many points (%d symbols x %d steps), use a larger step or fewer symbols", len(symbols), window/step))
+		writeErrorFor(w, v2, http.StatusBadRequest, codeInvalidParameter, fmt.Sprintf("too many points (%d symbols x %d steps), use a larger step or fewer symbols", len(symbols), window/step))
 		return
 	}
 
 	key := historyCacheKey(all, symbols, window, step)
+	build := s.buildHistory
+	if v2 {
+		key = "v2|" + key
+		build = s.buildHistoryV2
+	}
 	body, err := s.historyCache.get(r.Context(), key, func(ctx context.Context) ([]byte, error) {
-		return s.buildHistory(ctx, symbols, window, step)
+		return build(ctx, symbols, window, step)
 	})
 	if err != nil {
 		if r.Context().Err() == nil {
 			log.Error().Err(err).Msg("failed to query history")
 		}
-		writeError(w, http.StatusInternalServerError, "failed to query history")
+		writeErrorFor(w, v2, http.StatusInternalServerError, codeInternal, "failed to query history")
 		return
 	}
 
@@ -74,6 +82,16 @@ func (s *ServerV2) serveHistory(w http.ResponseWriter, r *http.Request, symbols 
 
 // buildHistory queries the store and encodes the /history response.
 func (s *ServerV2) buildHistory(ctx context.Context, symbols []string, window, step time.Duration) ([]byte, error) {
+	result, err := s.queryHistory(ctx, symbols, window, step)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(result)
+}
+
+// queryHistory queries the store; symbols without history in range get the
+// decimals the latest-data endpoints serve.
+func (s *ServerV2) queryHistory(ctx context.Context, symbols []string, window, step time.Duration) (map[string]history.Series, error) {
 	result, err := s.history.Query(ctx, symbols, time.Now().Add(-window), step)
 	if err != nil {
 		return nil, err
@@ -89,7 +107,7 @@ func (s *ServerV2) buildHistory(ctx context.Context, symbols []string, window, s
 			result[symbol] = series
 		}
 	}
-	return json.Marshal(result)
+	return result, nil
 }
 
 // parseHistorySymbols parses raw like /latest-data-feeds/{symbols}; unknown
