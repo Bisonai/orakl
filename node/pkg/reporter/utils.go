@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	neturl "net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,9 +42,11 @@ func GetDeviatingAggregates(latestSubmittedData *sync.Map, latestData *sync.Map,
 	return deviatingSubmissionPairs
 }
 
+// GetLatestDataRest reads the latest data of name from DAL API v2
+// (GET /v2/feeds, partial: unknown symbols are skipped).
 func GetLatestDataRest(ctx context.Context, baseEndpoint string, name []string) (map[string]SubmissionData, error) {
-	url := fmt.Sprintf("%s/latest-data-feeds-unstrict/%s", baseEndpoint, strings.Join(name, ","))
-	resp, err := request.Request[[]RawSubmissionData](
+	url := fmt.Sprintf("%s/v2/feeds?partial=true&symbols=%s", baseEndpoint, neturl.QueryEscape(strings.Join(name, ",")))
+	resp, err := request.Request[dalFeedsResponse](
 		request.WithEndpoint(url),
 		request.WithHeaders(map[string]string{"X-API-Key": secrets.GetSecret("API_KEY")}),
 		request.WithTimeout(5*time.Second), // data will be too old if it takes too long to fetch
@@ -54,7 +57,7 @@ func GetLatestDataRest(ctx context.Context, baseEndpoint string, name []string) 
 
 	result := map[string]SubmissionData{}
 
-	for _, entry := range resp {
+	for _, entry := range resp.Data {
 		submissionData, err := RawSubmissionData2SubmissionData(entry)
 		if err != nil {
 			return nil, err
@@ -128,19 +131,18 @@ func GetDeviationThreshold(submissionInterval time.Duration) float64 {
 	}
 }
 
+// SetupDalWsHelper subscribes to configs on DAL API v2 /v2/ws (an endpoint
+// ending in the old /ws is mapped to /v2/ws), on every (re)connect.
 func SetupDalWsHelper(ctx context.Context, configs []Config, endpoint string, apiKey string) (*wss.WebsocketHelper, error) {
-	subscription := Subscription{
-		Method: "SUBSCRIBE",
-		Params: []string{},
+	params := make([]string, 0, len(configs))
+	for _, config := range configs {
+		params = append(params, config.Name)
 	}
-
-	for _, configs := range configs {
-		subscription.Params = append(subscription.Params, "submission@"+configs.Name)
-	}
+	subscription := dalSubscribe{ID: 1, Method: "SUBSCRIBE", Params: params}
 
 	wsHelper, wsHelperErr := wss.NewWebsocketHelper(
 		ctx,
-		wss.WithEndpoint(endpoint),
+		wss.WithEndpoint(dalWsV2URL(endpoint)),
 		wss.WithSubscriptions([]interface{}{subscription}),
 		wss.WithRequestHeaders(map[string]string{"X-API-Key": apiKey}),
 	)
@@ -152,6 +154,34 @@ func SetupDalWsHelper(ctx context.Context, configs []Config, endpoint string, ap
 
 }
 
+// dalWsV2URL returns the /v2/ws URL for a DAL WebSocket URL ending in /v2/ws
+// or the old /ws (same host and scheme).
+func dalWsV2URL(ws string) string {
+	ws = strings.TrimSuffix(ws, "/")
+	if strings.HasSuffix(ws, "/v2/ws") {
+		return ws
+	}
+	return strings.TrimSuffix(ws, "/ws") + "/v2/ws"
+}
+
+// dalWsFeed returns the feed object of a /v2/ws data message (snapshot or
+// update event); ok is false for replies, which are only logged.
+func dalWsFeed(msg map[string]interface{}) (feed any, ok bool) {
+	switch event, _ := msg["event"].(string); event {
+	case "snapshot", "update":
+		return msg["data"], true
+	}
+	if e, has := msg["error"]; has {
+		log.Warn().Str("Player", "Reporter").Any("error", e).Msg("DAL /v2/ws error reply")
+	} else if result, has := msg["result"].(map[string]interface{}); has {
+		if invalid, _ := result["invalid"].([]interface{}); len(invalid) > 0 {
+			log.Warn().Str("Player", "Reporter").Any("invalid", invalid).Msg("DAL does not serve subscribed symbols")
+		}
+	}
+	return nil, false
+}
+
+// ProcessDalWsRawData parses one DAL feed object (the data of a /v2/ws event).
 func ProcessDalWsRawData(data any) (SubmissionData, error) {
 	rawSubmissionData := RawSubmissionData{}
 

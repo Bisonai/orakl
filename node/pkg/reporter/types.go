@@ -93,7 +93,9 @@ type ReporterConfig struct {
 
 type ReporterOption func(*ReporterConfig)
 
-type Subscription struct {
+// dalSubscribe is a DAL API v2 /v2/ws SUBSCRIBE request.
+type dalSubscribe struct {
+	ID     int      `json:"id"`
 	Method string   `json:"method"`
 	Params []string `json:"params"`
 }
@@ -179,6 +181,12 @@ type Reporter struct {
 	pairsMu  sync.RWMutex // guards Pairs (replaced on config reload)
 	stop     chan struct{}
 	stopOnce sync.Once
+}
+
+// dalFeedsResponse is the body of DAL API v2 GET /v2/feeds; feed objects also
+// carry a numeric decimals, unused here.
+type dalFeedsResponse struct {
+	Data []RawSubmissionData `json:"data"`
 }
 
 type RawSubmissionData struct {

@@ -180,7 +180,7 @@ func newMockDal(t *testing.T, ctx context.Context, config types.Config, whitelis
 
 	return &mockDal{
 		collector: c,
-		wsURL:     server.URL + "/ws",
+		wsURL:     server.URL + "/v2/ws",
 		apiKey:    apiKey,
 	}, nil
 }
