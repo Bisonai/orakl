@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"bisonai.com/orakl/node/pkg/dal"
-	"bisonai.com/orakl/node/pkg/dal/hub"
 	"bisonai.com/orakl/node/pkg/wss"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,15 +16,15 @@ import (
 
 func symbolsFromApi(t *testing.T, testItems *TestItems) []string {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, testItems.MockDal.URL+"/symbols", nil)
+	req, err := http.NewRequest(http.MethodGet, testItems.MockDal.URL+"/v2/symbols", nil)
 	require.NoError(t, err)
 	req.Header.Set("X-API-Key", testItems.ApiKey)
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
-	var symbols []string
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&symbols))
-	return symbols
+	var body symbolsResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	return body.Data
 }
 
 // A symbol added by a config reload is collected from redis and served; a
@@ -96,11 +95,11 @@ func TestReloadRemoveReAddKeepsWebsocketSubscription(t *testing.T) {
 	other := Config{ID: 14, Name: "test-aggregate-2"}
 
 	headers := map[string]string{"X-API-Key": testItems.ApiKey}
-	conn, err := wss.NewWebsocketHelper(ctx, wss.WithEndpoint(testItems.MockDal.URL+"/ws"), wss.WithRequestHeaders(headers))
+	conn, err := wss.NewWebsocketHelper(ctx, wss.WithEndpoint(testItems.MockDal.URL+"/v2/ws"), wss.WithRequestHeaders(headers))
 	require.NoError(t, err)
 	require.NoError(t, conn.Dial(ctx))
 	defer conn.Close()
-	require.NoError(t, conn.Write(ctx, hub.Subscription{Method: "SUBSCRIBE", Params: []string{"submission@" + symbol}}))
+	require.NoError(t, conn.Write(ctx, subscribeMsg(symbol)))
 	ch := make(chan any, 16)
 	go conn.Read(ctx, ch)
 

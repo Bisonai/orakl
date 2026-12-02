@@ -176,9 +176,9 @@ func TestV2Errors(t *testing.T) {
 		assert.Equal(t, c.code, errorOf(t, body).Code, c.path)
 	}
 
-	// v1 keeps its error format
-	_, body := getV2(t, s.srv.URL+"/latest-data-feeds/all", "", nil)
-	assert.JSONEq(t, `{"error":"Unauthorized"}`, body)
+	// every path answers errors in the v2 format
+	_, body := getV2(t, s.srv.URL+"/no-such-route", "", nil)
+	assert.JSONEq(t, `{"error":{"code":"not_found","message":"not found"}}`, body)
 }
 
 func TestV2History(t *testing.T) {
@@ -311,40 +311,13 @@ func TestV2WebSocketProtocol(t *testing.T) {
 	assert.Equal(t, unsubBefore+1, testutil.ToFloat64(wsRequestsTotal.WithLabelValues(keyDesc, "UNSUBSCRIBE", resultOK)))
 }
 
-// v1 /ws clients keep the v1 message format next to v2 clients.
-func TestV1AndV2ClientsTogether(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	s := newV2Server(t)
-	v2c := dialV2(ctx, t, s, "/v2/ws")
-	v1c := dialV2(ctx, t, s, "/ws")
-
-	send(ctx, t, v2c, `{"id":1,"method":"SUBSCRIBE","params":["`+testSymbol+`"]}`)
-	recv(ctx, t, v2c) // reply
-	recv(ctx, t, v2c) // snapshot
-	send(ctx, t, v1c, `{"method":"SUBSCRIBE","params":["submission@`+testSymbol+`"]}`)
-	readCtx, rc := context.WithTimeout(ctx, 2*time.Second)
-	defer rc()
-	var snap dalcommon.OutgoingSubmissionData
-	require.NoError(t, wsjson.Read(readCtx, v1c, &snap)) // v1 snapshot
-	assert.Equal(t, "8", snap.Decimals)
-
-	s.stream <- feed(testSymbol, "200", "8")
-	m := recv(ctx, t, v2c)
-	assert.Equal(t, dalcommon.EventUpdate, m.Event)
-	assert.Equal(t, 8, m.Data.Decimals)
-	var v1 dalcommon.OutgoingSubmissionData
-	require.NoError(t, wsjson.Read(readCtx, v1c, &v1))
-	assert.Equal(t, dalcommon.OutgoingSubmissionData{Symbol: testSymbol, Value: "200", AggregateTime: "1700000000000", Proof: "0xp", FeedHash: "0xf", Decimals: "8"}, v1)
-}
-
-// /ws and /v2/ws share the per-key connection limit; refusal on /v2/ws is a v2 error.
-func TestV2WebSocketSharedLimit(t *testing.T) {
+// A refusal over the per-key connection limit is a v2 error.
+func TestV2WebSocketLimitError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := newV2Server(t)
 	s.server.wsMaxPerKey = 1
-	dialV2(ctx, t, s, "/ws")
+	dialV2(ctx, t, s, "/v2/ws")
 
 	_, resp, err := websocket.Dial(ctx, "ws"+s.srv.URL[len("http"):]+"/v2/ws", &websocket.DialOptions{
 		HTTPHeader: http.Header{"X-API-Key": []string{namedKey}},

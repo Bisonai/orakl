@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +19,7 @@ import (
 	"nhooyr.io/websocket/wsjson"
 )
 
-// wsServer registers every connection and handles its SUBSCRIBE messages.
+// wsServer registers every connection and handles its SUBSCRIBE requests.
 func wsServer(t *testing.T, h *Hub) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -26,18 +27,45 @@ func wsServer(t *testing.T, h *Hub) *httptest.Server {
 		if err != nil {
 			return
 		}
-		h.Register <- c
-		defer func() { h.Unregister <- c }()
+		h.AddClientV2(c)
+		defer h.RemoveClient(c)
 		for {
-			var msg Subscription
-			if err := wsjson.Read(r.Context(), c, &msg); err != nil {
+			var req struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params []string        `json:"params"`
+			}
+			if err := wsjson.Read(r.Context(), c, &req); err != nil {
 				return
 			}
-			h.HandleSubscription(c, msg)
+			if req.Method == MethodSubscribe {
+				h.SubscribeV2(c, req.ID, req.Params)
+			}
 		}
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+func subscribe(ctx context.Context, t *testing.T, conn *websocket.Conn, symbols ...string) {
+	t.Helper()
+	require.NoError(t, wsjson.Write(ctx, conn, map[string]any{"id": 1, "method": MethodSubscribe, "params": symbols}))
+}
+
+// readEvent reads conn's next data message, skipping replies.
+func readEvent(ctx context.Context, conn *websocket.Conn) (dalcommon.EventV2, error) {
+	for {
+		var msg struct {
+			ID json.RawMessage `json:"id"`
+			dalcommon.EventV2
+		}
+		if err := wsjson.Read(ctx, conn, &msg); err != nil {
+			return dalcommon.EventV2{}, err
+		}
+		if msg.Event != "" {
+			return msg.EventV2, nil
+		}
+	}
 }
 
 func subscriptionsOf(h *Hub, symbol string) int {
@@ -70,16 +98,17 @@ func TestAddRemoveSymbols(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Close(websocket.StatusNormalClosure, "")
 
-	require.NoError(t, wsjson.Write(ctx, conn, Subscription{Method: "SUBSCRIBE", Params: []string{"submission@A-B", "submission@C-D"}}))
+	subscribe(ctx, t, conn, "A-B", "C-D")
 	require.Eventually(t, func() bool { return subscriptionsOf(h, "C-D") == 1 }, 2*time.Second, 10*time.Millisecond)
 
 	// added symbol is broadcast
 	newStream <- &dalcommon.OutgoingSubmissionData{Symbol: "C-D", Value: "1"}
 	readCtx, readCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer readCancel()
-	var got dalcommon.OutgoingSubmissionData
-	require.NoError(t, wsjson.Read(readCtx, conn, &got))
-	assert.Equal(t, "C-D", got.Symbol)
+	got, err := readEvent(readCtx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, dalcommon.EventUpdate, got.Event)
+	assert.Equal(t, "C-D", got.Data.Symbol)
 
 	// removed symbol: unsubscribable, client subscriptions kept for a re-add
 	h.RemoveSymbols([]string{"A-B"})
@@ -92,15 +121,16 @@ func TestAddRemoveSymbols(t *testing.T) {
 		client = c
 	}
 	h.mu.RUnlock()
-	assert.Equal(t, 0, h.HandleSubscription(client, Subscription{Method: "SUBSCRIBE", Params: []string{"submission@A-B"}}))
+	assert.Equal(t, 0, h.SubscribeV2(client, nil, []string{"A-B"}))
 
 	// data still in flight for the removed symbol is not sent
 	oldStream <- &dalcommon.OutgoingSubmissionData{Symbol: "A-B", Value: "2"}
 	close(oldStream)
 	newStream <- &dalcommon.OutgoingSubmissionData{Symbol: "C-D", Value: "3"}
-	require.NoError(t, wsjson.Read(readCtx, conn, &got))
-	assert.Equal(t, "C-D", got.Symbol)
-	assert.Equal(t, "3", got.Value)
+	got, err = readEvent(readCtx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, "C-D", got.Data.Symbol)
+	assert.Equal(t, "3", got.Data.Value)
 }
 
 func TestAddSymbolsBeforeStart(t *testing.T) {
@@ -122,7 +152,7 @@ func TestAddSymbolsBeforeStart(t *testing.T) {
 // the close frame) must not stall a concurrent broadcast to another client.
 func TestSlowCloseDoesNotStallBroadcast(t *testing.T) {
 	cases := map[string]func(h *Hub, slow *websocket.Conn){
-		"removeClient": func(h *Hub, slow *websocket.Conn) { h.removeClient(slow) },
+		"RemoveClient": func(h *Hub, slow *websocket.Conn) { h.RemoveClient(slow) },
 		"cleanup":      func(h *Hub, _ *websocket.Conn) { h.cleanup() },
 	}
 	for name, remove := range cases {
@@ -141,7 +171,7 @@ func TestSlowCloseDoesNotStallBroadcast(t *testing.T) {
 			healthy, _, err := websocket.Dial(ctx, url, nil)
 			require.NoError(t, err)
 			defer healthy.CloseNow()
-			require.NoError(t, wsjson.Write(ctx, healthy, Subscription{Method: "SUBSCRIBE", Params: []string{"submission@A-B"}}))
+			subscribe(ctx, t, healthy, "A-B")
 			require.Eventually(t, func() bool { return subscriptionsOf(h, "A-B") == 1 }, 2*time.Second, 10*time.Millisecond)
 
 			// slow peer: never reads, never subscribes
@@ -193,9 +223,9 @@ func TestSlowCloseDoesNotStallBroadcast(t *testing.T) {
 
 			readCtx, readCancel := context.WithTimeout(ctx, bound)
 			defer readCancel()
-			var got dalcommon.OutgoingSubmissionData
-			require.NoError(t, wsjson.Read(readCtx, healthy, &got))
-			assert.Equal(t, "1", got.Value)
+			got, err := readEvent(readCtx, healthy)
+			require.NoError(t, err)
+			assert.Equal(t, "1", got.Data.Value)
 
 			select {
 			case <-broadcastDone:
@@ -223,26 +253,26 @@ func TestRemovedThenReAddedSymbolKeepsSubscription(t *testing.T) {
 	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):], nil)
 	require.NoError(t, err)
 	defer conn.CloseNow()
-	require.NoError(t, wsjson.Write(ctx, conn, Subscription{Method: "SUBSCRIBE", Params: []string{"submission@A-B"}}))
+	subscribe(ctx, t, conn, "A-B")
 	require.Eventually(t, func() bool { return subscriptionsOf(h, "A-B") == 1 }, 2*time.Second, 10*time.Millisecond)
 
 	// Reads run in one goroutine: a websocket read must not be abandoned midway.
-	msgs := make(chan dalcommon.OutgoingSubmissionData, 10)
+	msgs := make(chan dalcommon.FeedV2, 10)
 	go func() {
 		for {
-			var got dalcommon.OutgoingSubmissionData
-			if err := wsjson.Read(ctx, conn, &got); err != nil {
+			got, err := readEvent(ctx, conn)
+			if err != nil {
 				return
 			}
-			msgs <- got
+			msgs <- got.Data
 		}
 	}()
-	receive := func(timeout time.Duration) (dalcommon.OutgoingSubmissionData, bool) {
+	receive := func(timeout time.Duration) (dalcommon.FeedV2, bool) {
 		select {
 		case got := <-msgs:
 			return got, true
 		case <-time.After(timeout):
-			return dalcommon.OutgoingSubmissionData{}, false
+			return dalcommon.FeedV2{}, false
 		}
 	}
 
@@ -291,24 +321,26 @@ func TestSubscribeSendsSnapshot(t *testing.T) {
 	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):], nil)
 	require.NoError(t, err)
 	defer conn.CloseNow()
-	require.NoError(t, wsjson.Write(ctx, conn, Subscription{Method: "SUBSCRIBE", Params: []string{"submission@A-B"}}))
+	subscribe(ctx, t, conn, "A-B")
 	require.Eventually(t, func() bool { return subscriptionsOf(h, "A-B") == 1 }, 2*time.Second, 10*time.Millisecond)
 	stream <- &dalcommon.OutgoingSubmissionData{Symbol: "A-B", Value: "update"}
 
 	readCtx, readCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer readCancel()
-	for _, want := range []string{"snapshot", "update"} {
-		var got dalcommon.OutgoingSubmissionData
-		require.NoError(t, wsjson.Read(readCtx, conn, &got))
-		assert.Equal(t, want, got.Value)
+	for _, want := range []string{dalcommon.EventSnapshot, dalcommon.EventUpdate} {
+		got, err := readEvent(readCtx, conn)
+		require.NoError(t, err)
+		assert.Equal(t, want, got.Event)
+		assert.Equal(t, want, got.Data.Value)
 	}
 
 	// resubscribing does not resend the snapshot
-	require.NoError(t, wsjson.Write(ctx, conn, Subscription{Method: "SUBSCRIBE", Params: []string{"submission@A-B"}}))
+	subscribe(ctx, t, conn, "A-B")
 	stream <- &dalcommon.OutgoingSubmissionData{Symbol: "A-B", Value: "update2"}
-	var got dalcommon.OutgoingSubmissionData
-	require.NoError(t, wsjson.Read(readCtx, conn, &got))
-	assert.Equal(t, "update2", got.Value)
+	got, err := readEvent(readCtx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, dalcommon.EventUpdate, got.Event)
+	assert.Equal(t, "update2", got.Data.Value)
 }
 
 // A client that does not read never delays broadcasts to others, and is
@@ -328,7 +360,6 @@ func TestSlowClientDoesNotDelayOthers(t *testing.T) {
 	h.Start(ctx, col)
 	srv := wsServer(t, h)
 	url := "ws" + srv.URL[len("http"):]
-	sub := Subscription{Method: "SUBSCRIBE", Params: []string{"submission@A-B"}}
 
 	// a small receive buffer makes the never-reading peer back up quickly
 	dialer := &net.Dialer{Control: func(_, _ string, rc syscall.RawConn) error {
@@ -339,22 +370,21 @@ func TestSlowClientDoesNotDelayOthers(t *testing.T) {
 	})
 	require.NoError(t, err)
 	defer slow.CloseNow()
-	require.NoError(t, wsjson.Write(ctx, slow, sub))
+	subscribe(ctx, t, slow, "A-B")
 	require.Eventually(t, func() bool { return subscriptionsOf(h, "A-B") == 1 }, 2*time.Second, 10*time.Millisecond)
 
 	healthy, _, err := websocket.Dial(ctx, url, nil)
 	require.NoError(t, err)
 	defer healthy.CloseNow()
 	healthy.SetReadLimit(-1)
-	require.NoError(t, wsjson.Write(ctx, healthy, sub))
+	subscribe(ctx, t, healthy, "A-B")
 	require.Eventually(t, func() bool { return subscriptionsOf(h, "A-B") == 2 }, 2*time.Second, 10*time.Millisecond)
 
 	const n = 150
 	received := make(chan struct{}, n)
 	go func() {
 		for {
-			var got dalcommon.OutgoingSubmissionData
-			if err := wsjson.Read(ctx, healthy, &got); err != nil {
+			if _, err := readEvent(ctx, healthy); err != nil {
 				return
 			}
 			received <- struct{}{}

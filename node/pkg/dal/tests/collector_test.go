@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"bisonai.com/orakl/node/pkg/dal/hub"
 	"bisonai.com/orakl/node/pkg/wss"
 	"github.com/stretchr/testify/assert"
 )
@@ -52,7 +51,7 @@ func TestCollectorStream(t *testing.T) {
 	assert.True(t, collector.IsRunning)
 
 	headers := map[string]string{"X-API-Key": testItems.ApiKey}
-	conn, err := wss.NewWebsocketHelper(ctx, wss.WithEndpoint(testItems.MockDal.URL+"/ws"), wss.WithRequestHeaders(headers))
+	conn, err := wss.NewWebsocketHelper(ctx, wss.WithEndpoint(testItems.MockDal.URL+"/v2/ws"), wss.WithRequestHeaders(headers))
 	if err != nil {
 		t.Fatalf("error creating websocket helper: %v", err)
 	}
@@ -62,10 +61,7 @@ func TestCollectorStream(t *testing.T) {
 		t.Fatalf("error dialing websocket: %v", err)
 	}
 
-	err = conn.Write(ctx, hub.Subscription{
-		Method: "SUBSCRIBE",
-		Params: []string{"submission@test-aggregate"},
-	})
+	err = conn.Write(ctx, subscribeMsg("test-aggregate"))
 	if err != nil {
 		t.Fatalf("error subscribing to websocket: %v", err)
 	}

@@ -81,9 +81,8 @@ func keyLabel(description string) string {
 
 const keyLabelEscape = "key_"
 
-// endpointLabel maps a ServeMux pattern ("GET /latest-data-feeds/{symbols}")
-// to its route template ("/latest-data-feeds/{symbols}") so the label stays
-// bounded regardless of the raw request path. No match, or only the "/"
+// endpointLabel maps a ServeMux pattern ("GET /v2/feeds") to its route
+// ("/v2/feeds") so the label stays bounded regardless of the raw request path. No match, or only the "/"
 // catch-all (health check, never metered itself), maps to "other".
 func endpointLabel(pattern string) string {
 	if pattern == "" || pattern == "/" {

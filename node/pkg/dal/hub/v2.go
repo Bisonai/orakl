@@ -43,7 +43,6 @@ func (h *Hub) AddClientV2(client *websocket.Conn) {
 	if _, ok := h.Clients[client]; !ok {
 		h.Clients[client] = make(map[string]struct{})
 	}
-	h.v2[client] = struct{}{}
 	h.senderLocked(client)
 }
 

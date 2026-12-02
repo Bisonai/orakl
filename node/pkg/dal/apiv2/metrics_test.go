@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"nhooyr.io/websocket"
-	"nhooyr.io/websocket/wsjson"
 )
 
 const (
@@ -78,8 +77,8 @@ func TestKeyLabel(t *testing.T) {
 }
 
 func TestEndpointLabel(t *testing.T) {
-	assert.Equal(t, "/latest-data-feeds/{symbols}", endpointLabel("GET /latest-data-feeds/{symbols}"))
-	assert.Equal(t, "/ws", endpointLabel("/ws"))
+	assert.Equal(t, "/v2/feeds", endpointLabel("GET /v2/feeds"))
+	assert.Equal(t, "/v2/ws", endpointLabel("/v2/ws"))
 	assert.Equal(t, OtherEndpointLabel, endpointLabel(""))
 	assert.Equal(t, OtherEndpointLabel, endpointLabel("/"))
 }
@@ -87,27 +86,27 @@ func TestEndpointLabel(t *testing.T) {
 func TestRESTMetricsLabels(t *testing.T) {
 	srv := newTestServer(t)
 
-	symbolsOK := restCount(keyDesc, "/symbols", "200")
-	feedsBad := restCount(keyDesc, "/latest-data-feeds/{symbols}", "400")
-	unauth := restCount(UnknownKeyLabel, "/latest-data-feeds/{symbols}", "401")
-	unnamed := restCount(UnnamedKeyLabel, "/symbols", "200")
+	symbolsOK := restCount(keyDesc, "/v2/symbols", "200")
+	feedsBad := restCount(keyDesc, "/v2/feeds", "400")
+	unauth := restCount(UnknownKeyLabel, "/v2/feeds", "401")
+	unnamed := restCount(UnnamedKeyLabel, "/v2/symbols", "200")
 
 	// twice: second hit is served from the key cache
-	assert.Equal(t, 200, get(t, srv.URL+"/symbols", namedKey))
-	assert.Equal(t, 200, get(t, srv.URL+"/symbols", namedKey))
-	// raw path differs, route template label is the same
-	assert.Equal(t, 400, get(t, srv.URL+"/latest-data-feeds/BADSYMBOL", namedKey))
-	assert.Equal(t, 401, get(t, srv.URL+"/latest-data-feeds/BTC-USDT", "wrong-key"))
-	assert.Equal(t, 401, get(t, srv.URL+"/latest-data-feeds/ETH-USDT", ""))
-	assert.Equal(t, 200, get(t, srv.URL+"/symbols", unnamedKey))
+	assert.Equal(t, 200, get(t, srv.URL+"/v2/symbols", namedKey))
+	assert.Equal(t, 200, get(t, srv.URL+"/v2/symbols", namedKey))
+	// query differs, route label is the same
+	assert.Equal(t, 400, get(t, srv.URL+"/v2/feeds?symbols=BADSYMBOL", namedKey))
+	assert.Equal(t, 401, get(t, srv.URL+"/v2/feeds?symbols=BTC-USDT", "wrong-key"))
+	assert.Equal(t, 401, get(t, srv.URL+"/v2/feeds?symbols=ETH-USDT", ""))
+	assert.Equal(t, 200, get(t, srv.URL+"/v2/symbols", unnamedKey))
 
-	assert.Equal(t, symbolsOK+2, restCount(keyDesc, "/symbols", "200"))
-	assert.Equal(t, feedsBad+1, restCount(keyDesc, "/latest-data-feeds/{symbols}", "400"))
-	assert.Equal(t, unauth+2, restCount(UnknownKeyLabel, "/latest-data-feeds/{symbols}", "401"))
-	assert.Equal(t, unnamed+1, restCount(UnnamedKeyLabel, "/symbols", "200"))
+	assert.Equal(t, symbolsOK+2, restCount(keyDesc, "/v2/symbols", "200"))
+	assert.Equal(t, feedsBad+1, restCount(keyDesc, "/v2/feeds", "400"))
+	assert.Equal(t, unauth+2, restCount(UnknownKeyLabel, "/v2/feeds", "401"))
+	assert.Equal(t, unnamed+1, restCount(UnnamedKeyLabel, "/v2/symbols", "200"))
 
 	// raw key never used as a label value
-	assert.Zero(t, restCount(namedKey, "/symbols", "200"))
+	assert.Zero(t, restCount(namedKey, "/v2/symbols", "200"))
 }
 
 func TestRESTMetricsUnmatchedRoute(t *testing.T) {
@@ -120,7 +119,7 @@ func TestRESTMetricsUnmatchedRoute(t *testing.T) {
 	assert.Equal(t, 404, get(t, srv.URL+"/no-such-route", namedKey))
 	assert.Equal(t, 404, get(t, srv.URL+"/wp-login.php", ""))
 	assert.Equal(t, 404, get(t, srv.URL+"/wp-login.php", "wrong-key"))
-	resp, err := http.Post(srv.URL+"/symbols", "application/json", nil)
+	resp, err := http.Post(srv.URL+"/v2/symbols", "application/json", nil)
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
@@ -133,9 +132,9 @@ func TestKeyStoreErrorIsUnavailable(t *testing.T) {
 	srv, store := newTestServerWithStore(t)
 	require.NoError(t, store.Close())
 
-	before := restCount(KeyStoreErrorLabel, "/symbols", "503")
-	assert.Equal(t, 503, get(t, srv.URL+"/symbols", namedKey))
-	assert.Equal(t, before+1, restCount(KeyStoreErrorLabel, "/symbols", "503"))
+	before := restCount(KeyStoreErrorLabel, "/v2/symbols", "503")
+	assert.Equal(t, 503, get(t, srv.URL+"/v2/symbols", namedKey))
+	assert.Equal(t, before+1, restCount(KeyStoreErrorLabel, "/v2/symbols", "503"))
 }
 
 func TestHealthAndMetricsNotCounted(t *testing.T) {
@@ -155,21 +154,15 @@ func TestWebsocketMetrics(t *testing.T) {
 	conns := testutil.ToFloat64(wsConnectionsTotal.WithLabelValues(keyDesc))
 	subs := testutil.ToFloat64(wsSubscriptionsTotal.WithLabelValues(keyDesc))
 
-	c, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):]+"/ws", &websocket.DialOptions{
+	c, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):]+"/v2/ws", &websocket.DialOptions{
 		HTTPHeader: http.Header{"X-API-Key": []string{namedKey}},
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, wsjson.Write(ctx, c, hub.Subscription{
-		Method: "SUBSCRIBE",
-		Params: []string{"submission@" + testSymbol, "submission@UNKNOWN-USDT"},
-	}))
+	require.NoError(t, c.Write(ctx, websocket.MessageText, []byte(`{"id":1,"method":"SUBSCRIBE","params":["`+testSymbol+`","UNKNOWN-USDT"]}`)))
 
 	// repeat subscription is not counted again
-	require.NoError(t, wsjson.Write(ctx, c, hub.Subscription{
-		Method: "SUBSCRIBE",
-		Params: []string{"submission@" + testSymbol},
-	}))
+	require.NoError(t, c.Write(ctx, websocket.MessageText, []byte(`{"id":2,"method":"SUBSCRIBE","params":["`+testSymbol+`"]}`)))
 
 	assert.Eventually(t, func() bool {
 		return testutil.ToFloat64(wsSubscriptionsTotal.WithLabelValues(keyDesc)) == subs+1
@@ -187,7 +180,7 @@ func TestWebsocketMetrics(t *testing.T) {
 
 func TestWebsocketUnauthorized(t *testing.T) {
 	srv := newTestServer(t)
-	_, resp, err := websocket.Dial(context.Background(), "ws"+srv.URL[len("http"):]+"/ws", &websocket.DialOptions{
+	_, resp, err := websocket.Dial(context.Background(), "ws"+srv.URL[len("http"):]+"/v2/ws", &websocket.DialOptions{
 		HTTPHeader: http.Header{"X-API-Key": []string{"wrong-key"}},
 	})
 	assert.Error(t, err)
