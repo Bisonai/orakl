@@ -128,7 +128,7 @@ func TestUpstreamBadKey(t *testing.T) {
 	if ok, _ := h.Healthy(time.Second); ok {
 		t.Fatal("healthy with a bad key")
 	}
-	resp, err := http.Get(srv.URL + "/symbols")
+	resp, err := http.Get(srv.URL + "/v2/symbols")
 	if err != nil {
 		t.Fatal(err)
 	}
