@@ -158,7 +158,7 @@ func checkRedis(ctx context.Context, url string) bool {
 	defer redisConnection.Close()
 	_, err := redisConnection.Ping(ctx).Result()
 	if err != nil {
-		log.Info().Err(err).Msgf("Failed to check Redis URL: %s", url)
+		log.Info().Err(err).Msgf("Failed to check Redis URL: %s", redactURL("redis://"+url))
 		return false
 	}
 	return true

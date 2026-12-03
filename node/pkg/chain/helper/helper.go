@@ -93,7 +93,7 @@ func NewChainHelper(ctx context.Context, opts ...ChainHelperOption) (*ChainHelpe
 
 	chainID, err := utils.GetChainID(ctx, primaryClient)
 	if err != nil {
-		log.Error().Err(err).Msg("failed to get chain id based on:" + config.ProviderUrl)
+		log.Error().Err(err).Msg("failed to get chain id")
 		primaryClient.Close()
 		return nil, err
 	}

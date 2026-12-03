@@ -32,6 +32,7 @@ func InitZeroLog() {
 	raw := os.Getenv("LOG_LEVEL")
 	level, invalid := resolveLevel(raw)
 	zerolog.SetGlobalLevel(level)
+	zerolog.ErrorMarshalFunc = redactError
 	if invalid {
 		log.Warn().Str("LOG_LEVEL", raw).Str("fallback", level.String()).Msg("invalid LOG_LEVEL, using default")
 	}
