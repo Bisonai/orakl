@@ -110,12 +110,9 @@ func TestIsFXPricePair(t *testing.T) {
 		want bool
 	}{
 		{Config{Name: "SGD-USD", Category: nodeconfig.CategoryFX}, true},
-		{Config{Name: "KRW-USD", Category: nodeconfig.CategoryCrypto}, false}, // category wins over the legacy list
+		{Config{Name: "KRW-USD", Category: nodeconfig.CategoryCrypto}, false}, // category decides, not the name
 		{Config{Name: "AAPL-USD", Category: nodeconfig.CategoryEquity}, false},
-		{Config{Name: "KRW-USD"}, true},  // no category: legacy list
-		{Config{Name: "SGD-USD"}, false}, // not in the legacy list
-		{Config{Name: "D-USD"}, false},   // substring of a listed name
-		{Config{Name: "BTC-USDT"}, false},
+		{Config{Name: "KRW-USD"}, false}, // no category
 	}
 	for _, tc := range cases {
 		assert.Equal(t, tc.want, isFXPricePair(tc.cfg), "%+v", tc.cfg)

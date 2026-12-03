@@ -15,7 +15,6 @@ import (
 
 const (
 	DECIMALS                      = 8
-	ForeignExchangePricePairs     = "GBP-USD,EUR-USD,KRW-USD,JPY-USD,CHF-USD"
 	DefaultMedianRatio            = 0.05
 	DefaultLocalAggregateInterval = 200 * time.Millisecond
 	MaxOutlierRemovalRatio        = 0.25
