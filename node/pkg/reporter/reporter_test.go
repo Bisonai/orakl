@@ -15,7 +15,7 @@ func TestNewReporter(t *testing.T) {
 	testenv.Env(t, "SUBMISSION_PROXY_CONTRACT", "KAIA_PROVIDER_URL", "KAIA_REPORTER_PK")
 	ctx := context.Background()
 
-	app := New()
+	app := NewNodeApp()
 
 	configs, err := fetchConfigs()
 	if err != nil {
@@ -46,6 +46,7 @@ func TestNewReporter(t *testing.T) {
 			WithKaiaHelper(tmpHelper),
 			WithLatestDataMap(app.LatestDataMap),
 			WithLatestSubmittedDataMap(app.LatestSubmittedDataMap),
+			withLocalSource(app.local),
 		)
 		if reporterErr != nil {
 			t.Fatalf("error creating new reporter: %v", reporterErr)
@@ -63,11 +64,17 @@ func TestNewReporter(t *testing.T) {
 		WithKaiaHelper(tmpHelper),
 		WithLatestDataMap(app.LatestDataMap),
 		WithLatestSubmittedDataMap(app.LatestSubmittedDataMap),
+		withLocalSource(app.local),
 	)
 	if errNewDeviationReporter != nil {
 		t.Fatalf("error creating new deviation reporter: %v", errNewDeviationReporter)
 	}
 	app.Reporters = append(app.Reporters, deviationReporter)
+}
+
+func TestNewReporterNeedsLocalSource(t *testing.T) {
+	_, err := NewReporter(context.Background(), WithConfigs([]Config{{Name: "A-B"}}), WithInterval(60000))
+	assert.Error(t, err)
 }
 
 func TestShouldReportDeviation(t *testing.T) {
@@ -82,7 +89,7 @@ func TestGetDeviatingAggregates(t *testing.T) {
 	testenv.Env(t, "SUBMISSION_PROXY_CONTRACT", "KAIA_PROVIDER_URL", "KAIA_REPORTER_PK")
 	ctx := context.Background()
 
-	app := New()
+	app := NewNodeApp()
 
 	configs, err := fetchConfigs()
 	if err != nil {
@@ -111,6 +118,7 @@ func TestGetDeviatingAggregates(t *testing.T) {
 		WithKaiaHelper(tmpHelper),
 		WithLatestDataMap(app.LatestDataMap),
 		WithLatestSubmittedDataMap(app.LatestSubmittedDataMap),
+		withLocalSource(app.local),
 	)
 	if err != nil {
 		t.Fatalf("error creating new deviation reporter: %v", err)

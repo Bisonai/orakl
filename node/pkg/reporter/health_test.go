@@ -148,10 +148,6 @@ func TestHealthPrepared(t *testing.T) {
 	assert.True(t, ok, "still unhealthy after handing every feed over")
 }
 
-func TestHealthyStandaloneAlwaysTrue(t *testing.T) {
-	assert.True(t, New().Healthy())
-}
-
 func reporterUpValue(t *testing.T) (float64, bool) {
 	t.Helper()
 	families, err := prometheus.DefaultGatherer.Gather()

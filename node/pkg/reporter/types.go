@@ -1,13 +1,11 @@
 package reporter
 
 import (
-	"context"
 	"sync"
 	"time"
 
 	"bisonai.com/orakl/node/pkg/chain/helper"
 	"bisonai.com/orakl/node/pkg/common/types"
-	"bisonai.com/orakl/node/pkg/wss"
 	"github.com/kaiachain/kaia/common"
 )
 
@@ -39,23 +37,19 @@ type Config struct {
 type App struct {
 	Reporters []*Reporter
 
-	WsHelper               *wss.WebsocketHelper
 	LatestDataMap          *sync.Map // map[symbol]SubmissionData
 	LatestSubmittedDataMap *sync.Map // map[symbol]int64
 
-	latestMu sync.Mutex // serializes HandleWsMessage's newest-wins store
+	latestMu sync.Mutex // serializes Ingest's newest-wins store
 
-	// mu guards the fields below and Reporters/WsHelper on config reload.
+	// mu guards the fields below and Reporters on config reload.
 	mu        sync.Mutex
 	deps      reporterDeps
 	groups    map[int]*Reporter // regular reporters by submit interval (ms)
 	deviation *Reporter
 	pairs     map[string]int // applied pair -> submit interval (ms)
-	configs   []Config       // applied bundle
-	wsCancel  context.CancelFunc
 
-	// local is set when the reporter runs inside the node (NewNodeApp): data
-	// comes from Ingest instead of DAL. nil: standalone reporter.
+	// local holds the node's own data (Ingest) and leadership.
 	local *localSource
 }
 
@@ -65,9 +59,6 @@ type reporterDeps struct {
 	contractAddress string
 	whitelist       []common.Address
 	chainHelper     *helper.ChainHelper
-	dalRestEndpoint string
-	dalWsEndpoint   string
-	dalApiKey       string
 }
 
 type JobType int
@@ -83,8 +74,6 @@ type ReporterConfig struct {
 	ContractAddress        string
 	CachedWhitelist        []common.Address
 	JobType                JobType
-	DalApiKey              string
-	DalRestEndpoint        string
 	KaiaHelper             *helper.ChainHelper
 	LatestDataMap          *sync.Map // map[symbol]SubmissionData
 	LatestSubmittedDataMap *sync.Map // map[symbol]int64
@@ -92,13 +81,6 @@ type ReporterConfig struct {
 }
 
 type ReporterOption func(*ReporterConfig)
-
-// dalSubscribe is a DAL API v2 /v2/ws SUBSCRIBE request.
-type dalSubscribe struct {
-	ID     int      `json:"id"`
-	Method string   `json:"method"`
-	Params []string `json:"params"`
-}
 
 func WithConfigs(configs []Config) ReporterOption {
 	return func(c *ReporterConfig) {
@@ -154,14 +136,7 @@ func withLocalSource(local *localSource) ReporterOption {
 	}
 }
 
-func WithDalRestEndpoint(endpoint string) ReporterOption {
-	return func(c *ReporterConfig) {
-		c.DalRestEndpoint = endpoint
-	}
-}
-
 type Reporter struct {
-	DalRestEndpoint    string
 	KaiaHelper         *helper.ChainHelper
 	Pairs              []string
 	SubmissionInterval time.Duration
@@ -170,7 +145,7 @@ type Reporter struct {
 	contractAddress    string
 	deviationThreshold float64
 
-	local *localSource // nil: data from DAL
+	local *localSource
 	// in-node regular reporter: its reports gate the node's health
 	trackHealth bool
 
@@ -183,19 +158,6 @@ type Reporter struct {
 	stopOnce sync.Once
 }
 
-// dalFeedsResponse is the body of DAL API v2 GET /v2/feeds; feed objects also
-// carry a numeric decimals, unused here.
-type dalFeedsResponse struct {
-	Data []RawSubmissionData `json:"data"`
-}
-
-type RawSubmissionData struct {
-	Symbol        string `json:"symbol"`
-	Value         string `json:"value"`
-	AggregateTime string `json:"aggregateTime"`
-	Proof         string `json:"proof"`
-	FeedHash      string `json:"feedHash"`
-}
 type SubmissionData struct {
 	Symbol        string   `json:"symbol"`
 	Value         int64    `json:"value"`
