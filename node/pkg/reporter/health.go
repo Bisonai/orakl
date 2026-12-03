@@ -208,24 +208,18 @@ func (h *health) watch(ctx context.Context, now func() time.Time) {
 
 // Healthy reports whether this node's in-node reporter can submit: false once
 // it has not been running, or every submission failed or one hung, for longer
-// than unhealthyAfter. Updated by RunWithRetry. Always true for a standalone
-// reporter.
+// than unhealthyAfter. Updated by RunWithRetry.
 func (a *App) Healthy() bool {
-	if a.local == nil {
-		return true
-	}
 	return a.local.health.ok.Load()
 }
 
 // RunWithRetry runs Run until it succeeds or ctx is done, waiting runRetryMin
-// after a failure, doubling up to runRetryMax. For the in-node reporter it
-// also keeps Healthy and the orakl_node_reporter_up gauge current. It blocks
+// after a failure, doubling up to runRetryMax. It also
+// keeps Healthy and the orakl_node_reporter_up gauge current. It blocks
 // until Run succeeded, or ctx is done.
 func (a *App) RunWithRetry(ctx context.Context) error {
-	if a.local != nil {
-		submission.RegisterReporterUp()
-		go a.local.health.watch(ctx, a.local.now)
-	}
+	submission.RegisterReporterUp()
+	go a.local.health.watch(ctx, a.local.now)
 	wait := runRetryMin
 	for {
 		err := a.Run(ctx)

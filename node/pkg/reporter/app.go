@@ -9,18 +9,20 @@ import (
 	"bisonai.com/orakl/node/pkg/chain/helper"
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
 	"bisonai.com/orakl/node/pkg/metrics/submission"
-	"bisonai.com/orakl/node/pkg/secrets"
 	"bisonai.com/orakl/node/pkg/utils/configfetch"
 	"bisonai.com/orakl/node/pkg/utils/configreload"
 	"github.com/kaiachain/kaia/common"
 	"github.com/rs/zerolog/log"
 )
 
-func New() *App {
+// NewNodeApp returns a reporter that runs inside the node: it gets data
+// through Ingest and submits only pairs this node leads.
+func NewNodeApp() *App {
 	return &App{
 		Reporters:              []*Reporter{},
 		LatestDataMap:          new(sync.Map),
 		LatestSubmittedDataMap: new(sync.Map),
+		local:                  newLocalSource(),
 	}
 }
 
@@ -36,10 +38,8 @@ func (a *App) Run(ctx context.Context) error {
 	}
 
 	a.startReporters(ctx)
-	if a.local != nil {
-		a.local.health.setRunning()
-		go a.local.runWhitelistRefresh(ctx)
-	}
+	a.local.health.setRunning()
+	go a.local.runWhitelistRefresh(ctx)
 
 	reloader := configreload.New(configfetch.FeedsPath(chainName()), len(configs),
 		func(c Config) string { return c.Name }, a.applyConfigs)
@@ -49,24 +49,6 @@ func (a *App) Run(ctx context.Context) error {
 }
 
 func (a *App) setReporters(ctx context.Context) (_ []Config, err error) {
-	var dalApiKey, dalWsEndpoint, dalRestEndpoint string
-	if a.local == nil {
-		dalApiKey = secrets.GetSecret("API_KEY")
-		if dalApiKey == "" {
-			return nil, errorSentinel.ErrReporterDalApiKeyNotFound
-		}
-
-		dalWsEndpoint = os.Getenv("DAL_WS_URL")
-		if dalWsEndpoint == "" {
-			dalWsEndpoint = "ws://orakl-dal.orakl.svc.cluster.local/v2/ws"
-		}
-
-		dalRestEndpoint = os.Getenv("DAL_REST_URL")
-		if dalRestEndpoint == "" {
-			return nil, errorSentinel.ErrReporterDalRestEndpointNotFound
-		}
-	}
-
 	contractAddress := os.Getenv("SUBMISSION_PROXY_CONTRACT")
 	if contractAddress == "" {
 		return nil, errorSentinel.ErrReporterSubmissionProxyContractNotFound
@@ -81,9 +63,7 @@ func (a *App) setReporters(ctx context.Context) (_ []Config, err error) {
 	defer func() {
 		if err != nil {
 			chainHelper.Close()
-			if a.local != nil {
-				a.local.chainHelper = nil // closed; set again by the next try
-			}
+			a.local.chainHelper = nil // closed; set again by the next try
 		}
 	}()
 
@@ -92,11 +72,9 @@ func (a *App) setReporters(ctx context.Context) (_ []Config, err error) {
 		log.Error().Str("Player", "Reporter").Err(err).Msg("failed to get whitelist, starting with empty whitelist")
 		cachedWhitelist = []common.Address{}
 	}
-	if a.local != nil {
-		a.local.chainHelper = chainHelper
-		a.local.contractAddress = contractAddress
-		a.local.setWhitelist(cachedWhitelist)
-	}
+	a.local.chainHelper = chainHelper
+	a.local.contractAddress = contractAddress
+	a.local.setWhitelist(cachedWhitelist)
 
 	configs, err := fetchConfigs()
 	if err != nil {
@@ -111,9 +89,6 @@ func (a *App) setReporters(ctx context.Context) (_ []Config, err error) {
 		contractAddress: contractAddress,
 		whitelist:       cachedWhitelist,
 		chainHelper:     chainHelper,
-		dalRestEndpoint: dalRestEndpoint,
-		dalWsEndpoint:   dalWsEndpoint,
-		dalApiKey:       dalApiKey,
 	}
 
 	if err := a.buildReporters(ctx, configs); err != nil {
@@ -122,17 +97,9 @@ func (a *App) setReporters(ctx context.Context) (_ []Config, err error) {
 	return configs, nil
 }
 
-// buildReporters creates the DAL websocket helper, the interval reporters and
-// the deviation reporter for configs. Caller holds a.mu.
+// buildReporters creates the interval reporters and the deviation reporter for
+// configs. Caller holds a.mu.
 func (a *App) buildReporters(ctx context.Context, configs []Config) error {
-	if a.local == nil {
-		dalWsHelper, dalWsHelperErr := SetupDalWsHelper(ctx, configs, a.deps.dalWsEndpoint, a.deps.dalApiKey)
-		if dalWsHelperErr != nil {
-			return dalWsHelperErr
-		}
-		a.WsHelper = dalWsHelper
-	}
-
 	a.groups = map[int]*Reporter{}
 	groupedConfigs := groupConfigsBySubmitIntervals(configs)
 	for groupInterval, configs := range groupedConfigs {
@@ -155,7 +122,6 @@ func (a *App) buildReporters(ctx context.Context, configs []Config) error {
 	}
 	a.deviation = deviationReporter
 	a.pairs = pairIntervals(configs)
-	a.configs = configs
 	a.rebuildReporterList()
 
 	log.Info().Str("Player", "Reporter").Msgf("%d reporters set", len(a.Reporters))
@@ -173,7 +139,6 @@ func (a *App) newReporter(ctx context.Context, interval int, configs []Config, j
 		WithKaiaHelper(a.deps.chainHelper),
 		WithLatestDataMap(a.LatestDataMap),
 		WithLatestSubmittedDataMap(a.LatestSubmittedDataMap),
-		WithDalRestEndpoint(a.deps.dalRestEndpoint),
 		withLocalSource(a.local),
 	)
 }
@@ -198,12 +163,6 @@ func (a *App) rebuildReporterList() {
 func (a *App) startReporters(ctx context.Context) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-
-	if a.WsHelper != nil {
-		wsCtx, wsCancel := context.WithCancel(ctx)
-		a.wsCancel = wsCancel
-		go a.WsHelper.Run(wsCtx, a.HandleWsMessage)
-	}
 
 	for _, reporter := range a.Reporters {
 		go reporter.Run(ctx)
@@ -230,26 +189,4 @@ func groupConfigsBySubmitIntervals(reporterConfigs []Config) map[int][]Config {
 		grouped[interval] = append(grouped[interval], sa)
 	}
 	return grouped
-}
-
-func (a *App) HandleWsMessage(ctx context.Context, data map[string]interface{}) error {
-	feed, ok := dalWsFeed(data)
-	if !ok {
-		return nil
-	}
-	submissionData, err := ProcessDalWsRawData(feed)
-	if err != nil {
-		log.Error().Str("Player", "Reporter").Err(err).Msg("failed to process dal ws raw data")
-		return err
-	}
-	// Keep the newest: during a websocket swap two connections deliver data.
-	a.latestMu.Lock()
-	defer a.latestMu.Unlock()
-	if prev, ok := a.LatestDataMap.Load(submissionData.Symbol); ok {
-		if old, ok := prev.(SubmissionData); ok && old.AggregateTime > submissionData.AggregateTime {
-			return nil
-		}
-	}
-	a.LatestDataMap.Store(submissionData.Symbol, submissionData)
-	return nil
 }

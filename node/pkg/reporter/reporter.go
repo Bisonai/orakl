@@ -29,12 +29,15 @@ func NewReporter(ctx context.Context, opts ...ReporterOption) (*Reporter, error)
 		return nil, errorSentinel.ErrReporterEmptyConfigs
 	}
 
+	if config.Local == nil {
+		return nil, errors.New("reporter without local source")
+	}
+
 	groupInterval := time.Duration(config.Interval) * time.Millisecond
 
 	deviationThreshold := GetDeviationThreshold(groupInterval)
 
 	reporter := &Reporter{
-		DalRestEndpoint:        config.DalRestEndpoint,
 		contractAddress:        config.ContractAddress,
 		SubmissionInterval:     groupInterval,
 		CachedWhitelist:        config.CachedWhitelist,
@@ -90,15 +93,13 @@ func (r *Reporter) Run(ctx context.Context) {
 // submission is never cancelled mid-flight).
 func (r *Reporter) Stop() {
 	r.stopOnce.Do(func() { close(r.stop) })
-	if r.local != nil {
-		r.local.health.forget(r)
-	}
+	r.local.health.forget(r)
 }
 
 // tracksHealth reports whether this reporter's jobs feed the node's health:
 // an in-node regular reporter not stopped (Stop forgot its state).
 func (r *Reporter) tracksHealth() bool {
-	if r.local == nil || !r.trackHealth {
+	if !r.trackHealth {
 		return false
 	}
 	select {
@@ -128,22 +129,12 @@ func (r *Reporter) regularReporterJob(ctx context.Context) error {
 	if len(pairs) == 0 {
 		return nil
 	}
-	var pairsMap map[string]SubmissionData
-	if r.local != nil {
-		var led int
-		pairsMap, led = r.local.prepareLed(ctx, r.local.latest(r.LatestDataMap, pairs))
-		if r.tracksHealth() {
-			r.local.health.prepared(r, r.local.now(), led, len(pairsMap))
-		}
-		if len(pairsMap) == 0 {
-			return nil
-		}
-	} else {
-		var err error
-		pairsMap, err = GetLatestDataRest(ctx, r.DalRestEndpoint, pairs)
-		if err != nil {
-			return err
-		}
+	pairsMap, led := r.local.prepareLed(ctx, r.local.latest(r.LatestDataMap, pairs))
+	if r.tracksHealth() {
+		r.local.health.prepared(r, r.local.now(), led, len(pairsMap))
+	}
+	if len(pairsMap) == 0 {
+		return nil
 	}
 
 	err := r.report(ctx, pairsMap)
@@ -156,9 +147,7 @@ func (r *Reporter) regularReporterJob(ctx context.Context) error {
 func (r *Reporter) deviationJob(ctx context.Context) error {
 	r.pruneSubmitted()
 	deviatingAggregates := GetDeviatingAggregates(r.LatestSubmittedDataMap, r.LatestDataMap, r.deviationThreshold)
-	if r.local != nil {
-		deviatingAggregates = r.local.prepare(ctx, deviatingAggregates)
-	}
+	deviatingAggregates = r.local.prepare(ctx, deviatingAggregates)
 	if len(deviatingAggregates) == 0 {
 		return nil
 	}

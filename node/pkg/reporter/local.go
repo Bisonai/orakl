@@ -54,30 +54,16 @@ func newLocalSource() *localSource {
 	return &localSource{now: time.Now, health: newHealth(time.Now())}
 }
 
-// NewNodeApp returns a reporter that runs inside the node: it gets data
-// through Ingest instead of DAL and submits only pairs this node leads.
-func NewNodeApp() *App {
-	a := New()
-	a.local = newLocalSource()
-	return a
-}
-
 // SetLeads makes the in-node reporter submit a pair only while leads reports
 // this node leads it, besides having led its latest round: one that stopped
-// leading must not submit next to the new leader. Call before Run. No-op for
-// a standalone reporter.
+// leading must not submit next to the new leader. Call before Run.
 func (a *App) SetLeads(leads func(symbol string) bool) {
-	if a.local != nil {
-		a.local.leads = leads
-	}
+	a.local.leads = leads
 }
 
 // Ingest stores a global aggregate produced by this node; leader is whether
 // this node led the round. Older data than already stored is ignored.
 func (a *App) Ingest(symbol string, value int64, timestamp time.Time, rawProof []byte, leader bool) {
-	if a.local == nil {
-		return
-	}
 	data := SubmissionData{
 		Symbol:        symbol,
 		Value:         value,

@@ -495,7 +495,6 @@ POLYGON_WEBSOCKET_URL=wss://polygon-bor-rpc.publicnode.com \
 JSON_RPC_URL=https://public-en-kairos.node.kaia.io \
 SUBMISSION_PROXY_CONTRACT=<proxy address> \
 SIGNER_PK=<whitelisted signer key> KAIA_REPORTER_PK=<funded key> ETH_REPORTER_PK=<funded key> \
-API_KEY=<DAL API key> DAL_REST_URL=<DAL URL> DAL_WS_URL=<DAL ws URL> \
 go test ./...
 ```
 

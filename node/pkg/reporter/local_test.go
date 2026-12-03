@@ -37,13 +37,6 @@ func TestIngestKeepsNewest(t *testing.T) {
 	assert.Equal(t, false, leader)
 }
 
-func TestIngestIgnoredWithoutLocal(t *testing.T) {
-	a := New()
-	a.Ingest("A-B", 1, time.Now(), []byte{1}, true)
-	_, ok := a.LatestDataMap.Load("A-B")
-	assert.False(t, ok)
-}
-
 func TestLocalPrepare(t *testing.T) {
 	now := time.UnixMilli(1_700_000_000_000)
 	pkA, err := crypto.GenerateKey()
@@ -110,10 +103,4 @@ func TestLocalPrepareSkipsLostLead(t *testing.T) {
 	got, led = a.local.prepareLed(context.Background(), a.local.latest(a.LatestDataMap, pairs))
 	assert.Empty(t, got, "submitted after losing the lead")
 	assert.Equal(t, 0, led, "a lost pair counts as not led (health)")
-}
-
-func TestSetLeadsIgnoredWithoutLocal(t *testing.T) {
-	a := New()
-	a.SetLeads(func(string) bool { return false })
-	assert.Nil(t, a.local)
 }
