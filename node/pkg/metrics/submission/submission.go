@@ -8,6 +8,8 @@
 package submission
 
 import (
+	"context"
+	"errors"
 	"sync"
 
 	metricnames "bisonai.com/orakl/node/pkg/metrics/names"
@@ -34,6 +36,13 @@ const (
 
 // Delegator error reasons.
 const (
+	// mined without a revert
+	ResultOK = "ok"
+	// not built, not sent, not mined in time, or reverted
+	ResultFailed = "failed"
+)
+
+const (
 	// the request could not be built or sent, or got no response
 	ReasonRequest = "request"
 	// the delegator answered with a non-200 status
@@ -48,6 +57,10 @@ var (
 		Name: metricnames.ReporterSubmissions,
 		Help: "Reporter transactions attempted (counted before broadcast), by fee path (delegated, direct_fallback, direct) and purpose (submit, rotate)",
 	}, []string{metricnames.PathLabel, metricnames.PurposeLabel})
+	results = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: metricnames.ReporterResults,
+		Help: "Finished reporter transactions, by purpose (submit, rotate) and result (ok = mined without revert, failed = not built, sent or mined in time, or reverted)",
+	}, []string{metricnames.PurposeLabel, metricnames.ResultLabel})
 	delegatorErrors = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: metricnames.ReporterDelegatorErrors,
 		Help: "Delegator sign requests that failed, by reason (request, http_status, invalid_response) and purpose (submit, rotate)",
@@ -59,10 +72,13 @@ var (
 // startup of anything that sends, before the first send.
 func Register() {
 	registerOnce.Do(func() {
-		prometheus.MustRegister(submissions, delegatorErrors)
+		prometheus.MustRegister(submissions, results, delegatorErrors)
 		for _, purpose := range []string{PurposeSubmit, PurposeRotate} {
 			for _, path := range []string{PathDelegated, PathDirectFallback, PathDirect} {
 				submissions.WithLabelValues(path, purpose)
+			}
+			for _, result := range []string{ResultOK, ResultFailed} {
+				results.WithLabelValues(purpose, result)
 			}
 			for _, reason := range []string{ReasonRequest, ReasonHTTPStatus, ReasonInvalidResponse} {
 				delegatorErrors.WithLabelValues(reason, purpose)
@@ -78,6 +94,18 @@ func RecordSubmission(path, purpose string) {
 }
 
 // RecordDelegatorError counts one failed delegator sign request.
+// RecordResult counts a finished transaction: ok if err is nil. A cancelled one
+// (shutdown) is neither.
+func RecordResult(purpose string, err error) {
+	Register()
+	switch {
+	case err == nil:
+		results.WithLabelValues(purpose, ResultOK).Inc()
+	case !errors.Is(err, context.Canceled):
+		results.WithLabelValues(purpose, ResultFailed).Inc()
+	}
+}
+
 func RecordDelegatorError(reason, purpose string) {
 	Register()
 	delegatorErrors.WithLabelValues(reason, purpose).Inc()
