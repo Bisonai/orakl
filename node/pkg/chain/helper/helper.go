@@ -256,8 +256,11 @@ func (t *ChainHelper) SubmitDelegatedFallbackDirect(ctx context.Context, contrac
 
 // submitDelegatedFallbackDirect sends a fee-delegated tx, or a direct tx paid
 // by t's key when the delegator is unset or fails. Each attempt is counted by
-// path and purpose once the path is known (before build/broadcast); a delegator failure is counted and warned (rate-limited).
-func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose, contractAddress, functionString string, args ...interface{}) error {
+// path and purpose once the path is known (before build/broadcast), and by
+// result once it ends; a delegator failure is counted and warned (rate-limited).
+func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose, contractAddress, functionString string, args ...interface{}) (err error) {
+	defer func() { submission.RecordResult(purpose, err) }()
+
 	lease := t.noncemanager.Acquire()
 	nonce := lease.Nonce
 	log.Debug().Uint64("nonce", nonce).Msg("nonce")

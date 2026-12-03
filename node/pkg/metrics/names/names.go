@@ -32,6 +32,7 @@ const (
 	RaftHeartbeatsSkipped   = "orakl_node_raft_heartbeats_skipped_total"
 
 	ReporterSubmissions     = "orakl_node_reporter_submissions_total"
+	ReporterResults         = "orakl_node_reporter_submission_results_total"
 	ReporterDelegatorErrors = "orakl_node_reporter_delegator_errors_total"
 	ReporterUp              = "orakl_node_reporter_up"
 
@@ -51,4 +52,5 @@ const (
 	KindLabel     = "kind"
 	PathLabel     = "path"
 	PurposeLabel  = "purpose"
+	ResultLabel   = "result"
 )
