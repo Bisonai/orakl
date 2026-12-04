@@ -11,6 +11,7 @@ import (
 	"bisonai.com/orakl/node/pkg/bus"
 	"bisonai.com/orakl/node/pkg/libp2p/setup"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
+	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -67,6 +68,7 @@ func watchedPair(t *testing.T, timing linkTiming, join func(a, b *linkNode)) (a,
 	app := New(bus.New(10), a.h)
 	app.reconnect = (&callRecorder{}).knows(b.h.ID())
 	app.linkTiming = timing
+	app.yieldDelay = 300 * time.Millisecond
 	app.onRepair = func(peer.ID) { repairs.Add(1) }
 	app.WatchLinks(a.ps)
 	require.NoError(t, dial(ctx, a.h, b.h))
@@ -74,7 +76,7 @@ func watchedPair(t *testing.T, timing linkTiming, join func(a, b *linkNode)) (a,
 	return a, b, repairs
 }
 
-var fastTiming = linkTiming{interval: 20 * time.Millisecond, grace: 300 * time.Millisecond, cooldown: 2 * time.Second, redial: 200 * time.Millisecond}
+var fastTiming = linkTiming{interval: 20 * time.Millisecond, grace: 300 * time.Millisecond, trackAfter: 5 * time.Second, cooldown: 2 * time.Second, maxCooldown: 8 * time.Second, redial: 200 * time.Millisecond}
 
 // resetStreams resets the pubsub streams from a to b, the connection stays up.
 func resetStreams(t *testing.T, a, b *linkNode) {
@@ -165,15 +167,27 @@ func TestLinkNotRepairedOnPartialLeaveOrShortGap(t *testing.T) {
 	require.Zero(t, repairs.Load())
 }
 
-func TestLinkRepairCooldown(t *testing.T) {
-	a, b, _ := watchedPair(t, linkTiming{interval: time.Hour, grace: time.Second, cooldown: time.Minute}, func(a, b *linkNode) { a.join(t); b.join(t) })
-	waitListed(t, a, b)
+// checker returns an app for driving checkLinks of a by hand at fake times.
+func checker(a *linkNode) (at func(time.Duration) int, links map[peer.ID]*linkState) {
+	app := newChecker(a)
+	links = map[peer.ID]*linkState{}
+	now := time.Now()
+	return func(d time.Duration) int { return len(app.checkLinks(links, now.Add(d))) }, links
+}
+
+func newChecker(a *linkNode) *App {
 	app := New(bus.New(10), a.h)
 	app.WatchLinks(a.ps)
-	app.linkTiming = linkTiming{grace: 10 * time.Second, cooldown: time.Minute}
-	links := map[peer.ID]*linkState{}
-	now := time.Now()
-	at := func(d time.Duration) int { return len(app.checkLinks(links, now.Add(d))) }
+	app.linkTiming = linkTiming{grace: 10 * time.Second, trackAfter: 2 * time.Minute, cooldown: time.Minute, maxCooldown: 4 * time.Minute}
+	return app
+}
+
+var idle = linkTiming{interval: time.Hour, grace: time.Hour, trackAfter: time.Hour, cooldown: time.Hour, maxCooldown: time.Hour}
+
+func TestLinkRepairCooldown(t *testing.T) {
+	a, b, _ := watchedPair(t, idle, func(a, b *linkNode) { a.join(t); b.join(t) })
+	waitListed(t, a, b)
+	at, links := checker(a)
 
 	require.Zero(t, at(0))
 	resetStreams(t, a, b)
@@ -181,14 +195,70 @@ func TestLinkRepairCooldown(t *testing.T) {
 	require.Zero(t, at(time.Second))
 	require.Zero(t, at(10*time.Second), "within the grace")
 	require.Equal(t, 1, at(11*time.Second))
-	// still broken: no second repair before the cooldown
+	// still missing: the cooldown doubles per repair that didn't help, up to the max
 	require.Zero(t, at(12*time.Second))
-	require.Zero(t, at(60*time.Second))
+	require.Zero(t, at(70*time.Second))
 	require.Equal(t, 1, at(71*time.Second))
+	require.Zero(t, at(72*time.Second)) // missing again: the grace restarts
+	require.Zero(t, at(190*time.Second))
+	require.Equal(t, 1, at(191*time.Second))
+	require.Zero(t, at(192*time.Second))
+	require.Zero(t, at(430*time.Second))
+	require.Equal(t, 1, at(431*time.Second))
+	require.Zero(t, at(432*time.Second))
+	require.Zero(t, at(670*time.Second))
+	require.Equal(t, 1, at(671*time.Second), "capped at the max cooldown")
 
 	require.NoError(t, a.h.Network().ClosePeer(b.h.ID()))
-	require.Zero(t, at(80*time.Second))
+	require.Zero(t, at(680*time.Second))
 	require.Len(t, links, 1)
-	require.Zero(t, at(200*time.Second))
+	require.Zero(t, at(1000*time.Second))
 	require.Empty(t, links, "a gone peer is forgotten")
+}
+
+func TestLinkRepairCooldownResetsWhenListedAgain(t *testing.T) {
+	a, b, _ := watchedPair(t, idle, func(a, b *linkNode) { a.join(t); b.join(t) })
+	waitListed(t, a, b)
+	at, links := checker(a)
+	require.Zero(t, at(0))
+	links[b.h.ID()].repairs = 3
+	require.Zero(t, at(time.Second))
+	require.Zero(t, links[b.h.ID()].repairs)
+}
+
+func TestUnseenPeerTrackedAfterConnectedLong(t *testing.T) {
+	a, b, _ := watchedPair(t, idle, func(a, _ *linkNode) { a.join(t) })
+	boot := newHost(t) // no gossipsub, like the boot API host
+	require.NoError(t, dial(context.Background(), a.h, boot))
+	app := newChecker(a)
+	require.Eventually(t, func() bool { return app.isOracle(b.h.ID()) }, 5*time.Second, 10*time.Millisecond)
+	at, links := checker(a)
+
+	require.Zero(t, at(0))
+	require.Zero(t, at(119*time.Second), "may still be starting up")
+	require.Zero(t, at(121*time.Second))
+	require.Equal(t, 1, at(131*time.Second), "connected 2 min, never in our topics")
+	require.NotContains(t, links, boot.ID(), "non-oracle peers are not tracked")
+}
+
+func TestMayDialLowerIDFirst(t *testing.T) {
+	h1, h2 := newHost(t), newHost(t)
+	lo, hi := h1, h2
+	if hi.ID() < lo.ID() {
+		lo, hi = hi, lo
+	}
+	appLo, appHi := New(bus.New(10), lo), New(bus.New(10), hi)
+	appLo.yieldDelay, appHi.yieldDelay = 200*time.Millisecond, 200*time.Millisecond
+	require.True(t, appHi.mayDial(lo.ID()), "never lost: dial")
+	for _, app := range []*App{appLo, appHi} {
+		other := lo.ID()
+		if app == appLo {
+			other = hi.ID()
+		}
+		app.handleDisconnectEvent(event.EvtPeerConnectednessChanged{Peer: other, Connectedness: network.NotConnected})
+	}
+	require.True(t, appLo.mayDial(hi.ID()))
+	require.False(t, appHi.mayDial(lo.ID()), "higher ID yields")
+	time.Sleep(250 * time.Millisecond)
+	require.True(t, appHi.mayDial(lo.ID()), "lower ID didn't dial in time")
 }

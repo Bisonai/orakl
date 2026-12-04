@@ -35,6 +35,10 @@ const (
 	// dropped; tolerates a stale or racy boot list (sync reads before insert,
 	// RefreshJob deletes)
 	unlistedSyncsToDrop = 3
+	// after a disconnect the node with the higher peer ID waits this long and
+	// dials only if the other node hasn't: both dialing at once leaves two
+	// connections, and closing one of them later can cut pubsub one way (#3091)
+	defaultYieldDelay = 3 * time.Second
 )
 
 // pendingPeer is a peer the reconnect worker retries until it is connected.
@@ -51,10 +55,12 @@ type App struct {
 	reconnect       func(context.Context, host.Host) ([]peer.ID, error)
 	backoff         []time.Duration
 	minSyncInterval time.Duration
+	yieldDelay      time.Duration
 
 	mu      sync.Mutex
 	pending map[peer.ID]pendingPeer
-	newPeer bool // a not-yet-pending peer was queued since the worker last looked
+	lostAt  map[peer.ID]time.Time // last disconnect per peer, for mayDial
+	newPeer bool                  // a not-yet-pending peer was queued since the worker last looked
 	wake    chan struct{}
 
 	// one-way link repair (WatchLinks); off when pubsub is nil
@@ -68,16 +74,35 @@ type App struct {
 }
 
 func New(bus *bus.MessageBus, h host.Host) *App {
-	return &App{
+	a := &App{
 		Bus:             bus,
 		Host:            h,
-		reconnect:       setup.SyncThroughBootApi,
 		backoff:         defaultReconnectBackoff,
 		minSyncInterval: defaultMinSyncInterval,
+		yieldDelay:      defaultYieldDelay,
 		pending:         make(map[peer.ID]pendingPeer),
+		lostAt:          make(map[peer.ID]time.Time),
 		wake:            make(chan struct{}, 1),
 		linkTiming:      defaultLinkTiming,
 	}
+	a.reconnect = func(ctx context.Context, h host.Host) ([]peer.ID, error) {
+		return setup.SyncThroughBootApi(ctx, h, setup.WithDialFilter(a.mayDial))
+	}
+	return a
+}
+
+// mayDial reports whether this node dials p now. The node with the lower peer
+// ID dials at once; the other one only yieldDelay after it lost p, so both
+// sides agree on who dials and a reconnect leaves one connection. A peer
+// never lost (e.g. a dial that failed at startup) is dialed at once.
+func (a *App) mayDial(p peer.ID) bool {
+	if a.Host.ID() < p {
+		return true
+	}
+	a.mu.Lock()
+	lost, ok := a.lostAt[p]
+	a.mu.Unlock()
+	return !ok || time.Since(lost) >= a.yieldDelay
 }
 
 func (a *App) Run(ctx context.Context) error {
@@ -207,6 +232,7 @@ func (a *App) handleDisconnectEvent(e interface{}) {
 	log.Info().Str("Player", "Libp2pHelper").Str("peer", evt.Peer.String()).Msg("Disconnect event caught, triggering resync")
 
 	a.mu.Lock()
+	a.lostAt[evt.Peer] = time.Now()
 	// a seeded peer was seen connected since it was queued: it dropped again,
 	// so retry it now like a new peer
 	if pp, ok := a.pending[evt.Peer]; !ok || pp.seeded {
@@ -373,6 +399,7 @@ func (a *App) prunePending(known []peer.ID, syncOK bool) (remaining, seeded int)
 	for p, pp := range a.pending {
 		if a.hasConn(p) {
 			delete(a.pending, p)
+			delete(a.lostAt, p)
 			continue
 		}
 		if !syncOK {
@@ -383,6 +410,7 @@ func (a *App) prunePending(known []peer.ID, syncOK bool) (remaining, seeded int)
 			a.pending[p] = pp
 		} else if pp.misses+1 >= unlistedSyncsToDrop {
 			delete(a.pending, p)
+			delete(a.lostAt, p)
 		} else {
 			pp.misses++
 			a.pending[p] = pp
