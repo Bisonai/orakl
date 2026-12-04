@@ -13,23 +13,30 @@ import (
 
 // linkTiming is injectable for tests.
 type linkTiming struct {
-	interval time.Duration // between checks
-	grace    time.Duration // how long a peer must be missing before a repair
-	cooldown time.Duration // between repairs of one peer
-	redial   time.Duration // wait between closing a peer and dialing it again
+	interval    time.Duration // between checks
+	grace       time.Duration // how long a peer must be missing before a repair
+	trackAfter  time.Duration // a peer never seen in our topics is tracked once connected this long
+	cooldown    time.Duration // between repairs of one peer; doubles per repair that didn't help
+	maxCooldown time.Duration
+	redial      time.Duration // wait between closing a peer and dialing it again
 }
 
 var defaultLinkTiming = linkTiming{
-	interval: 2 * time.Second,
-	grace:    10 * time.Second,
-	cooldown: time.Minute,
-	redial:   time.Second,
+	interval:    2 * time.Second,
+	grace:       30 * time.Second,
+	trackAfter:  2 * time.Minute,
+	cooldown:    time.Minute,
+	maxCooldown: 30 * time.Minute,
+	redial:      time.Second,
 }
 
 type linkState struct {
-	lastConnected time.Time
-	missingSince  time.Time // zero: not missing
-	lastRepair    time.Time // zero: never repaired
+	seen           bool      // once listed in most of our topics
+	connectedSince time.Time // zero: not connected at the last check
+	lastConnected  time.Time
+	missingSince   time.Time // zero: not missing
+	lastRepair     time.Time // zero: never repaired
+	repairs        int       // repairs since it was last listed in most of our topics
 }
 
 // WatchLinks makes Run repair one-way links: when only our outbound pubsub
@@ -60,28 +67,44 @@ func (a *App) linkWatcher(ctx context.Context) {
 	}
 }
 
-// checkLinks updates links and returns the peers to repair. Only peers once
-// listed in most of our topics are tracked, so a peer still starting up (or
-// one without our topics) is never repaired. Most, not all: node configs can
-// differ, and a peer that joins one topic announces only that one.
-func (a *App) checkLinks(links map[peer.ID]*linkState, now time.Time) []peer.ID {
-	topics := a.pubsub.GetTopics()
-	if len(topics) == 0 { // not started, or stopped
-		for _, l := range links {
-			l.missingSince = time.Time{}
-		}
-		metrics.SetP2PPeersMissingTopics(0)
-		return nil
+// isOracle reports whether p runs gossipsub, as every node does and the boot
+// API host doesn't.
+func (a *App) isOracle(p peer.ID) bool {
+	protocols, err := a.Host.Peerstore().GetProtocols(p)
+	if err != nil {
+		return false
 	}
+	for _, proto := range pubsub.GossipSubDefaultProtocols {
+		if slices.Contains(protocols, proto) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkLinks updates links and returns the peers to repair. A connected oracle
+// peer is checked once it was listed in most of our topics, or once connected
+// for trackAfter, so one still starting up is left alone. Most, not all:
+// node configs can differ, and a peer that joins one topic announces only that
+// one.
+func (a *App) checkLinks(links map[peer.ID]*linkState, now time.Time) []peer.ID {
+	t := a.linkTiming
+	dup := 0
+	for _, p := range a.Host.Network().Peers() {
+		if len(a.Host.Network().ConnsToPeer(p)) > 1 {
+			dup++
+		}
+		if _, ok := links[p]; !ok && a.hasConn(p) && a.isOracle(p) {
+			links[p] = &linkState{}
+		}
+	}
+	metrics.SetP2PPeersDuplicateConns(dup)
+
+	topics := a.pubsub.GetTopics()
 	listed := make(map[peer.ID]int)
 	for _, topic := range topics {
 		for _, p := range a.pubsub.ListPeers(topic) {
 			listed[p]++
-		}
-	}
-	for p, n := range listed {
-		if _, ok := links[p]; !ok && 2*n > len(topics) {
-			links[p] = &linkState{}
 		}
 	}
 
@@ -89,39 +112,61 @@ func (a *App) checkLinks(links map[peer.ID]*linkState, now time.Time) []peer.ID 
 	missing := 0
 	for p, l := range links {
 		if !a.hasConn(p) { // the reconnect worker's job
-			l.missingSince = time.Time{}
-			if now.Sub(l.lastConnected) > a.linkTiming.cooldown {
+			l.connectedSince, l.missingSince = time.Time{}, time.Time{}
+			if now.Sub(l.lastConnected) > t.maxCooldown {
 				delete(links, p)
 			}
 			continue
 		}
 		l.lastConnected = now
-		if 2*listed[p] > len(topics) {
+		if l.connectedSince.IsZero() {
+			l.connectedSince = now
+		}
+		if len(topics) == 0 { // not started, or stopped
 			l.missingSince = time.Time{}
+			continue
+		}
+		if 2*listed[p] > len(topics) {
+			l.seen, l.missingSince, l.repairs = true, time.Time{}, 0
+			continue
+		}
+		if !l.seen && now.Sub(l.connectedSince) < t.trackAfter {
 			continue
 		}
 		missing++
 		if l.missingSince.IsZero() {
 			l.missingSince = now
 		}
-		if now.Sub(l.missingSince) < a.linkTiming.grace {
+		if now.Sub(l.missingSince) < t.grace {
 			continue
 		}
-		if !l.lastRepair.IsZero() && now.Sub(l.lastRepair) < a.linkTiming.cooldown {
+		if !l.lastRepair.IsZero() && now.Sub(l.lastRepair) < cooldownAfter(t, l.repairs) {
 			continue
 		}
-		l.lastRepair = now
-		l.missingSince = time.Time{}
+		l.lastRepair, l.missingSince = now, time.Time{}
+		l.repairs++
 		repair = append(repair, p)
 	}
 	metrics.SetP2PPeersMissingTopics(missing)
 	return repair
 }
 
-// repairLink replaces the connections to p. It dials p itself, as the boot API
-// the reconnect worker needs may be down; the worker covers a failed dial.
+// cooldownAfter is the wait after n repairs that didn't bring the peer back:
+// a peer that stays missing (e.g. it runs other feeds) is not cut every minute.
+func cooldownAfter(t linkTiming, n int) time.Duration {
+	d := t.cooldown
+	for i := 1; i < n && d < t.maxCooldown; i++ {
+		d *= 2
+	}
+	return min(d, t.maxCooldown)
+}
+
+// repairLink replaces the connections to p. One side dials, as with any
+// reconnect (mayDial): dialing from both leaves two connections. It dials p
+// directly, as the boot API the reconnect worker needs may be down; the worker
+// covers a failed dial.
 func (a *App) repairLink(ctx context.Context, p peer.ID) {
-	log.Warn().Str("Player", "Libp2pHelper").Str("peer", p.String()).Msg("connected peer missing from topics, reconnecting")
+	log.Warn().Str("Player", "Libp2pHelper").Str("peer", p.String()).Int("conns", len(a.Host.Network().ConnsToPeer(p))).Msg("connected peer missing from topics, reconnecting")
 	metrics.RecordP2PLinkRepair()
 	if a.onRepair != nil {
 		a.onRepair(p)
@@ -131,7 +176,11 @@ func (a *App) repairLink(ctx context.Context, p peer.ID) {
 		log.Warn().Err(err).Str("Player", "Libp2pHelper").Str("peer", p.String()).Msg("failed to close peer")
 	}
 	// let both sides process the disconnect before the new connection
-	if !sleepCtx(ctx, a.linkTiming.redial) {
+	wait := a.linkTiming.redial
+	if a.Host.ID() > p {
+		wait = max(wait, a.yieldDelay)
+	}
+	if !sleepCtx(ctx, wait) || a.hasConn(p) {
 		return
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

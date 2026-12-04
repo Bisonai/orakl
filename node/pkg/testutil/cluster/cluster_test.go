@@ -368,6 +368,39 @@ func TestOneWayLinkRepaired(t *testing.T) {
 		return len(leader.Pubsub().ListPeers(topic)) == 0
 	}, 5*time.Second, 5*time.Millisecond)
 
-	c.WaitMesh(30 * time.Second)
+	// repaired after the link watcher's grace (30 s) and a redial
+	c.WaitMesh(60 * time.Second)
+	waitStable(c)
+	requireSingleConns(t, c)
+}
+
+// requireSingleConns checks each pair of running nodes ends with one
+// connection: closing a spare one can cut pubsub one way (#3091).
+func requireSingleConns(t *testing.T, c *cluster.Cluster) {
+	t.Helper()
+	nodes := c.Running()
+	require.Eventually(t, func() bool {
+		for _, a := range nodes {
+			for _, b := range nodes {
+				if a != b && len(a.Host().Network().ConnsToPeer(b.ID())) != 1 {
+					return false
+				}
+			}
+		}
+		return true
+	}, 10*time.Second, 50*time.Millisecond, "connections:\n%s", c.Describe())
+}
+
+// TestReconnectLeavesOneConnection: after a dropped connection both nodes
+// reconnect, but only one dials, so no spare connection is left.
+func TestReconnectLeavesOneConnection(t *testing.T) {
+	c := cluster.Start(t, cluster.Options{Nodes: 2, BootAPI: true})
+	c.WaitMesh(settleTimeout)
+	requireSingleConns(t, c)
+	for i := 0; i < 3; i++ {
+		require.NoError(t, c.Node(i%2).Host().Network().ClosePeer(c.Node(1-i%2).ID()))
+		c.WaitMesh(30 * time.Second)
+		requireSingleConns(t, c)
+	}
 	waitStable(c)
 }
