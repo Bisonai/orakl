@@ -9,6 +9,7 @@ import (
 	"bisonai.com/orakl/node/pkg/bus"
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
 	"bisonai.com/orakl/node/pkg/libp2p/setup"
+	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
@@ -56,7 +57,12 @@ type App struct {
 	newPeer bool // a not-yet-pending peer was queued since the worker last looked
 	wake    chan struct{}
 
-	// set by CloseHost; stopEvents ends the event loop and reconnect worker
+	// one-way link repair (WatchLinks); off when pubsub is nil
+	pubsub     *pubsub.PubSub
+	linkTiming linkTiming
+	onRepair   func(peer.ID) // tests
+
+	// set by CloseHost; stopEvents ends the event loop, reconnect worker and link watcher
 	hostClosed bool
 	stopEvents context.CancelFunc
 }
@@ -70,6 +76,7 @@ func New(bus *bus.MessageBus, h host.Host) *App {
 		minSyncInterval: defaultMinSyncInterval,
 		pending:         make(map[peer.ID]pendingPeer),
 		wake:            make(chan struct{}, 1),
+		linkTiming:      defaultLinkTiming,
 	}
 }
 
@@ -98,6 +105,9 @@ func (a *App) Run(ctx context.Context) error {
 	}
 
 	a.subscribeLibp2pEvent(eventsCtx, sub)
+	if a.pubsub != nil {
+		go a.linkWatcher(eventsCtx)
+	}
 	return nil
 }
 

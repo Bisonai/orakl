@@ -156,6 +156,7 @@ func main() {
 	// cancelled on shutdown: every aggregator stops and resigns
 	aggregatorCtx, stopAggregators := context.WithCancel(ctx)
 	helperApp := helper.New(mb, host)
+	helperApp.WatchLinks(ps)
 	go handOverOnSignal(shutdownSteps{
 		stopAggregators: stopAggregators,
 		// stops the reconnect worker first: a closed host can't reconnect

@@ -2,12 +2,14 @@ package cluster_test
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"bisonai.com/orakl/node/pkg/aggregator"
 	"bisonai.com/orakl/node/pkg/raft"
 	"bisonai.com/orakl/node/pkg/testutil/cluster"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -339,4 +341,33 @@ func TestStartupDialFailureRecovers(t *testing.T) {
 	c.Node(1).FailDials(false)
 	c.WaitMesh(60 * time.Second) // within the reconnect backoff
 	c.WaitSingleLeader(10 * time.Second)
+}
+
+// TestOneWayLinkRepaired: the follower resets the leader's pubsub streams while
+// the connection stays up. The leader then sends the follower nothing, so both
+// lead every feed (#3091) until the leader's link watcher reconnects.
+func TestOneWayLinkRepaired(t *testing.T) {
+	c := cluster.Start(t, cluster.Options{Nodes: 2, BootAPI: true})
+	c.WaitMesh(settleTimeout)
+	leaders := waitStable(c)
+
+	leader := leaders[c.Feeds()[0]]
+	follower := c.Node(1 - leader.Index())
+	reset := 0
+	for _, conn := range follower.Host().Network().ConnsToPeer(leader.ID()) {
+		for _, s := range conn.GetStreams() {
+			if s.Stat().Direction == network.DirInbound && strings.Contains(string(s.Protocol()), "meshsub") {
+				require.NoError(t, s.Reset())
+				reset++
+			}
+		}
+	}
+	require.Positive(t, reset)
+	topic := leader.Pubsub().GetTopics()[0]
+	require.Eventually(t, func() bool {
+		return len(leader.Pubsub().ListPeers(topic)) == 0
+	}, 5*time.Second, 5*time.Millisecond)
+
+	c.WaitMesh(30 * time.Second)
+	waitStable(c)
 }
