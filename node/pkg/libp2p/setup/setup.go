@@ -25,8 +25,6 @@ func ConnectThroughBootApi(ctx context.Context, h host.Host) error {
 	return err
 }
 
-// SyncThroughBootApi registers h with the boot API, dials the peers it returns
-// and returns their IDs (the peers reachable through the boot API).
 // SyncOption changes SyncThroughBootApi.
 type SyncOption func(*syncConfig)
 
@@ -40,6 +38,8 @@ func WithDialFilter(mayDial func(peer.ID) bool) SyncOption {
 	return func(c *syncConfig) { c.mayDial = mayDial }
 }
 
+// SyncThroughBootApi registers h with the boot API, dials the peers it returns
+// and returns their IDs (the peers reachable through the boot API).
 func SyncThroughBootApi(ctx context.Context, h host.Host, opts ...SyncOption) ([]peer.ID, error) {
 	var cfg syncConfig
 	for _, opt := range opts {

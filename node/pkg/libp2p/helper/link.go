@@ -18,6 +18,7 @@ type linkTiming struct {
 	trackAfter  time.Duration // a peer never seen in our topics is tracked once connected this long
 	cooldown    time.Duration // between repairs of one peer; doubles per repair that didn't help
 	maxCooldown time.Duration
+	maxRepairs  int           // repairs that didn't help before giving up on a peer until it is listed again
 	redial      time.Duration // wait between closing a peer and dialing it again
 }
 
@@ -27,6 +28,7 @@ var defaultLinkTiming = linkTiming{
 	trackAfter:  2 * time.Minute,
 	cooldown:    time.Minute,
 	maxCooldown: 30 * time.Minute,
+	maxRepairs:  5,
 	redial:      time.Second,
 }
 
@@ -58,7 +60,7 @@ func (a *App) linkWatcher(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		for _, p := range a.checkLinks(links, time.Now()) {
+		for _, p := range a.checkLinks(links, time.Now(), func() bool { return a.bootReachable(ctx) }) {
 			a.repairLink(ctx, p)
 			if ctx.Err() != nil {
 				return
@@ -82,16 +84,35 @@ func (a *App) isOracle(p peer.ID) bool {
 	return false
 }
 
-// checkLinks updates links and returns the peers to repair. A connected oracle
+// bootReachable reports whether a boot API sync works now. A repair closes the
+// connection; without the boot API only a direct dial, from one side, can
+// bring it back, so a one-way link is better than none. The sync is the one
+// the reconnect worker runs: it dials no connected peer.
+func (a *App) bootReachable(ctx context.Context) bool {
+	if _, err := a.reconnect(ctx, a.Host); err != nil {
+		log.Warn().Err(err).Str("Player", "Libp2pHelper").Msg("boot API unreachable, link repair postponed")
+		return false
+	}
+	return true
+}
+
+// checkLinks updates links and returns the peers to repair; canRepair is
+// asked once before the first repair of a check. A connected oracle
 // peer is checked once it was listed in most of our topics, or once connected
 // for trackAfter, so one still starting up is left alone. Most, not all:
 // node configs can differ, and a peer that joins one topic announces only that
 // one.
-func (a *App) checkLinks(links map[peer.ID]*linkState, now time.Time) []peer.ID {
+func (a *App) checkLinks(links map[peer.ID]*linkState, now time.Time, canRepair func() bool) []peer.ID {
 	t := a.linkTiming
 	dup := 0
 	for _, p := range a.Host.Network().Peers() {
-		if len(a.Host.Network().ConnsToPeer(p)) > 1 {
+		direct := 0
+		for _, c := range a.Host.Network().ConnsToPeer(p) {
+			if !c.Stat().Limited {
+				direct++
+			}
+		}
+		if direct > 1 {
 			dup++
 		}
 		if _, ok := links[p]; !ok && a.hasConn(p) && a.isOracle(p) {
@@ -110,6 +131,7 @@ func (a *App) checkLinks(links map[peer.ID]*linkState, now time.Time) []peer.ID 
 
 	var repair []peer.ID
 	missing := 0
+	repairOK := -1 // canRepair not asked yet
 	for p, l := range links {
 		if !a.hasConn(p) { // the reconnect worker's job
 			l.connectedSince, l.missingSince = time.Time{}, time.Time{}
@@ -140,11 +162,26 @@ func (a *App) checkLinks(links map[peer.ID]*linkState, now time.Time) []peer.ID 
 		if now.Sub(l.missingSince) < t.grace {
 			continue
 		}
+		if l.repairs >= t.maxRepairs {
+			continue // logged at the last repair
+		}
 		if !l.lastRepair.IsZero() && now.Sub(l.lastRepair) < cooldownAfter(t, l.repairs) {
 			continue
 		}
+		if repairOK < 0 {
+			repairOK = 0
+			if canRepair == nil || canRepair() {
+				repairOK = 1
+			}
+		}
+		if repairOK == 0 {
+			continue // keeps missingSince: retried at the next check
+		}
 		l.lastRepair, l.missingSince = now, time.Time{}
 		l.repairs++
+		if l.repairs == t.maxRepairs {
+			log.Warn().Str("Player", "Libp2pHelper").Str("peer", p.String()).Int("repairs", l.repairs).Msg("last link repair for peer until it is back in our topics")
+		}
 		repair = append(repair, p)
 	}
 	metrics.SetP2PPeersMissingTopics(missing)
@@ -162,7 +199,7 @@ func cooldownAfter(t linkTiming, n int) time.Duration {
 }
 
 // repairLink replaces the connections to p. One side dials, as with any
-// reconnect (mayDial): dialing from both leaves two connections. It dials p
+// reconnect (dialsFirst): dialing from both leaves two connections. It dials p
 // directly, as the boot API the reconnect worker needs may be down; the worker
 // covers a failed dial.
 func (a *App) repairLink(ctx context.Context, p peer.ID) {
@@ -177,7 +214,7 @@ func (a *App) repairLink(ctx context.Context, p peer.ID) {
 	}
 	// let both sides process the disconnect before the new connection
 	wait := a.linkTiming.redial
-	if a.Host.ID() > p {
+	if !a.dialsFirst(p) {
 		wait = max(wait, a.yieldDelay)
 	}
 	if !sleepCtx(ctx, wait) || a.hasConn(p) {

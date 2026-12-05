@@ -76,7 +76,7 @@ func watchedPair(t *testing.T, timing linkTiming, join func(a, b *linkNode)) (a,
 	return a, b, repairs
 }
 
-var fastTiming = linkTiming{interval: 20 * time.Millisecond, grace: 300 * time.Millisecond, trackAfter: 5 * time.Second, cooldown: 2 * time.Second, maxCooldown: 8 * time.Second, redial: 200 * time.Millisecond}
+var fastTiming = linkTiming{interval: 20 * time.Millisecond, grace: 300 * time.Millisecond, trackAfter: 5 * time.Second, cooldown: 2 * time.Second, maxCooldown: 8 * time.Second, maxRepairs: 5, redial: 200 * time.Millisecond}
 
 // resetStreams resets the pubsub streams from a to b, the connection stays up.
 func resetStreams(t *testing.T, a, b *linkNode) {
@@ -169,20 +169,23 @@ func TestLinkNotRepairedOnPartialLeaveOrShortGap(t *testing.T) {
 
 // checker returns an app for driving checkLinks of a by hand at fake times.
 func checker(a *linkNode) (at func(time.Duration) int, links map[peer.ID]*linkState) {
-	app := newChecker(a)
+	return checkerWith(newChecker(a), nil)
+}
+
+func checkerWith(app *App, canRepair func() bool) (at func(time.Duration) int, links map[peer.ID]*linkState) {
 	links = map[peer.ID]*linkState{}
 	now := time.Now()
-	return func(d time.Duration) int { return len(app.checkLinks(links, now.Add(d))) }, links
+	return func(d time.Duration) int { return len(app.checkLinks(links, now.Add(d), canRepair)) }, links
 }
 
 func newChecker(a *linkNode) *App {
 	app := New(bus.New(10), a.h)
 	app.WatchLinks(a.ps)
-	app.linkTiming = linkTiming{grace: 10 * time.Second, trackAfter: 2 * time.Minute, cooldown: time.Minute, maxCooldown: 4 * time.Minute}
+	app.linkTiming = linkTiming{grace: 10 * time.Second, trackAfter: 2 * time.Minute, cooldown: time.Minute, maxCooldown: 4 * time.Minute, maxRepairs: 10}
 	return app
 }
 
-var idle = linkTiming{interval: time.Hour, grace: time.Hour, trackAfter: time.Hour, cooldown: time.Hour, maxCooldown: time.Hour}
+var idle = linkTiming{interval: time.Hour, grace: time.Hour, trackAfter: time.Hour, cooldown: time.Hour, maxCooldown: time.Hour, maxRepairs: 1}
 
 func TestLinkRepairCooldown(t *testing.T) {
 	a, b, _ := watchedPair(t, idle, func(a, b *linkNode) { a.join(t); b.join(t) })
@@ -239,6 +242,66 @@ func TestUnseenPeerTrackedAfterConnectedLong(t *testing.T) {
 	require.Zero(t, at(121*time.Second))
 	require.Equal(t, 1, at(131*time.Second), "connected 2 min, never in our topics")
 	require.NotContains(t, links, boot.ID(), "non-oracle peers are not tracked")
+}
+
+func TestLinkRepairStopsAfterMaxRepairs(t *testing.T) {
+	a, b, _ := watchedPair(t, idle, func(a, b *linkNode) { a.join(t); b.join(t) })
+	waitListed(t, a, b)
+	app := newChecker(a)
+	app.linkTiming.maxRepairs = 2
+	at, links := checkerWith(app, nil)
+
+	require.Zero(t, at(0))
+	resetStreams(t, a, b)
+	require.Eventually(t, func() bool { return a.lists(b.h.ID()) == 0 }, 2*time.Second, time.Millisecond)
+	require.Zero(t, at(time.Second))
+	require.Equal(t, 1, at(11*time.Second))
+	require.Zero(t, at(12*time.Second))
+	require.Equal(t, 1, at(72*time.Second))
+	require.Zero(t, at(73*time.Second))
+	require.Zero(t, at(time.Hour), "gave up on the peer")
+	require.Zero(t, at(2*time.Hour))
+	require.Equal(t, 2, links[b.h.ID()].repairs)
+}
+
+func TestLinkRepairPostponedWhileBootAPIDown(t *testing.T) {
+	a, b, _ := watchedPair(t, idle, func(a, b *linkNode) { a.join(t); b.join(t) })
+	waitListed(t, a, b)
+	bootUp := false
+	asked := 0
+	at, links := checkerWith(newChecker(a), func() bool { asked++; return bootUp })
+
+	require.Zero(t, at(0))
+	resetStreams(t, a, b)
+	require.Eventually(t, func() bool { return a.lists(b.h.ID()) == 0 }, 2*time.Second, time.Millisecond)
+	require.Zero(t, at(time.Second))
+	require.Zero(t, asked, "not asked within the grace")
+	require.Zero(t, at(11*time.Second), "boot API down: a one-way link beats none")
+	require.Zero(t, at(20*time.Second))
+	require.Equal(t, 2, asked)
+	require.Zero(t, links[b.h.ID()].repairs)
+	bootUp = true
+	require.Equal(t, 1, at(21*time.Second))
+}
+
+func TestDialsFirstFollowsLastDialer(t *testing.T) {
+	h1, h2 := newHost(t), newHost(t)
+	lo, hi := h1, h2
+	if hi.ID() < lo.ID() {
+		lo, hi = hi, lo
+	}
+	appLo, appHi := New(bus.New(10), lo), New(bus.New(10), hi)
+	require.True(t, appLo.dialsFirst(hi.ID()), "no history: lower ID")
+	require.False(t, appHi.dialsFirst(lo.ID()))
+
+	// the higher ID opens the connection (e.g. it started later), so it
+	// dials first from then on, also after the connection closes
+	require.NoError(t, dial(context.Background(), hi, lo))
+	require.Eventually(t, func() bool { return appHi.dialsFirst(lo.ID()) && !appLo.dialsFirst(hi.ID()) }, 2*time.Second, 5*time.Millisecond)
+	require.NoError(t, hi.Network().ClosePeer(lo.ID()))
+	require.Eventually(t, func() bool { return len(lo.Network().ConnsToPeer(hi.ID())) == 0 }, 2*time.Second, 5*time.Millisecond)
+	require.True(t, appHi.dialsFirst(lo.ID()))
+	require.False(t, appLo.dialsFirst(hi.ID()))
 }
 
 func TestMayDialLowerIDFirst(t *testing.T) {
