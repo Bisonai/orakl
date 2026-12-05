@@ -51,6 +51,21 @@ var (
 	}, []string{metricnames.KindLabel})
 )
 
+var (
+	p2pLinkRepairs = promauto.NewCounter(prometheus.CounterOpts{
+		Name: metricnames.P2PLinkRepairs,
+		Help: "Connections to a peer replaced because the connected peer was missing from this node's topics",
+	})
+	p2pPeersMissingTopics = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: metricnames.P2PPeersMissing,
+		Help: "Connected oracle peers now missing from most of this node's topics",
+	})
+	p2pPeersDuplicateConns = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: metricnames.P2PPeersDuplicate,
+		Help: "Peers with more than one connection to this node",
+	})
+)
+
 // Kinds of items inside a dropped outbound pubsub RPC.
 const (
 	P2PDroppedKindPublish      = "publish"
@@ -84,6 +99,15 @@ func RecordP2PDroppedRPC(publish, subscriptions, control int) {
 		p2pDroppedMessages.WithLabelValues(P2PDroppedKindControl).Add(float64(control))
 	}
 }
+
+// RecordP2PLinkRepair counts one peer reconnected to repair a one-way link.
+func RecordP2PLinkRepair() { p2pLinkRepairs.Inc() }
+
+// SetP2PPeersMissingTopics sets how many connected peers are missing from topics.
+func SetP2PPeersMissingTopics(n int) { p2pPeersMissingTopics.Set(float64(n)) }
+
+// SetP2PPeersDuplicateConns sets how many peers have more than one connection.
+func SetP2PPeersDuplicateConns(n int) { p2pPeersDuplicateConns.Set(float64(n)) }
 
 // RecordP2PPeerConnect counts one peer going from no connection to connected.
 func RecordP2PPeerConnect(peerType string) {
