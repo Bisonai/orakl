@@ -22,6 +22,10 @@ const (
 	// MidMaxSpreadRatio is the widest (ask-bid)/mid at which a book mid is
 	// used (priceSource "mid"); wider books fall back to the last trade.
 	MidMaxSpreadRatio = 0.02
+	// MidHollowDropMinSources is the fewest feeds that must remain for
+	// hollow-book feeds to be dropped (priceSource "mid"); below it they all
+	// keep their last trade, e.g. 1-tick books of coarse-tick KRW pairs.
+	MidHollowDropMinSources = 2
 	// MidBookMaxAge is how long an unchanged book still gives a usable mid.
 	MidBookMaxAge = 5 * time.Minute
 	// PriceSourceMid selects book mid prices in Config.PriceSource.
