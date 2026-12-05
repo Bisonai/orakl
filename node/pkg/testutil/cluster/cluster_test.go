@@ -1,6 +1,7 @@
 package cluster_test
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -394,13 +395,46 @@ func requireSingleConns(t *testing.T, c *cluster.Cluster) {
 // TestReconnectLeavesOneConnection: after a dropped connection both nodes
 // reconnect, but only one dials, so no spare connection is left.
 func TestReconnectLeavesOneConnection(t *testing.T) {
-	c := cluster.Start(t, cluster.Options{Nodes: 2, BootAPI: true})
-	c.WaitMesh(settleTimeout)
-	requireSingleConns(t, c)
-	for i := 0; i < 3; i++ {
-		require.NoError(t, c.Node(i%2).Host().Network().ClosePeer(c.Node(1-i%2).ID()))
-		c.WaitMesh(30 * time.Second)
-		requireSingleConns(t, c)
+	for _, nodes := range []int{2, 3} {
+		t.Run(fmt.Sprintf("%d nodes", nodes), func(t *testing.T) {
+			c := cluster.Start(t, cluster.Options{Nodes: nodes, BootAPI: true})
+			c.WaitMesh(settleTimeout)
+			requireSingleConns(t, c)
+			for i := 0; i < 3; i++ { // each pair, from either side
+				x, y := i%nodes, (i+1)%nodes
+				require.NoError(t, c.Node(x).Host().Network().ClosePeer(c.Node(y).ID()))
+				c.WaitMesh(30 * time.Second)
+				requireSingleConns(t, c)
+			}
+			c.Node(0).Restart() // new peer ID, dials the others at startup
+			c.WaitMesh(30 * time.Second)
+			requireSingleConns(t, c)
+			require.NoError(t, c.Node(1).Host().Network().ClosePeer(c.Node(0).ID()))
+			c.WaitMesh(30 * time.Second)
+			requireSingleConns(t, c)
+			waitStable(c)
+		})
 	}
-	waitStable(c)
+}
+
+// TestReconnectWhenOnlyOneSideCanDial: node 0 can't dial out (e.g. behind
+// NAT), node 1 reached it at startup. After a drop node 1 dials at once
+// whatever the peer IDs, so no leader changes; waiting would outlast the raft
+// peer-leave grace (~0.6 s) and move every feed.
+func TestReconnectWhenOnlyOneSideCanDial(t *testing.T) {
+	c := cluster.Start(t, cluster.Options{Nodes: 2, BootAPI: true, Feeds: []string{"a", "b", "c", "d", "e", "f"}})
+	c.WaitMesh(settleTimeout)
+	c.Node(0).FailDials(true)
+	before := waitStable(c)
+	for i := 0; i < 2; i++ { // closed from either side
+		start := time.Now()
+		require.NoError(t, c.Node(i).Host().Network().ClosePeer(c.Node(1-i).ID()))
+		c.WaitMesh(5 * time.Second)
+		require.Less(t, time.Since(start), time.Second, "reconnect")
+		requireSingleConns(t, c)
+		time.Sleep(2 * time.Second)
+		for feed, n := range c.Leaders() {
+			assert.Same(t, before[feed], n, "%s changed leader", feed)
+		}
+	}
 }

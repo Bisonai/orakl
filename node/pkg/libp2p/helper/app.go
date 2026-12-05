@@ -35,9 +35,10 @@ const (
 	// dropped; tolerates a stale or racy boot list (sync reads before insert,
 	// RefreshJob deletes)
 	unlistedSyncsToDrop = 3
-	// after a disconnect the node with the higher peer ID waits this long and
-	// dials only if the other node hasn't: both dialing at once leaves two
-	// connections, and closing one of them later can cut pubsub one way (#3091)
+	// after a disconnect the node that doesn't dial first (dialsFirst) waits
+	// this long and dials only if the other node hasn't: both dialing at once
+	// leaves two connections, and closing one of them later can cut pubsub
+	// one way (#3091)
 	defaultYieldDelay = 3 * time.Second
 )
 
@@ -60,7 +61,10 @@ type App struct {
 	mu      sync.Mutex
 	pending map[peer.ID]pendingPeer
 	lostAt  map[peer.ID]time.Time // last disconnect per peer, for mayDial
-	newPeer bool                  // a not-yet-pending peer was queued since the worker last looked
+	// direction of the live direct connections per peer, kept after they
+	// close: who dials first on the next reconnect (dialsFirst)
+	connDir map[peer.ID]network.Direction
+	newPeer bool // a not-yet-pending peer was queued since the worker last looked
 	wake    chan struct{}
 
 	// one-way link repair (WatchLinks); off when pubsub is nil
@@ -82,21 +86,71 @@ func New(bus *bus.MessageBus, h host.Host) *App {
 		yieldDelay:      defaultYieldDelay,
 		pending:         make(map[peer.ID]pendingPeer),
 		lostAt:          make(map[peer.ID]time.Time),
+		connDir:         make(map[peer.ID]network.Direction),
 		wake:            make(chan struct{}, 1),
 		linkTiming:      defaultLinkTiming,
 	}
 	a.reconnect = func(ctx context.Context, h host.Host) ([]peer.ID, error) {
 		return setup.SyncThroughBootApi(ctx, h, setup.WithDialFilter(a.mayDial))
 	}
+	if h != nil {
+		h.Network().Notify(&network.NotifyBundle{
+			ConnectedF:    func(_ network.Network, c network.Conn) { a.noteConns(c.RemotePeer()) },
+			DisconnectedF: func(_ network.Network, c network.Conn) { a.noteConns(c.RemotePeer()) },
+		})
+	}
 	return a
 }
 
-// mayDial reports whether this node dials p now. The node with the lower peer
-// ID dials at once; the other one only yieldDelay after it lost p, so both
-// sides agree on who dials and a reconnect leaves one connection. A peer
-// never lost (e.g. a dial that failed at startup) is dialed at once.
+// noteConns records the direction of the live direct connections to p:
+// outbound, inbound, or unknown when both exist. With none left it keeps the
+// last value, for the next reconnect.
+func (a *App) noteConns(p peer.ID) {
+	dir, found := network.DirUnknown, false
+	for _, c := range a.Host.Network().ConnsToPeer(p) {
+		if c.Stat().Limited {
+			continue
+		}
+		switch d := c.Stat().Direction; {
+		case !found:
+			dir, found = d, true
+		case d != dir:
+			dir = network.DirUnknown
+		}
+	}
+	if !found {
+		return
+	}
+	a.mu.Lock()
+	a.connDir[p] = dir
+	a.mu.Unlock()
+}
+
+// dialsFirst reports whether this node, not p, dials first after they lose
+// each other. Both sides decide alike without talking: the side that opened
+// the last connection, which is known to reach the other, dials again (a new
+// node dials the running ones at startup). Without one such connection
+// (no history, or connections both ways) the lower peer ID dials. Decided per
+// pair, so it holds for any number of nodes.
+func (a *App) dialsFirst(p peer.ID) bool {
+	a.mu.Lock()
+	dir := a.connDir[p]
+	a.mu.Unlock()
+	switch dir {
+	case network.DirOutbound:
+		return true
+	case network.DirInbound:
+		return false
+	}
+	return a.Host.ID() < p
+}
+
+// mayDial reports whether this node dials p now: at once if it dials first,
+// otherwise only yieldDelay after it lost p, if the other node hasn't dialed
+// by then (e.g. it can no longer reach us). A peer never lost (e.g. a dial
+// that failed at startup) is dialed at once.
 func (a *App) mayDial(p peer.ID) bool {
-	if a.Host.ID() < p {
+	if a.dialsFirst(p) {
 		return true
 	}
 	a.mu.Lock()
@@ -411,6 +465,7 @@ func (a *App) prunePending(known []peer.ID, syncOK bool) (remaining, seeded int)
 		} else if pp.misses+1 >= unlistedSyncsToDrop {
 			delete(a.pending, p)
 			delete(a.lostAt, p)
+			delete(a.connDir, p)
 		} else {
 			pp.misses++
 			a.pending[p] = pp
