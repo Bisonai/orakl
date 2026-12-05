@@ -327,6 +327,15 @@ func (c *LocalAggregator) collect(ctx context.Context) ([]*FeedData, error) {
 // don't stream one; stale book; one-sided or crossed book; spread above
 // MidMaxSpreadRatio) keep their last trade and its freshness check.
 //
+// A feed whose book is fresh but hollow (one side empty or spread above
+// MidMaxSpreadRatio) is dropped instead when another feed of the config has a
+// usable mid: trades against an empty book print at arbitrary prices, and
+// their 24h volume would still weight them in the VWAP. With no usable mid in
+// the config it keeps its last trade, so thin pairs whose books are all wide
+// keep updating. Hollow-book feeds are also all kept (last trade) when
+// dropping them would leave fewer than MidHollowDropMinSources feeds, e.g.
+// coarse-tick KRW pairs whose 1-tick books exceed MidMaxSpreadRatio.
+//
 // Book-only feeds (no trade yet, see FeedData.BookOnly) have no last trade
 // to fall back on: they are used only through a usable mid and are dropped
 // otherwise, and always for other configs.
@@ -336,14 +345,29 @@ func (c *LocalAggregator) collect(ctx context.Context) ([]*FeedData, error) {
 func (c *LocalAggregator) selectMidPrices(feeds []*FeedData) []*FeedData {
 	useMid := c.Config.PriceSource == PriceSourceMid
 	now := time.Now()
-	out := make([]*FeedData, 0, len(feeds))
-	for _, fd := range feeds {
-		mid, ok := 0.0, false
-		if useMid {
-			mid, ok = midPrice(fd, now)
+	mids := make([]float64, len(feeds))
+	usable := make([]bool, len(feeds))
+	hollow := make([]bool, len(feeds))
+	anyUsable := false
+	remaining := 0 // feeds emitted if all hollow-book feeds are dropped
+	if useMid {
+		for i, fd := range feeds {
+			mids[i], usable[i] = midPrice(fd, now)
+			anyUsable = anyUsable || usable[i]
+			if !usable[i] {
+				hollow[i] = hollowBook(fd, now)
+			}
+			if usable[i] || (!fd.BookOnly && !hollow[i]) {
+				remaining++
+			}
 		}
+	}
+	dropHollow := anyUsable && remaining >= MidHollowDropMinSources
+	out := make([]*FeedData, 0, len(feeds))
+	for i, fd := range feeds {
+		mid, ok := mids[i], usable[i]
 		if !ok {
-			if !fd.BookOnly {
+			if !fd.BookOnly && !(dropHollow && hollow[i]) {
 				out = append(out, fd)
 			}
 			continue
@@ -372,6 +396,25 @@ func midPrice(fd *FeedData, now time.Time) (float64, bool) {
 		return 0, false
 	}
 	return mid, true
+}
+
+// hollowBook reports whether the feed has a fresh book that is one-sided or
+// wider than MidMaxSpreadRatio, i.e. live evidence that its market is empty.
+// A missing, stale or crossed book is not: it says nothing about the market.
+func hollowBook(fd *FeedData, now time.Time) bool {
+	if fd.BookTimestamp == nil || now.Sub(*fd.BookTimestamp) > MidBookMaxAge {
+		return false
+	}
+	if fd.Bid <= 0 && fd.Ask <= 0 {
+		return false
+	}
+	if fd.Bid <= 0 || fd.Ask <= 0 {
+		return true
+	}
+	if fd.Ask < fd.Bid {
+		return false
+	}
+	return (fd.Ask-fd.Bid)/((fd.Bid+fd.Ask)/2) > MidMaxSpreadRatio
 }
 
 // applyPerFeedMultipliers walks each FeedData against its source Feed

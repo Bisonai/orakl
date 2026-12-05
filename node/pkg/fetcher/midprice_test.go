@@ -153,3 +153,109 @@ func TestSelectMidPrices_BookOnlyIgnoredWithoutPriceSourceMid(t *testing.T) {
 	require.Len(t, out, 1, "book-only feed is absent until its first trade")
 	assert.Same(t, trade, out[0])
 }
+
+func feedIDs(feeds []*FeedData) []int32 {
+	ids := []int32{}
+	for _, fd := range feeds {
+		ids = append(ids, fd.FeedID)
+	}
+	return ids
+}
+
+// GNO-USDT 2026-12-05: huobi book 68.88/149.89 (74% spread), last trade
+// 110.91 with ~31% of the 24h volume, vs ~71.7 elsewhere.
+func TestSelectMidPrices_HollowBookDroppedWhenAnotherMidUsable(t *testing.T) {
+	la := newMidAggregator(PriceSourceMid)
+	good := bookFeed(1, 71.7, 71.64, 71.88, 0, time.Second)
+	hollow := bookFeed(2, 110.91, 68.88, 149.89, 0, time.Second)
+	oneSided := bookFeed(3, 110.91, 0, 149.89, 0, time.Second)
+	good2 := bookFeed(4, 71.8, 71.7, 71.9, 0, time.Second)
+
+	out := la.selectMidPrices([]*FeedData{good, hollow, oneSided, good2})
+
+	assert.Equal(t, []int32{1, 4}, feedIDs(out))
+	assert.InDelta(t, 71.76, out[0].Value, 1e-9)
+	assert.InDelta(t, 71.8, out[1].Value, 1e-9)
+}
+
+func TestSelectMidPrices_HollowBookDroppedWithTwoUsableMids(t *testing.T) {
+	la := newMidAggregator(PriceSourceMid)
+	feeds := []*FeedData{
+		bookFeed(1, 100, 99.9, 100.1, 0, time.Second),
+		bookFeed(2, 100, 99.8, 100.2, 0, time.Second),
+		bookFeed(3, 130, 98, 101, 0, time.Second), // 3% spread
+	}
+	assert.Equal(t, []int32{1, 2}, feedIDs(la.selectMidPrices(feeds)))
+}
+
+func TestSelectMidPrices_HollowBookDroppedWithUsableMidAndFallback(t *testing.T) {
+	la := newMidAggregator(PriceSourceMid)
+	feeds := []*FeedData{
+		bookFeed(1, 100, 99.9, 100.1, 0, time.Second),
+		{FeedID: 2, Value: 100.2, Volume: 1, Timestamp: timePtr(time.Now())}, // no book
+		bookFeed(3, 130, 98, 101, 0, time.Second),                            // 3% spread
+	}
+	assert.Equal(t, []int32{1, 2}, feedIDs(la.selectMidPrices(feeds)))
+}
+
+// Coarse-tick KRW pairs (PEPE/SHIB/GRND-KRW): 1-tick books on most venues
+// exceed MidMaxSpreadRatio, so dropping them would leave one source.
+func TestSelectMidPrices_HollowBooksKeptBelowMinSources(t *testing.T) {
+	la := newMidAggregator(PriceSourceMid)
+	good := bookFeed(1, 100, 99.9, 100.1, 0, time.Second)
+	hollow := []*FeedData{
+		bookFeed(2, 100, 98, 101, 0, time.Second), // 3% spread
+		bookFeed(3, 100, 97, 103, 0, time.Second), // 6% spread
+		bookFeed(4, 100, 0, 101, 0, time.Second),  // one-sided
+	}
+
+	out := la.selectMidPrices(append([]*FeedData{good}, hollow...))
+
+	require.Equal(t, []int32{1, 2, 3, 4}, feedIDs(out))
+	assert.True(t, out[0].FromBook)
+	for i, fd := range hollow {
+		assert.Same(t, fd, out[i+1], "last trade kept unchanged")
+	}
+
+	// 1 usable + 1 hollow: both kept
+	out = la.selectMidPrices([]*FeedData{good, hollow[0]})
+	require.Equal(t, []int32{1, 2}, feedIDs(out))
+	assert.Same(t, hollow[0], out[1])
+}
+
+func TestSelectMidPrices_HollowBookKeptWithoutUsableMid(t *testing.T) {
+	la := newMidAggregator(PriceSourceMid)
+	hollow := bookFeed(1, 100, 98, 101, 0, time.Second)
+	noBook := &FeedData{FeedID: 2, Value: 100.5, Volume: 1, Timestamp: timePtr(time.Now())}
+
+	out := la.selectMidPrices([]*FeedData{hollow, noBook})
+
+	assert.Equal(t, []int32{1, 2}, feedIDs(out), "all books wide: last trades kept")
+	assert.Same(t, hollow, out[0])
+}
+
+func TestSelectMidPrices_NonHollowFallbacksKeptNextToUsableMid(t *testing.T) {
+	la := newMidAggregator(PriceSourceMid)
+	feeds := []*FeedData{
+		bookFeed(1, 100, 99.9, 100.1, 0, time.Second),
+		{FeedID: 2, Value: 100.2, Volume: 1, Timestamp: timePtr(time.Now())}, // no book (DEX/FX/no stream)
+		bookFeed(3, 100.3, 99, 102, 0, 6*time.Minute),                        // stale book: stream stalled
+		bookFeed(4, 100.4, 101, 100, 0, time.Second),                         // crossed: glitch
+	}
+
+	out := la.selectMidPrices(feeds)
+
+	assert.Equal(t, []int32{1, 2, 3, 4}, feedIDs(out))
+	for _, fd := range out[1:] {
+		assert.False(t, fd.FromBook)
+	}
+}
+
+func TestSelectMidPrices_HollowBookKeptWithoutPriceSourceMid(t *testing.T) {
+	la := newMidAggregator("")
+	feeds := []*FeedData{
+		bookFeed(1, 71.7, 71.64, 71.88, 0, time.Second),
+		bookFeed(2, 110.91, 68.88, 149.89, 0, time.Second),
+	}
+	assert.Equal(t, []int32{1, 2}, feedIDs(la.selectMidPrices(feeds)))
+}
