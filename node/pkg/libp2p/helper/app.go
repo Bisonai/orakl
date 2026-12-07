@@ -9,6 +9,7 @@ import (
 	"bisonai.com/orakl/node/pkg/bus"
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
 	"bisonai.com/orakl/node/pkg/libp2p/setup"
+	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
@@ -34,6 +35,11 @@ const (
 	// dropped; tolerates a stale or racy boot list (sync reads before insert,
 	// RefreshJob deletes)
 	unlistedSyncsToDrop = 3
+	// after a disconnect the node that doesn't dial first (dialsFirst) waits
+	// this long and dials only if the other node hasn't: both dialing at once
+	// leaves two connections, and closing one of them later can cut pubsub
+	// one way (#3091)
+	defaultYieldDelay = 3 * time.Second
 )
 
 // pendingPeer is a peer the reconnect worker retries until it is connected.
@@ -50,27 +56,113 @@ type App struct {
 	reconnect       func(context.Context, host.Host) ([]peer.ID, error)
 	backoff         []time.Duration
 	minSyncInterval time.Duration
+	yieldDelay      time.Duration
 
 	mu      sync.Mutex
 	pending map[peer.ID]pendingPeer
+	lostAt  map[peer.ID]time.Time // last disconnect per peer, for mayDial
+	// direction of the live direct connections per peer, kept after they
+	// close: who dials first on the next reconnect (dialsFirst)
+	connDir map[peer.ID]network.Direction
 	newPeer bool // a not-yet-pending peer was queued since the worker last looked
 	wake    chan struct{}
 
-	// set by CloseHost; stopEvents ends the event loop and reconnect worker
+	// one-way link repair (WatchLinks); off when pubsub is nil
+	pubsub     *pubsub.PubSub
+	linkTiming linkTiming
+	bootCheck  func(context.Context, host.Host) error // boot API reachable, without dialing
+	onRepair   func(peer.ID)                          // tests
+
+	// set by CloseHost; stopEvents ends the event loop, reconnect worker and link watcher
 	hostClosed bool
 	stopEvents context.CancelFunc
 }
 
 func New(bus *bus.MessageBus, h host.Host) *App {
-	return &App{
+	a := &App{
 		Bus:             bus,
 		Host:            h,
-		reconnect:       setup.SyncThroughBootApi,
 		backoff:         defaultReconnectBackoff,
 		minSyncInterval: defaultMinSyncInterval,
+		yieldDelay:      defaultYieldDelay,
 		pending:         make(map[peer.ID]pendingPeer),
+		lostAt:          make(map[peer.ID]time.Time),
+		connDir:         make(map[peer.ID]network.Direction),
 		wake:            make(chan struct{}, 1),
+		linkTiming:      defaultLinkTiming,
 	}
+	a.reconnect = func(ctx context.Context, h host.Host) ([]peer.ID, error) {
+		return setup.SyncThroughBootApi(ctx, h, setup.WithDialFilter(a.mayDial))
+	}
+	a.bootCheck = func(ctx context.Context, h host.Host) error {
+		_, err := setup.SyncThroughBootApi(ctx, h, setup.WithDialFilter(func(peer.ID) bool { return false }))
+		return err
+	}
+	if h != nil {
+		h.Network().Notify(&network.NotifyBundle{
+			ConnectedF: func(_ network.Network, c network.Conn) { a.noteConn(c) },
+		})
+	}
+	return a
+}
+
+// noteConn records, when a direct connection opens, who opened it: its
+// direction, or unknown if a direct connection the other way exists too
+// (both dialed at once). Several connections one way (a dial racing several
+// addresses) still tell who dialed. Only opens count, which both sides see
+// alike; closes don't, as each side sees parallel closes in its own order.
+// Two benign windows remain: a connection opening while an opposite one is
+// still closing on one side only, and hole-punched connections, which both
+// ends may see as outbound. Both sides then dial (two connections, as before
+// this rule) or both wait (yieldDelay dials).
+func (a *App) noteConn(c network.Conn) {
+	if c.Stat().Limited {
+		return
+	}
+	p := c.RemotePeer()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	dir := c.Stat().Direction
+	for _, other := range a.Host.Network().ConnsToPeer(p) {
+		if other != c && !other.Stat().Limited && other.Stat().Direction != dir {
+			dir = network.DirUnknown
+			break
+		}
+	}
+	a.connDir[p] = dir
+}
+
+// dialsFirst reports whether this node, not p, dials first after they lose
+// each other. Both sides decide alike without talking: the side that opened
+// the last connection, which is known to reach the other, dials again (a new
+// node dials the running ones at startup). Without one such connection
+// (no history, or connections both ways) the lower peer ID dials. Decided per
+// pair, so it holds for any number of nodes.
+func (a *App) dialsFirst(p peer.ID) bool {
+	a.mu.Lock()
+	dir := a.connDir[p]
+	a.mu.Unlock()
+	switch dir {
+	case network.DirOutbound:
+		return true
+	case network.DirInbound:
+		return false
+	}
+	return a.Host.ID() < p
+}
+
+// mayDial reports whether this node dials p now: at once if it dials first,
+// otherwise only yieldDelay after it lost p, if the other node hasn't dialed
+// by then (e.g. it can no longer reach us). A peer never lost (e.g. a dial
+// that failed at startup) is dialed at once.
+func (a *App) mayDial(p peer.ID) bool {
+	if a.dialsFirst(p) {
+		return true
+	}
+	a.mu.Lock()
+	lost, ok := a.lostAt[p]
+	a.mu.Unlock()
+	return !ok || time.Since(lost) >= a.yieldDelay
 }
 
 func (a *App) Run(ctx context.Context) error {
@@ -98,6 +190,9 @@ func (a *App) Run(ctx context.Context) error {
 	}
 
 	a.subscribeLibp2pEvent(eventsCtx, sub)
+	if a.pubsub != nil {
+		go a.linkWatcher(eventsCtx)
+	}
 	return nil
 }
 
@@ -197,6 +292,7 @@ func (a *App) handleDisconnectEvent(e interface{}) {
 	log.Info().Str("Player", "Libp2pHelper").Str("peer", evt.Peer.String()).Msg("Disconnect event caught, triggering resync")
 
 	a.mu.Lock()
+	a.lostAt[evt.Peer] = time.Now()
 	// a seeded peer was seen connected since it was queued: it dropped again,
 	// so retry it now like a new peer
 	if pp, ok := a.pending[evt.Peer]; !ok || pp.seeded {
@@ -363,6 +459,7 @@ func (a *App) prunePending(known []peer.ID, syncOK bool) (remaining, seeded int)
 	for p, pp := range a.pending {
 		if a.hasConn(p) {
 			delete(a.pending, p)
+			delete(a.lostAt, p)
 			continue
 		}
 		if !syncOK {
@@ -373,6 +470,8 @@ func (a *App) prunePending(known []peer.ID, syncOK bool) (remaining, seeded int)
 			a.pending[p] = pp
 		} else if pp.misses+1 >= unlistedSyncsToDrop {
 			delete(a.pending, p)
+			delete(a.lostAt, p)
+			delete(a.connDir, p)
 		} else {
 			pp.misses++
 			a.pending[p] = pp

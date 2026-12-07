@@ -25,9 +25,26 @@ func ConnectThroughBootApi(ctx context.Context, h host.Host) error {
 	return err
 }
 
+// SyncOption changes SyncThroughBootApi.
+type SyncOption func(*syncConfig)
+
+type syncConfig struct {
+	mayDial func(peer.ID) bool
+}
+
+// WithDialFilter makes the sync dial only listed peers mayDial allows; the
+// others are still returned as known.
+func WithDialFilter(mayDial func(peer.ID) bool) SyncOption {
+	return func(c *syncConfig) { c.mayDial = mayDial }
+}
+
 // SyncThroughBootApi registers h with the boot API, dials the peers it returns
 // and returns their IDs (the peers reachable through the boot API).
-func SyncThroughBootApi(ctx context.Context, h host.Host) ([]peer.ID, error) {
+func SyncThroughBootApi(ctx context.Context, h host.Host, opts ...SyncOption) ([]peer.ID, error) {
+	var cfg syncConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
 	url, err := utils.ExtractConnectionUrl(h)
 	if err != nil {
 		return nil, err
@@ -69,6 +86,9 @@ func SyncThroughBootApi(ctx context.Context, h host.Host) ([]peer.ID, error) {
 
 		// a Limited (relayed) connection is dialed for a direct one
 		if h.Network().Connectedness(info.ID) == network.Connected {
+			continue
+		}
+		if cfg.mayDial != nil && !cfg.mayDial(info.ID) {
 			continue
 		}
 

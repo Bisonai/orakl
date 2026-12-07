@@ -291,6 +291,7 @@ func (n *Node) start() error {
 	var bootPeers []peer.ID
 	if n.c.boot != nil {
 		r.helper = helper.New(mb, h)
+		r.helper.WatchLinks(ps)
 		// a failed dial is no error here, only the boot API or the host (no
 		// non-loopback address); nodebin retries that, the harness fails
 		if bootPeers, err = libp2psetup.SyncThroughBootApi(ctx, h); err != nil {
