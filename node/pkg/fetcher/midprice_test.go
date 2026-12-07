@@ -336,3 +336,26 @@ func TestHollowFeedLog_TracksTransitions(t *testing.T) {
 	l.note("X", nil, []*FeedData{a, b})
 	assert.Empty(t, l.dropped)
 }
+
+func TestHollowFeedLog_RateLimitsFlips(t *testing.T) {
+	var l hollowFeedLog
+	now := time.Now()
+
+	assert.True(t, l.shouldLog(1, now))
+	assert.False(t, l.shouldLog(1, now.Add(200*time.Millisecond)))
+	assert.False(t, l.shouldLog(1, now.Add(400*time.Millisecond)))
+	assert.True(t, l.shouldLog(2, now), "per feed")
+	assert.True(t, l.shouldLog(1, now.Add(hollowLogInterval)))
+	assert.Equal(t, 2, l.takeFlips(1))
+	assert.Equal(t, 0, l.takeFlips(1))
+
+	// state still flips every round even when the line is suppressed
+	a := &FeedData{FeedID: 3}
+	for range 5 {
+		l.note("X", []*FeedData{a}, nil)
+		assert.True(t, l.dropped[3])
+		l.note("X", nil, []*FeedData{a})
+		assert.False(t, l.dropped[3])
+	}
+	assert.Equal(t, 9, l.flips[3], "first change logged, 9 suppressed")
+}
