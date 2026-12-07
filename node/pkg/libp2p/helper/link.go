@@ -86,10 +86,10 @@ func (a *App) isOracle(p peer.ID) bool {
 
 // bootReachable reports whether a boot API sync works now. A repair closes the
 // connection; without the boot API only a direct dial, from one side, can
-// bring it back, so a one-way link is better than none. The sync is the one
-// the reconnect worker runs: it dials no connected peer.
+// bring it back, so a one-way link is better than none. The sync dials no
+// peer and is bounded by the boot API request timeout.
 func (a *App) bootReachable(ctx context.Context) bool {
-	if _, err := a.reconnect(ctx, a.Host); err != nil {
+	if err := a.bootCheck(ctx, a.Host); err != nil {
 		log.Warn().Err(err).Str("Player", "Libp2pHelper").Msg("boot API unreachable, link repair postponed")
 		return false
 	}

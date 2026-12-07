@@ -70,7 +70,8 @@ type App struct {
 	// one-way link repair (WatchLinks); off when pubsub is nil
 	pubsub     *pubsub.PubSub
 	linkTiming linkTiming
-	onRepair   func(peer.ID) // tests
+	bootCheck  func(context.Context, host.Host) error // boot API reachable, without dialing
+	onRepair   func(peer.ID)                          // tests
 
 	// set by CloseHost; stopEvents ends the event loop, reconnect worker and link watcher
 	hostClosed bool
@@ -93,37 +94,38 @@ func New(bus *bus.MessageBus, h host.Host) *App {
 	a.reconnect = func(ctx context.Context, h host.Host) ([]peer.ID, error) {
 		return setup.SyncThroughBootApi(ctx, h, setup.WithDialFilter(a.mayDial))
 	}
+	a.bootCheck = func(ctx context.Context, h host.Host) error {
+		_, err := setup.SyncThroughBootApi(ctx, h, setup.WithDialFilter(func(peer.ID) bool { return false }))
+		return err
+	}
 	if h != nil {
 		h.Network().Notify(&network.NotifyBundle{
-			ConnectedF:    func(_ network.Network, c network.Conn) { a.noteConns(c.RemotePeer()) },
-			DisconnectedF: func(_ network.Network, c network.Conn) { a.noteConns(c.RemotePeer()) },
+			ConnectedF: func(_ network.Network, c network.Conn) { a.noteConn(c) },
 		})
 	}
 	return a
 }
 
-// noteConns records the direction of the live direct connections to p:
-// outbound, inbound, or unknown when both exist. With none left it keeps the
-// last value, for the next reconnect.
-func (a *App) noteConns(p peer.ID) {
-	dir, found := network.DirUnknown, false
-	for _, c := range a.Host.Network().ConnsToPeer(p) {
-		if c.Stat().Limited {
-			continue
-		}
-		switch d := c.Stat().Direction; {
-		case !found:
-			dir, found = d, true
-		case d != dir:
-			dir = network.DirUnknown
-		}
-	}
-	if !found {
+// noteConn records, when a direct connection opens, who opened it: its
+// direction, or unknown if a direct connection the other way exists too
+// (both dialed at once). Several connections one way (a dial racing several
+// addresses) still tell who dialed. Only opens count, which both sides see
+// alike; closes don't, as each side sees parallel closes in its own order.
+func (a *App) noteConn(c network.Conn) {
+	if c.Stat().Limited {
 		return
 	}
+	p := c.RemotePeer()
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	dir := c.Stat().Direction
+	for _, other := range a.Host.Network().ConnsToPeer(p) {
+		if other != c && !other.Stat().Limited && other.Stat().Direction != dir {
+			dir = network.DirUnknown
+			break
+		}
+	}
 	a.connDir[p] = dir
-	a.mu.Unlock()
 }
 
 // dialsFirst reports whether this node, not p, dials first after they lose

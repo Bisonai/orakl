@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -67,6 +68,7 @@ func watchedPair(t *testing.T, timing linkTiming, join func(a, b *linkNode)) (a,
 	join(a, b)
 	app := New(bus.New(10), a.h)
 	app.reconnect = (&callRecorder{}).knows(b.h.ID())
+	app.bootCheck = func(context.Context, host.Host) error { return nil }
 	app.linkTiming = timing
 	app.yieldDelay = 300 * time.Millisecond
 	app.onRepair = func(peer.ID) { repairs.Add(1) }
@@ -302,6 +304,39 @@ func TestDialsFirstFollowsLastDialer(t *testing.T) {
 	require.Eventually(t, func() bool { return len(lo.Network().ConnsToPeer(hi.ID())) == 0 }, 2*time.Second, 5*time.Millisecond)
 	require.True(t, appHi.dialsFirst(lo.ID()))
 	require.False(t, appLo.dialsFirst(hi.ID()))
+}
+
+// TestDialsFirstAgreesAfterClosingDuplicates: closes of parallel connections
+// reach each side in its own order, so only opens decide who dials first.
+func TestDialsFirstAgreesAfterClosingDuplicates(t *testing.T) {
+	h1, h2 := newHost(t), newHost(t)
+	app1, app2 := New(bus.New(10), h1), New(bus.New(10), h2)
+	dups := 0
+	for i := 0; i < 300 && dups < 10; i++ {
+		// both dial at once, which can leave two connections
+		var wg sync.WaitGroup
+		for _, d := range [][2]host.Host{{h1, h2}, {h2, h1}} {
+			wg.Add(1)
+			go func(from, to host.Host) {
+				defer wg.Done()
+				_ = dial(context.Background(), from, to)
+			}(d[0], d[1])
+		}
+		wg.Wait()
+		time.Sleep(20 * time.Millisecond) // late notifications
+		dirs := map[network.Direction]bool{}
+		for _, c := range h1.Network().ConnsToPeer(h2.ID()) {
+			dirs[c.Stat().Direction] = true
+		}
+		if len(dirs) == 2 { // connections both ways
+			dups++
+		}
+		require.NoError(t, h1.Network().ClosePeer(h2.ID()))
+		require.Eventually(t, func() bool { return len(h2.Network().ConnsToPeer(h1.ID())) == 0 }, 2*time.Second, time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
+		require.NotEqual(t, app1.dialsFirst(h2.ID()), app2.dialsFirst(h1.ID()), "run %d: exactly one side dials first", i)
+	}
+	require.Positive(t, dups, "no run with connections both ways to test")
 }
 
 func TestMayDialLowerIDFirst(t *testing.T) {
