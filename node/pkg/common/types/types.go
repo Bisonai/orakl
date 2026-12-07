@@ -46,6 +46,11 @@ type FeedData struct {
 	// config's feedDataFreshness.
 	FromBook bool `db:"-"`
 
+	// Hollow is set on the aggregator's copy when the feed kept its last
+	// trade although its fresh book is empty, one-sided or too wide; the
+	// aggregator drops it once the other feeds are known to suffice.
+	Hollow bool `db:"-"`
+
 	// BookOnly marks a book-driven emit of a feed that has no trade yet
 	// (sparse-trade venues, after a (re)start): Value is the book mid,
 	// Timestamp the book time and Volume the provider's REST 24h volume.
