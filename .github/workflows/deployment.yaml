@@ -75,18 +75,6 @@ jobs:
       GH_ORAKL_BOT_APP_ID: ${{ secrets.GH_ORAKL_BOT_APP_ID }}
       GH_ORAKL_BOT_PRIVATE_KEY: ${{ secrets.GH_ORAKL_BOT_PRIVATE_KEY }}
 
-  post-slack-success:
-    name: Post slack message for tag update success
-    needs: image-update
-    uses: ./.github/workflows/post.slack.yaml
-    if: ${{ success() }}
-    with:
-      status: "Success"
-      slack-message: "Kairos *${{ inputs.application }}* set to ${{ inputs.image-tag }}"
-    secrets:
-      SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
-      SLACK_CHANNEL_ID: ${{ secrets.SLACK_CHANNEL_ID }}
-
   post-slack-failure:
     name: Post slack message for tag update failure
     needs: [prepare, image-update]
