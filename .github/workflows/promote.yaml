@@ -91,18 +91,6 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --prerelease=false --latest=false
 
-  post-slack-success:
-    name: Post slack message for promote success
-    needs: [prepare, image-update]
-    uses: ./.github/workflows/post.slack.yaml
-    if: ${{ success() }}
-    with:
-      status: "Success"
-      slack-message: "Mainnet *${{ needs.prepare.outputs.app_name }}* promoted to ${{ needs.prepare.outputs.img_tag }}"
-    secrets:
-      SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
-      SLACK_CHANNEL_ID: ${{ secrets.SLACK_CHANNEL_ID }}
-
   post-slack-failure:
     name: Post slack message for promote failure
     needs: [prepare, image-update]
