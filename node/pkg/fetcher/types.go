@@ -24,7 +24,8 @@ const (
 	MidMaxSpreadRatio = 0.02
 	// MidHollowDropMinSources is the fewest feeds that must remain for
 	// hollow-book feeds to be dropped (priceSource "mid"); below it they all
-	// keep their last trade, e.g. 1-tick books of coarse-tick KRW pairs.
+	// keep their last trade, e.g. 1-tick books of coarse-tick KRW pairs. The
+	// Job quorum (half of the config's feeds) must remain as well.
 	MidHollowDropMinSources = 2
 	// MidBookMaxAge is how long an unchanged book still gives a usable mid.
 	MidBookMaxAge = 5 * time.Minute
@@ -108,6 +109,7 @@ type LocalAggregator struct {
 
 	staleFeeds  staleFeedLog
 	frozenFeeds frozenFeedTracker
+	hollowFeeds hollowFeedLog
 }
 
 type App struct {
