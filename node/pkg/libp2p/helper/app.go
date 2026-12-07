@@ -111,6 +111,10 @@ func New(bus *bus.MessageBus, h host.Host) *App {
 // (both dialed at once). Several connections one way (a dial racing several
 // addresses) still tell who dialed. Only opens count, which both sides see
 // alike; closes don't, as each side sees parallel closes in its own order.
+// Two benign windows remain: a connection opening while an opposite one is
+// still closing on one side only, and hole-punched connections, which both
+// ends may see as outbound. Both sides then dial (two connections, as before
+// this rule) or both wait (yieldDelay dials).
 func (a *App) noteConn(c network.Conn) {
 	if c.Stat().Limited {
 		return
