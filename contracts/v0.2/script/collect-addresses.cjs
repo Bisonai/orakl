@@ -1,22 +1,31 @@
 // Collects deployed addresses from ./addresses/<chain>/*.json into
 // ./addresses/feeds.json (data feeds) and ./addresses/core.json (FeedRouter, SubmissionProxy).
 //
-// Only pairs present in the live config (https://config.orakl.network/<chain>_feeds.json)
-// are published, so removing a pair from orakl-config drops it here on next run.
+// Only pairs present in the live config (orakl-config <chain>_feeds.json) are
+// published, so removing a pair from orakl-config drops it here on next run.
+//
+// Config source: the GitHub contents API at CONFIG_REF (default master). Needs
+// GH_TOKEN, a token that can read Bisonai/orakl-config.
 //
 // Usage:
-//   node ./script/collect-addresses.cjs          # write files
-//   node ./script/collect-addresses.cjs --check  # exit 1 if files are out of date
+//   GH_TOKEN=$(gh auth token) node ./script/collect-addresses.cjs          # write files
+//   GH_TOKEN=$(gh auth token) node ./script/collect-addresses.cjs --check  # exit 1 if files are out of date
 const path = require("node:path");
 const fs = require("node:fs");
 
-const CONFIG_BASE_URL = process.env.CONFIG_BASE_URL || "https://config.orakl.network";
+const GH_TOKEN = process.env.GH_TOKEN || "";
+const CONFIG_REF = process.env.CONFIG_REF || "master";
 const Chains = ["mainnet", "kairos"];
 const addressesPath = path.join(__dirname, "../addresses/");
 
 const fetchConfig = async (chain) => {
-  const url = `${CONFIG_BASE_URL}/${chain}_feeds.json`;
-  const res = await fetch(url);
+  const path = `${chain}_feeds.json`;
+  if (!GH_TOKEN) {
+    throw new Error("GH_TOKEN is not set (e.g. GH_TOKEN=$(gh auth token))");
+  }
+  const url = `https://api.github.com/repos/Bisonai/orakl-config/contents/${path}?ref=${encodeURIComponent(CONFIG_REF)}`;
+  const headers = { Authorization: `Bearer ${GH_TOKEN}`, Accept: "application/vnd.github.raw+json", "X-GitHub-Api-Version": "2022-11-28" };
+  const res = await fetch(url, { headers });
   if (!res.ok) {
     throw new Error(`Failed to fetch ${url}: ${res.status}`);
   }
