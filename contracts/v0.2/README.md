@@ -55,17 +55,17 @@ forge script DeployFull --broadcast --rpc-url http://localhost:8545
 Following command will generate migration file for whole deployment in `./migration/${chain}/SubmissionProxy/${dateTime}_deploy.json`
 
 ```shell
-node ./script/generate-migration-from-config.cjs --chain test
+GH_TOKEN=$(gh auth token) node ./script/generate-migration-from-config.cjs --chain test
 ```
 
 ### Generated Collected Addresses
 
-Following command collects deployed addresses (`./addresses/{mainnet,kairos}/*.json`) into `feeds.json` (data feeds) and `core.json` (FeedRouter, SubmissionProxy). Stores in ./addresses path. Only pairs listed in the live config (orakl-config `<chain>_feeds.json`) are included. Set `GH_TOKEN` (e.g. `GH_TOKEN=$(gh auth token)`) to read it via the GitHub API. Output is keyed by `mainnet`/`kairos`; each chain entry has `proxy`, `feed` and `heartbeat` (max seconds between onchain updates, from the config `submitInterval`).
+Following command collects deployed addresses (`./addresses/{mainnet,kairos}/*.json`) into `feeds.json` (data feeds) and `core.json` (FeedRouter, SubmissionProxy). Stores in ./addresses path. Only pairs listed in the live config (orakl-config `<chain>_feeds.json`, read via the GitHub API; needs `GH_TOKEN`) are included. Output is keyed by `mainnet`/`kairos`; each chain entry has `proxy`, `feed` and `heartbeat` (max seconds between onchain updates, from the config `submitInterval`).
 
 ```shell
-node ./script/collect-addresses.cjs
+GH_TOKEN=$(gh auth token) node ./script/collect-addresses.cjs
 # exit 1 if generated files are out of date
-node ./script/collect-addresses.cjs --check
+GH_TOKEN=$(gh auth token) node ./script/collect-addresses.cjs --check
 ```
 
 The `contracts: collect addresses` workflow runs this when orakl-config master changes (`repository_dispatch` from orakl-config), on pushes to the address dirs, and daily as a fallback; it opens a PR when the output changes.

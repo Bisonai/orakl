@@ -12,12 +12,13 @@ const readArgs = async () => {
 };
 
 const fetchConfigData = async (chain) => {
-  // GH_TOKEN (e.g. `GH_TOKEN=$(gh auth token)`): read orakl-config via the GitHub API.
+  // Reads orakl-config via the GitHub API; needs GH_TOKEN (e.g. `GH_TOKEN=$(gh auth token)`).
   const token = process.env.GH_TOKEN;
-  const url = token
-    ? `https://api.github.com/repos/Bisonai/orakl-config/contents/${chain}_feeds.json?ref=master`
-    : `https://config.orakl.network/${chain}_feeds.json`;
-  const headers = token ? { Authorization: `Bearer ${token}`, Accept: "application/vnd.github.raw+json" } : {};
+  if (!token) {
+    throw new Error("GH_TOKEN is not set (e.g. GH_TOKEN=$(gh auth token))");
+  }
+  const url = `https://api.github.com/repos/Bisonai/orakl-config/contents/${chain}_feeds.json?ref=master`;
+  const headers = { Authorization: `Bearer ${token}`, Accept: "application/vnd.github.raw+json" };
   try {
     const { data } = await axios.get(url, { headers });
     return data.map((config) => config.name);
