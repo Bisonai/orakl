@@ -19,7 +19,8 @@ const adminUsage = `usage: nodebin admin [-timeout 2m] <command> [args]
 
 Calls the admin API of the node running in this pod/host
 (http://127.0.0.1:$APP_PORT, APP_PORT defaults to 8088). Sends
-"Authorization: Bearer <ADMIN_TOKEN>" when ADMIN_TOKEN is set (Vault or env),
+"Authorization: Bearer <ADMIN_TOKEN>" when ADMIN_TOKEN is set (Vault, env, or
+the secrets env file $ADMIN_SECRETS_ENV_FILE, default /secrets/env),
 no header otherwise; with ADMIN_AUTH_REQUIRED=true an empty token is an error
 and nothing is sent. Prints HTTP status + response body; exits non-zero on a
 non-2xx response or connection error. -timeout applies per call; a timed-out
@@ -91,7 +92,7 @@ type adminClient struct {
 }
 
 func newAdminClient(stdout io.Writer) *adminClient {
-	token, tokenErr := utils.AdminToken()
+	token, tokenErr := utils.CLIAdminToken()
 	return &adminClient{
 		baseURL:  "http://127.0.0.1:" + adminPort(),
 		token:    token,
