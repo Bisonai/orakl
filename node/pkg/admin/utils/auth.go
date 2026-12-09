@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"bufio"
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
@@ -31,57 +30,6 @@ var ErrAdminTokenRequired = errors.New(AdminAuthRequiredEnv + " is true but " + 
 // never run (or call) the admin API unauthenticated by accident.
 func AdminToken() (string, error) {
 	return resolveAdminToken(secrets.GetSecret(AdminTokenEnv), os.Getenv(AdminAuthRequiredEnv))
-}
-
-// AdminSecretsEnvFileEnv overrides the path of the secrets env file read by
-// CLIAdminToken (default DefaultAdminSecretsEnvFile).
-const AdminSecretsEnvFileEnv = "ADMIN_SECRETS_ENV_FILE"
-
-// DefaultAdminSecretsEnvFile is where an init container may write the node's
-// secrets as `export NAME='value'` lines for the start command to source.
-const DefaultAdminSecretsEnvFile = "/secrets/env"
-
-// CLIAdminToken is AdminToken for `nodebin admin`. When ADMIN_TOKEN is not in
-// Vault or the environment it is read from the secrets env file: the node
-// process got it by sourcing that file, but a later `kubectl exec` process
-// does not inherit it.
-func CLIAdminToken() (string, error) {
-	token := secrets.GetSecret(AdminTokenEnv)
-	if strings.TrimSpace(token) == "" {
-		path := os.Getenv(AdminSecretsEnvFileEnv)
-		if path == "" {
-			path = DefaultAdminSecretsEnvFile
-		}
-		token = envFileValue(path, AdminTokenEnv)
-	}
-	return resolveAdminToken(token, os.Getenv(AdminAuthRequiredEnv))
-}
-
-// envFileValue returns the value of name from a shell env file of
-// `[export ]NAME='value'` lines (single-quoted shell words; an embedded quote
-// is written as quote, backslash, quote, quote) or unquoted `NAME=value`
-// lines. A missing or unreadable file, or a missing name, gives "".
-func envFileValue(path, name string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	value := ""
-	for sc.Scan() {
-		line := strings.TrimPrefix(strings.TrimSpace(sc.Text()), "export ")
-		v, ok := strings.CutPrefix(line, name+"=")
-		if !ok {
-			continue
-		}
-		if len(v) >= 2 && v[0] == '\'' && v[len(v)-1] == '\'' {
-			v = strings.ReplaceAll(v[1:len(v)-1], `'\''`, "'")
-		}
-		value = v // last assignment wins, as in the shell
-	}
-	return value
 }
 
 func resolveAdminToken(token, required string) (string, error) {
