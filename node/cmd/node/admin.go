@@ -19,7 +19,10 @@ const adminUsage = `usage: nodebin admin [-timeout 2m] <command> [args]
 
 Calls the admin API of the node running in this pod/host
 (http://127.0.0.1:$APP_PORT, APP_PORT defaults to 8088). Sends
-"Authorization: Bearer <ADMIN_TOKEN>" when ADMIN_TOKEN is set (Vault or env),
+"Authorization: Bearer <ADMIN_TOKEN>" when ADMIN_TOKEN is set (Vault or env;
+ADMIN_TOKEN, ADMIN_AUTH_REQUIRED and APP_PORT from the secrets env file
+$ADMIN_SECRETS_ENV_FILE, default /secrets/env, override the env, as when the
+node's start command sources it),
 no header otherwise; with ADMIN_AUTH_REQUIRED=true an empty token is an error
 and nothing is sent. Prints HTTP status + response body; exits non-zero on a
 non-2xx response or connection error. -timeout applies per call; a timed-out
@@ -91,7 +94,14 @@ type adminClient struct {
 }
 
 func newAdminClient(stdout io.Writer) *adminClient {
+	// Same view as the node process, whose start command may source a secrets
+	// env file after the container env is set (a `kubectl exec` process
+	// inherits only the container env).
+	fileErr := utils.LoadSecretsEnvFile()
 	token, tokenErr := utils.AdminToken()
+	if fileErr != nil {
+		tokenErr = fileErr
+	}
 	return &adminClient{
 		baseURL:  "http://127.0.0.1:" + adminPort(),
 		token:    token,
