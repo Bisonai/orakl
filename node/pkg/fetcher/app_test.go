@@ -12,6 +12,7 @@ import (
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
 	"bisonai.com/orakl/node/pkg/metrics"
 	metricnames "bisonai.com/orakl/node/pkg/metrics/names"
+	"bisonai.com/orakl/node/pkg/utils/proxyenv"
 	"bisonai.com/orakl/node/pkg/websocketfetcher"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -252,7 +253,10 @@ func TestRefreshSwapsInNewSet(t *testing.T) {
 	assert.True(t, app.LocalAggregators[1].isRunning)
 }
 
+// Legacy FETCHER_PROXIES (PROXIES unset): parsed exactly as before PROXIES existed.
 func TestLoadProxies(t *testing.T) {
+	const EnvProxies = proxyenv.EnvLegacyFetcherProxies
+	t.Setenv(proxyenv.EnvProxies, "")
 	t.Setenv(EnvProxies, "")
 	proxies, err := loadProxies()
 	assert.NoError(t, err)

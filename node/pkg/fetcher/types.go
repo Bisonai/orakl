@@ -31,12 +31,6 @@ const (
 	MidBookMaxAge = 5 * time.Minute
 	// PriceSourceMid selects book mid prices in Config.PriceSource.
 	PriceSourceMid = nodeconfig.PriceSourceMid
-
-	// EnvProxies lists the HTTP fetcher proxies, comma separated, each
-	// [location=]protocol://host:port, e.g.
-	// "http://10.0.0.1:4000,kr=http://10.0.0.2:80". A feed with a "location"
-	// uses only proxies of that location; other feeds use any proxy.
-	EnvProxies = "FETCHER_PROXIES"
 )
 
 type Feed = types.Feed

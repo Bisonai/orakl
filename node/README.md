@@ -194,7 +194,7 @@ Following are optional setups which helps the application run more smoothly.
 
 1. Proxies
 
-Proxies are referenced from fetcher to prevent being blocked from 3rd party data providers. If provided, fetcher will utilize proxy requests. Node: set `FETCHER_PROXIES` (see [Node state](#node-state-sqlite)).
+Proxies are referenced from fetcher to prevent being blocked from 3rd party data providers. If provided, fetcher will utilize proxy requests. Node: set `PROXIES` (see [Node state](#node-state-sqlite)).
 
 2. Wallets
 
@@ -282,7 +282,9 @@ The node does not use PostgreSQL (#2695). Its only state, the signer keyring (in
 | Env                | Description |
 | ------------------ | ----------- |
 | `NODE_SQLITE_PATH` | Required. Path of the SQLite state file, e.g. `/app/data/node.db`. Put it on a persistent volume. `nodebin` refuses to start if it is unset or the file is missing (create it with `state init`). The directory must be writable (SQLite WAL files). |
-| `FETCHER_PROXIES`  | Optional. HTTP fetcher proxies, comma separated `[location=]protocol://host:port`, e.g. `http://172.0.200.20:4000,kr=http://3.39.22.82:80`. A feed with a `location` uses only proxies of that location, others use any proxy. Replaces the `proxies` table. |
+| `PROXIES`  | Optional. Forward proxies for HTTP fetches **and** websockets, comma separated `http://host:port` (`ws://` = same), e.g. `http://172.0.200.20:4000`. Each request / websocket uses one at random. Feed `location` values are ignored. Unset = connect directly. |
+| `FETCHER_PROXIES`  | Deprecated, read only while `PROXIES` is unset. HTTP fetcher proxies, comma separated `[location=]protocol://host:port`, e.g. `http://172.0.200.20:4000,kr=http://3.39.22.82:80`. A feed with a `location` uses only proxies of that location, others use any proxy. |
+| `WS_PROXY`  | Deprecated, read only while `PROXIES` is unset. One websocket proxy URL. |
 | `ENCRYPT_PASSWORD` | Same value as the node. Keyring private keys are encrypted with it. |
 
 Rounds are persisted on every round advance (leader and follower) by an async writer, and flushed on SIGTERM/SIGINT; a restarted node continues after the stored round.

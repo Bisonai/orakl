@@ -4,10 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
-	"net/url"
-	"os"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +11,7 @@ import (
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
 	"bisonai.com/orakl/node/pkg/metrics"
 	"bisonai.com/orakl/node/pkg/nodeconfig"
+	"bisonai.com/orakl/node/pkg/utils/proxyenv"
 	"bisonai.com/orakl/node/pkg/websocketfetcher"
 	"github.com/rs/zerolog/log"
 )
@@ -374,41 +371,16 @@ func (a *App) buildState(ctx context.Context) (*fetcherState, error) {
 	}, nil
 }
 
-// loadProxies parses EnvProxies; unset or empty means no proxies. Empty
-// entries (e.g. a trailing comma) are skipped.
+// loadProxies returns the HTTP fetcher's proxies (proxyenv: PROXIES, else the
+// legacy FETCHER_PROXIES); none means fetch directly.
 func loadProxies() ([]Proxy, error) {
-	raw := strings.TrimSpace(os.Getenv(EnvProxies))
-	if raw == "" {
-		return nil, nil
+	entries, err := proxyenv.HTTP()
+	if err != nil {
+		return nil, err
 	}
 	var proxies []Proxy
-	for i, entry := range strings.Split(raw, ",") {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			continue
-		}
-		var location *string
-		if loc, rest, ok := strings.Cut(entry, "="); ok {
-			loc = strings.TrimSpace(loc)
-			if loc == "" {
-				return nil, fmt.Errorf("%s: empty location in proxy %q", EnvProxies, entry)
-			}
-			location = &loc
-			entry = strings.TrimSpace(rest)
-		}
-		u, err := url.Parse(entry)
-		if err != nil || u.Scheme == "" || u.Hostname() == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {
-			return nil, fmt.Errorf("%s: invalid proxy %q, want [location=]protocol://host:port", EnvProxies, entry)
-		}
-		port, err := strconv.Atoi(u.Port())
-		if err != nil || port <= 0 || port > 65535 {
-			return nil, fmt.Errorf("%s: invalid port in proxy %q", EnvProxies, entry)
-		}
-		host := u.Hostname()
-		if strings.Contains(host, ":") {
-			host = "[" + host + "]" // IPv6, so Proxy.GetProxyUrl stays parseable
-		}
-		proxies = append(proxies, Proxy{ID: int64(i + 1), Protocol: u.Scheme, Host: host, Port: port, Location: location})
+	for i, e := range entries {
+		proxies = append(proxies, Proxy{ID: int64(i + 1), Protocol: e.Protocol, Host: e.Host, Port: e.Port, Location: e.Location})
 	}
 	return proxies, nil
 }

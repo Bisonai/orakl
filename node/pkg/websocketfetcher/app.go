@@ -3,7 +3,7 @@ package websocketfetcher
 import (
 	"context"
 	"errors"
-	"os"
+	"math/rand"
 	"sync"
 	"time"
 
@@ -11,6 +11,7 @@ import (
 	"bisonai.com/orakl/node/pkg/common/types"
 	"bisonai.com/orakl/node/pkg/nodeconfig"
 	"bisonai.com/orakl/node/pkg/secrets"
+	"bisonai.com/orakl/node/pkg/utils/proxyenv"
 	"bisonai.com/orakl/node/pkg/websocketfetcher/common"
 	"bisonai.com/orakl/node/pkg/websocketfetcher/providers/binance"
 	"bisonai.com/orakl/node/pkg/websocketfetcher/providers/bingx"
@@ -213,7 +214,18 @@ func (a *App) initializeCex(ctx context.Context, appConfig AppConfig) error {
 	a.buffer = make(chan *common.FeedData, appConfig.BufferSize)
 	a.storeInterval = appConfig.StoreInterval
 
-	wsProxy := os.Getenv("WS_PROXY")
+	// proxyenv: PROXIES, else the legacy WS_PROXY; none = connect directly.
+	// Each provider's fetcher gets one proxy (random if several).
+	wsProxies, err := proxyenv.Websocket()
+	if err != nil {
+		return err
+	}
+	pickProxy := func() string {
+		if len(wsProxies) == 0 {
+			return ""
+		}
+		return wsProxies[rand.Intn(len(wsProxies))]
+	}
 
 	// Feeds for providers without a factory (e.g. removed exchanges still
 	// listed in config) are skipped, not fatal.
@@ -232,7 +244,7 @@ func (a *App) initializeCex(ctx context.Context, appConfig AppConfig) error {
 			ctx,
 			common.WithFeedDataBuffer(a.buffer),
 			common.WithFeedMaps(feedMap[name]),
-			common.WithProxy(wsProxy),
+			common.WithProxy(pickProxy()),
 		)
 		if err != nil {
 			log.Error().Err(err).Msgf("error in creating %s fetcher", name)
