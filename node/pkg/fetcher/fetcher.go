@@ -9,6 +9,7 @@ import (
 	"time"
 
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
+	"bisonai.com/orakl/node/pkg/utils/proxyenv"
 	"bisonai.com/orakl/node/pkg/utils/reducer"
 	"bisonai.com/orakl/node/pkg/utils/request"
 	"bisonai.com/orakl/node/pkg/utils/retrier"
@@ -185,13 +186,7 @@ func (f *Fetcher) cex(definition *Definition, proxies []Proxy) (float64, error) 
 }
 
 func (f *Fetcher) requestFeed(definition *Definition, proxies []Proxy) (interface{}, error) {
-	var filteredProxy []Proxy
-	if definition.Location != nil && *definition.Location != "" {
-		filteredProxy = f.filterProxyByLocation(proxies, *definition.Location)
-	} else {
-		filteredProxy = proxies
-	}
-
+	filteredProxy := f.candidateProxies(definition, proxies)
 	if len(filteredProxy) > 0 {
 		proxy := filteredProxy[rand.Intn(len(filteredProxy))]
 		proxyUrl := fmt.Sprintf("%s://%s:%d", proxy.Protocol, proxy.Host, proxy.Port)
@@ -229,6 +224,16 @@ func (f *Fetcher) requestWithProxy(definition *Definition, proxyUrl string) (int
 		return reqErr
 	}, FetcherMaxRetries, FetcherRetryInitDelay, FetcherRetryMaxDelay)
 	return result, err
+}
+
+// candidateProxies are the proxies a feed may use; empty = fetch directly.
+// Feed locations only matter for the legacy FETCHER_PROXIES; with PROXIES
+// every feed uses any proxy.
+func (f *Fetcher) candidateProxies(definition *Definition, proxies []Proxy) []Proxy {
+	if !proxyenv.Unified() && definition.Location != nil && *definition.Location != "" {
+		return f.filterProxyByLocation(proxies, *definition.Location)
+	}
+	return proxies
 }
 
 func (f *Fetcher) filterProxyByLocation(proxies []Proxy, location string) []Proxy {
