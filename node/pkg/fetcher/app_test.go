@@ -253,36 +253,23 @@ func TestRefreshSwapsInNewSet(t *testing.T) {
 	assert.True(t, app.LocalAggregators[1].isRunning)
 }
 
-// Legacy FETCHER_PROXIES (PROXIES unset): parsed exactly as before PROXIES existed.
+// PROXIES: parsed into the fetcher's proxies; unset = none (direct).
 func TestLoadProxies(t *testing.T) {
-	const EnvProxies = proxyenv.EnvLegacyFetcherProxies
 	t.Setenv(proxyenv.EnvProxies, "")
-	t.Setenv(EnvProxies, "")
 	proxies, err := loadProxies()
 	assert.NoError(t, err)
 	assert.Empty(t, proxies)
 
-	t.Setenv(EnvProxies, " http://172.0.200.20:4000/ , kr=http://3.39.22.82:80,")
+	t.Setenv(proxyenv.EnvProxies, " http://172.0.200.20:4000/ , ws://172.0.200.42:4000,")
 	proxies, err = loadProxies()
 	assert.NoError(t, err)
 	if assert.Len(t, proxies, 2) {
 		assert.Equal(t, "http://172.0.200.20:4000", proxies[0].GetProxyUrl())
-		assert.Nil(t, proxies[0].Location)
-		assert.Equal(t, "http://3.39.22.82:80", proxies[1].GetProxyUrl())
-		if assert.NotNil(t, proxies[1].Location) {
-			assert.Equal(t, "kr", *proxies[1].Location)
-		}
+		assert.Equal(t, "http://172.0.200.42:4000", proxies[1].GetProxyUrl())
 	}
 
-	t.Setenv(EnvProxies, "http://[2001:db8::1]:4000")
-	proxies, err = loadProxies()
-	assert.NoError(t, err)
-	if assert.Len(t, proxies, 1) {
-		assert.Equal(t, "http://[2001:db8::1]:4000", proxies[0].GetProxyUrl())
-	}
-
-	for _, bad := range []string{"172.0.200.20:4000", "http://host", "http://host:0", "http://host:4000/path", "http://user:pw@host:4000", "kr=", "=http://host:4000"} {
-		t.Setenv(EnvProxies, bad)
+	for _, bad := range []string{"172.0.200.20:4000", "http://host", "http://host:0", "http://host:4000/path", "http://user:pw@host:4000", "kr=http://host:4000"} {
+		t.Setenv(proxyenv.EnvProxies, bad)
 		_, err = loadProxies()
 		assert.Error(t, err, bad)
 	}
