@@ -5,6 +5,9 @@ on:
     tags:
       - "**"
 
+permissions:
+  contents: read
+
 jobs:
   # Deploy only master commits whose `gate` check passed; every later job depends on this.
   verify:
