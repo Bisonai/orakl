@@ -207,20 +207,6 @@ func TestApplyConfigsDropsRemovedFeeds(t *testing.T) {
 	assert.Equal(t, 1, testutil.CollectAndCount(answers, "orakl_onchain_answer"), "only TEST-BTC left, TEST-ETH series removed")
 }
 
-func TestApplyConfigsIgnoresOffchain(t *testing.T) {
-	r, _, btc, _ := setup(t)
-	ctx := context.Background()
-	// TEST-ETH is registered onchain but marked offchain (not submitted yet)
-	require.NoError(t, r.ApplyConfigs(ctx, []Config{
-		{Name: "TEST-BTC", SubmitInterval: ms(15000)},
-		{Name: "TEST-ETH", SubmitInterval: ms(60000), Offchain: true},
-	}))
-
-	assert.Len(t, r.byAddress, 1)
-	assert.Equal(t, "TEST-BTC", r.byAddress[btc].name)
-	assert.Equal(t, 1.0, testutil.ToFloat64(feedsGauge))
-}
-
 // hangingClient blocks its first BlockNumber call until ctx is done.
 type hangingClient struct {
 	*fakeClient

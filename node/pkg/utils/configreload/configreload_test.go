@@ -16,6 +16,7 @@ import (
 
 type entry struct {
 	Name string `json:"name"`
+	Skip bool   `json:"skip"`
 }
 
 // bundleServer serves the current body (404 when status is set).
@@ -237,5 +238,30 @@ func TestInterval(t *testing.T) {
 	} {
 		t.Setenv(IntervalEnv, v)
 		assert.Equal(t, want, Interval(), v)
+	}
+}
+
+func TestReloadKeepFiltersBeforeChecks(t *testing.T) {
+	keep := func(e entry) bool { return !e.Skip }
+
+	newServer(t, `[{"name":"A"},{"name":"B","skip":true},{"name":"C"},{"name":"D"}]`)
+	rec := &recorder{}
+	applied, err := newReloader(rec, 3).Keep(keep).Reload(context.Background())
+	require.NoError(t, err)
+	assert.True(t, applied)
+	assert.Equal(t, []string{"A", "C", "D"}, rec.last())
+
+	for name, body := range map[string]string{
+		"all skipped":        `[{"name":"A","skip":true},{"name":"B","skip":true},{"name":"C","skip":true},{"name":"D","skip":true}]`,
+		"large drop by skip": `[{"name":"A"},{"name":"B","skip":true},{"name":"C","skip":true},{"name":"D","skip":true}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			newServer(t, body)
+			rec := &recorder{}
+			applied, err := newReloader(rec, 4).Keep(keep).Reload(context.Background())
+			assert.Error(t, err)
+			assert.False(t, applied)
+			assert.Equal(t, 0, rec.n())
+		})
 	}
 }

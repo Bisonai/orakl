@@ -98,7 +98,7 @@ func Start(ctx context.Context) error {
 		func(_ context.Context, c []Config) error {
 			expected.set(c)
 			return nil
-		})
+		}).Keep(configfetch.IsOnchain[Config])
 	go reloader.Run(ctx, configreload.Interval(), nil)
 
 	names := make([]string, len(configs))

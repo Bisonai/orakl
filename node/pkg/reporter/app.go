@@ -42,7 +42,7 @@ func (a *App) Run(ctx context.Context) error {
 	go a.local.runWhitelistRefresh(ctx)
 
 	reloader := configreload.New(configfetch.FeedsPath(chainName()), len(configs),
-		func(c Config) string { return c.Name }, a.applyConfigs)
+		func(c Config) string { return c.Name }, a.applyConfigs).Keep(configfetch.IsOnchain[Config])
 	go reloader.Run(ctx, configreload.Interval(), configreload.NotifyHUP())
 
 	return nil

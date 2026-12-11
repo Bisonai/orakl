@@ -16,7 +16,8 @@ import (
 func startConfigReload(ctx context.Context, chain string, count int, c *collector.Collector, h *hub.Hub) {
 	r := configreload.New(configfetch.FeedsPath(chain), count,
 		func(config Config) string { return config.Name },
-		func(ctx context.Context, configs []Config) error { return ApplyConfigs(ctx, c, h, configs) })
+		func(ctx context.Context, configs []Config) error { return ApplyConfigs(ctx, c, h, configs) }).
+		Keep(configfetch.IsOnchain[Config])
 	go r.Run(ctx, configreload.Interval(), configreload.NotifyHUP())
 }
 
