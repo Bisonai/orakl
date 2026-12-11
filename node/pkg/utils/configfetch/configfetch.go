@@ -23,8 +23,8 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// Retry policy (worst case ~33s: 3 rounds x 10s + 1s + 2s backoff, plus up to
-// 25% jitter). Package vars so tests can shrink them.
+// Retry policy (worst case ~63s: 3 rounds x (10s token mint + 10s GET) + 1s +
+// 2s backoff, plus up to 25% jitter). Package vars so tests can shrink them.
 var (
 	rounds  = 3
 	backoff = 1 * time.Second // doubled after each failed round

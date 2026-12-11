@@ -62,20 +62,40 @@ func Serve(t testing.TB, h http.Handler) {
 }
 
 // Install is Serve for TestMain: it sets the env and transport process-wide
-// and returns a func that restores the transport.
+// and returns a func that restores both.
 func Install(h http.Handler) (restore func(), err error) {
 	key, err := testKey()
 	if err != nil {
 		return nil, err
 	}
+	type prev struct {
+		v  string
+		ok bool
+	}
+	saved := map[string]prev{}
+	restoreEnv := func() {
+		for k, p := range saved {
+			if p.ok {
+				_ = os.Setenv(k, p.v)
+			} else {
+				_ = os.Unsetenv(k)
+			}
+		}
+	}
 	for k, v := range env(key) {
+		old, ok := os.LookupEnv(k)
+		saved[k] = prev{old, ok}
 		if err := os.Setenv(k, v); err != nil {
+			restoreEnv()
 			return nil, err
 		}
 	}
 	orig := http.DefaultTransport
 	http.DefaultTransport = transport{next: orig, h: h}
-	return func() { http.DefaultTransport = orig }, nil
+	return func() {
+		http.DefaultTransport = orig
+		restoreEnv()
+	}, nil
 }
 
 func env(key string) map[string]string {

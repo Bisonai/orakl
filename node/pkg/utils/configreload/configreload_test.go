@@ -200,10 +200,14 @@ func TestRunTriggerAndInterval(t *testing.T) {
 
 	trigger := make(chan os.Signal, 1)
 	var done atomic.Bool
+	exited := make(chan struct{})
 	go func() {
+		defer close(exited)
 		r.Run(ctx, 0, trigger)
 		done.Store(true)
 	}()
+	// Run must exit before Serve's cleanup restores http.DefaultTransport.
+	defer func() { cancel(); <-exited }()
 
 	trigger <- os.Interrupt
 	require.Eventually(t, func() bool { return rec.n() == 1 }, 2*time.Second, 10*time.Millisecond)
@@ -214,8 +218,12 @@ func TestRunTriggerAndInterval(t *testing.T) {
 	// polling
 	srv.set(`[{"name":"A"},{"name":"B"}]`, 0)
 	ctx2, cancel2 := context.WithCancel(context.Background())
-	defer cancel2()
-	go r.Run(ctx2, 20*time.Millisecond, nil)
+	exited2 := make(chan struct{})
+	go func() {
+		defer close(exited2)
+		r.Run(ctx2, 20*time.Millisecond, nil)
+	}()
+	defer func() { cancel2(); <-exited2 }()
 	require.Eventually(t, func() bool { return len(rec.last()) == 2 }, 2*time.Second, 10*time.Millisecond)
 }
 
