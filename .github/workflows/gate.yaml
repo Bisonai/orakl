@@ -91,7 +91,7 @@ jobs:
       API_DB: "postgresql://postgres:postgres@localhost:5433/orakl-test?search_path=public"
       REDIS_HOST: "localhost"
       REDIS_PORT: "6379"
-      # Not a secret: test-only key-encryption password, as in node.test.yaml.
+      # Not a secret: test-only key-encryption password, as in node.integration.yaml.
       ENCRYPT_PASSWORD: "anything"
     steps:
       - uses: actions/checkout@v7
