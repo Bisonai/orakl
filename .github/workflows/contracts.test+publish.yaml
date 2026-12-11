@@ -1,10 +1,9 @@
 name: "contracts: test+publish"
 
+# Tests on every branch push; publishes to npm only from master (push or dispatch).
 on:
   workflow_dispatch:
   push:
-    branches-ignore:
-      - "master"
     paths:
       - "contracts/v0.1/**"
       - "contracts/v0.2/**"
@@ -14,6 +13,10 @@ on:
       - "!contracts/v0.2/analysis/**"
       - "!contracts/v0.2/lib/**"
       - "!contracts/v0.2/script/**"
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -35,15 +38,17 @@ jobs:
       - run: yarn contracts clean && yarn contracts build
       - run: yarn contracts test-non-vrf
       - name: Extract version from package.json
+        if: github.ref == 'refs/heads/master'
         uses: sergeysova/jq-action@v2
         id: packageJsonVersion
         with:
           cmd: "jq .version ./contracts/package.json -r"
       - name: Extract version from the latest published package
+        if: github.ref == 'refs/heads/master'
         id: npmPackageVersion
         run: echo "VERSION=`npm view @bisonai/orakl-contracts version`" >> $GITHUB_OUTPUT
       - name: Publish package
-        if: steps.packageJsonVersion.outputs.value != steps.npmPackageVersion.outputs.VERSION
+        if: github.ref == 'refs/heads/master' && steps.packageJsonVersion.outputs.value != steps.npmPackageVersion.outputs.VERSION
         # .npmrc only here, so install/test never need the token
         run: |
           echo '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$RUNNER_TEMP/.npmrc"
