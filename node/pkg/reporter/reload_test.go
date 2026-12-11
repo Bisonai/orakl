@@ -134,3 +134,33 @@ func TestReporterStopEndsRun(t *testing.T) {
 		t.Fatal("Run did not return after Stop")
 	}
 }
+
+func TestApplyConfigsIgnoresOffchain(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	a := newReloadApp(t, ctx, []Config{
+		{Name: "A-B", SubmitInterval: interval(60000)},
+		{Name: "C-D", SubmitInterval: interval(60000)},
+	})
+	a.LatestSubmittedDataMap.Store("C-D", int64(1))
+
+	// C-D marked offchain (removed), new E-F offchain (never added)
+	require.NoError(t, a.applyConfigs(ctx, []Config{
+		{Name: "A-B", SubmitInterval: interval(60000)},
+		{Name: "C-D", SubmitInterval: interval(60000), Offchain: true},
+		{Name: "E-F", SubmitInterval: interval(60000), Offchain: true},
+	}))
+
+	assert.Equal(t, map[int][]string{60000: {"A-B"}}, groupPairs(a))
+	assert.Equal(t, []string{"A-B"}, a.deviation.GetPairs())
+	_, ok := a.LatestSubmittedDataMap.Load("C-D")
+	assert.False(t, ok, "offchain pair must leave deviation reporting")
+
+	// flag removed: E-F starts being submitted
+	require.NoError(t, a.applyConfigs(ctx, []Config{
+		{Name: "A-B", SubmitInterval: interval(60000)},
+		{Name: "E-F", SubmitInterval: interval(60000)},
+	}))
+	assert.Equal(t, map[int][]string{60000: {"A-B", "E-F"}}, groupPairs(a))
+}

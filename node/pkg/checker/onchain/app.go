@@ -51,7 +51,11 @@ var (
 type Config struct {
 	Name           string `json:"name"`
 	SubmitInterval *int   `json:"submitInterval"` // milliseconds
+	Offchain       bool   `json:"offchain"`
 }
+
+// IsOffchain reports whether the config is not submitted (see configfetch.Onchain).
+func (c Config) IsOffchain() bool { return c.Offchain }
 
 type chainClient interface {
 	BlockNumber(ctx context.Context) (*big.Int, error)
@@ -184,8 +188,10 @@ func NewReader(c chainClient, proxy common.Address) (*Reader, error) {
 // ApplyConfigs resolves feed addresses via SubmissionProxy.feeds(keccak256(name))
 // and seeds metrics from latestRoundData. Feeds that are not registered on-chain
 // are skipped; feeds that disappeared from the config are dropped. Resolved
-// addresses are cached, so a reload only queries new names.
+// addresses are cached, so a reload only queries new names. Offchain configs
+// are ignored (not submitted, so a deployed feed would only look stale).
 func (r *Reader) ApplyConfigs(ctx context.Context, configs []Config) error {
+	configs = configfetch.Onchain(configs)
 	addrs := make([]common.Address, len(configs))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(rpcConcurrency)

@@ -5,6 +5,7 @@ import (
 
 	"bisonai.com/orakl/node/pkg/dal/collector"
 	"bisonai.com/orakl/node/pkg/dal/hub"
+	errorsentinel "bisonai.com/orakl/node/pkg/error"
 	"bisonai.com/orakl/node/pkg/utils/configfetch"
 	"bisonai.com/orakl/node/pkg/utils/configreload"
 	"github.com/rs/zerolog/log"
@@ -21,7 +22,13 @@ func startConfigReload(ctx context.Context, chain string, count int, c *collecto
 
 // ApplyConfigs applies a reloaded bundle: added symbols become subscribable; removed ones stop being
 // broadcast (client subscriptions are kept for a later re-add), then are dropped from the collector.
+// Offchain configs are not served, so marking a symbol offchain removes it. A bundle with no served
+// symbol is refused (like at startup).
 func ApplyConfigs(ctx context.Context, c *collector.Collector, h *hub.Hub, configs []Config) error {
+	configs = configfetch.Onchain(configs)
+	if len(configs) == 0 {
+		return errorsentinel.ErrDalEmptyConfigs
+	}
 	added, removed, err := c.UpdateConfigs(ctx, configs)
 	if err != nil {
 		return err
