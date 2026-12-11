@@ -1,0 +1,30 @@
+name: "tmp: aws v6 test"
+
+# THROWAWAY: verifies configure-aws-credentials v6 + ECR login before merging #3111. Never merge.
+on:
+  push:
+    branches:
+      - "ci/tmp-cpr-v8-test"
+
+permissions:
+  contents: read
+
+jobs:
+  aws:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: configure aws credentials
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          aws-region: us-east-1
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+      - name: login to amazon ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+        with:
+          registry-type: public
+      - name: identity
+        run: aws sts get-caller-identity --query Arn --output text | sed -E 's/[0-9]{12}/<acct>/'
