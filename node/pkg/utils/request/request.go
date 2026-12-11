@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -69,6 +70,20 @@ func WithMethod(method string) RequestOption {
 	}
 }
 
+// StatusError is a non-200 response. errors.Is(err, ErrRequestStatusNotOk)
+// holds for it, as before it carried the code.
+type StatusError struct {
+	Code int
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s: status %d", errorSentinel.ErrRequestStatusNotOk.Error(), e.Code)
+}
+
+func (e *StatusError) Unwrap() error {
+	return errorSentinel.ErrRequestStatusNotOk
+}
+
 func Request[T any](opts ...RequestOption) (T, error) {
 	var result T
 
@@ -90,7 +105,7 @@ func Request[T any](opts ...RequestOption) (T, error) {
 			Int("status", response.StatusCode).
 			Str("url", config.Endpoint).
 			Msg("failed to make request")
-		return result, errorSentinel.ErrRequestStatusNotOk
+		return result, &StatusError{Code: response.StatusCode}
 	}
 
 	resultBody, err := io.ReadAll(response.Body)

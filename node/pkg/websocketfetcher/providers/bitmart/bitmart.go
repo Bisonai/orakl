@@ -48,7 +48,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 		wss.WithEndpoint(URL),
 		wss.WithSubscriptions(subscriptions),
 		wss.WithKeepalive(PingInterval, ping),
-		wss.WithProxyUrl(config.Proxy))
+		wss.WithProxyPool(config.ProxyPool))
 	if err != nil {
 		log.Error().Str("Player", "Bitmart").Err(err).Msg("error in bitmart.New")
 		return nil, err

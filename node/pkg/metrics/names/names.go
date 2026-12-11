@@ -45,6 +45,9 @@ const (
 	// "unknown"); join on name to select e.g. FX pairs in rules/dashboards.
 	ConfigInfo = "orakl_node_config_info"
 
+	ProxyFailovers = "orakl_node_proxy_failovers_total"
+	ProxyCurrent   = "orakl_node_proxy_current"
+
 	NameLabel     = "name"
 	ConfigLabel   = "config"
 	FeedLabel     = "feed"
@@ -56,4 +59,6 @@ const (
 	PathLabel     = "path"
 	PurposeLabel  = "purpose"
 	ResultLabel   = "result"
+	PoolLabel     = "pool"
+	ProxyLabel    = "proxy"
 )

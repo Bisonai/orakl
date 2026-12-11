@@ -67,7 +67,7 @@ func NewV3(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInt
 		ctx,
 		wss.WithEndpoint(v3Url),
 		wss.WithSubscriptions(subscriptions),
-		wss.WithProxyUrl(config.Proxy),
+		wss.WithProxyPool(config.ProxyPool),
 	)
 	if err != nil {
 		return nil, err

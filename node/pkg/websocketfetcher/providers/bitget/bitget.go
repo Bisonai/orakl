@@ -47,7 +47,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 		wss.WithEndpoint(URL),
 		wss.WithSubscriptions([]any{subscription}),
 		wss.WithKeepalive(PingInterval, ping),
-		wss.WithProxyUrl(config.Proxy))
+		wss.WithProxyPool(config.ProxyPool))
 	if err != nil {
 		log.Error().Str("Player", "Bitget").Err(err).Msg("error in bitget.New")
 		return nil, err

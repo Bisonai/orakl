@@ -145,7 +145,7 @@ func newFetcher(ctx context.Context, params connParams, opts ...common.FetcherOp
 			wss.WithSubscriptions([]any{raw}),
 			wss.WithPingKeepalive(params.pingInterval),
 			wss.WithInactivityTimeout(params.readTimeout),
-			wss.WithProxyUrl(config.Proxy))
+			wss.WithProxyPool(config.ProxyPool))
 		if err != nil {
 			log.Error().Str("Player", "OrangeX").Err(err).Msg("error in orangex.New")
 			return nil, err

@@ -56,7 +56,7 @@ func NewCompatible(ctx context.Context, endpoint string, player string, opts ...
 	ws, err := wss.NewWebsocketHelper(ctx,
 		wss.WithEndpoint(endpoint),
 		wss.WithSubscriptions([]interface{}{subscription}),
-		wss.WithProxyUrl(config.Proxy))
+		wss.WithProxyPool(config.ProxyPool))
 	if err != nil {
 		log.Error().Str("Player", player).Err(err).Msg("error in upbit.NewCompatible")
 		return nil, err

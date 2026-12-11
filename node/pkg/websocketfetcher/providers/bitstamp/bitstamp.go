@@ -28,7 +28,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 	fetcher.quotes = common.NewQuoteCacheWithVolumes(&fetcher.VolumeCacheMap)
 	fetcher.FeedMap = config.FeedMaps.Combined
 	fetcher.FeedDataBuffer = config.FeedDataBuffer
-	fetcher.Proxy = config.Proxy
+	fetcher.ProxyPool = config.ProxyPool
 	fetcher.VolumeCacheMap = common.VolumeCacheMap{
 		Map:   make(map[int32]common.VolumeCache),
 		Mutex: sync.Mutex{},
@@ -51,7 +51,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 	ws, err := wss.NewWebsocketHelper(ctx,
 		wss.WithEndpoint(URL),
 		wss.WithSubscriptions(subscriptions),
-		wss.WithProxyUrl(config.Proxy))
+		wss.WithProxyPool(config.ProxyPool))
 	if err != nil {
 		log.Error().Str("Player", "Bitstamp").Err(err).Msg("error in bitstamp.New")
 		return nil, err
@@ -134,7 +134,7 @@ func (f *BitstampFetcher) CacheVolumes(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	err := volumeFetcher(ctx, f.Proxy, f.FeedMap, &f.VolumeCacheMap)
+	err := volumeFetcher(ctx, f.ProxyPool.Current(), f.FeedMap, &f.VolumeCacheMap)
 	if err != nil {
 		log.Error().Str("Player", "Bitstamp").Err(err).Msg("error in fetchVolumes")
 	}
@@ -147,7 +147,7 @@ func (f *BitstampFetcher) CacheVolumes(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			err := volumeFetcher(ctx, f.Proxy, f.FeedMap, &f.VolumeCacheMap)
+			err := volumeFetcher(ctx, f.ProxyPool.Current(), f.FeedMap, &f.VolumeCacheMap)
 			if err != nil {
 				log.Error().Str("Player", "Bitstamp").Err(err).Msg("error in fetchVolumes")
 			}

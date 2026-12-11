@@ -36,7 +36,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 		wss.WithEndpoint(URL),
 		wss.WithSubscriptions(subscriptions),
 		wss.WithKeepalive(time.Duration(PingInterval)*time.Millisecond, ping),
-		wss.WithProxyUrl(config.Proxy))
+		wss.WithProxyPool(config.ProxyPool))
 	if err != nil {
 		log.Error().Str("Player", "Hashkey").Err(err).Msg("error in hashkey.New")
 		return nil, err
