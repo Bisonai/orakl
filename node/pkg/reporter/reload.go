@@ -2,6 +2,7 @@ package reporter
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"sort"
 
@@ -41,6 +42,9 @@ func pairIntervals(configs []Config) map[string]int {
 // pairs and groups are not touched.
 func (a *App) applyConfigs(ctx context.Context, configs []Config) error {
 	configs = configfetch.Onchain(configs)
+	if len(configs) == 0 {
+		return errors.New("no onchain configs") // would stop every reporter
+	}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()

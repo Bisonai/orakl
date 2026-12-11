@@ -157,6 +157,10 @@ func TestApplyConfigsIgnoresOffchain(t *testing.T) {
 	_, ok := a.LatestSubmittedDataMap.Load("C-D")
 	assert.False(t, ok, "offchain pair must leave deviation reporting")
 
+	// all offchain: refused, reporters kept
+	require.Error(t, a.applyConfigs(ctx, []Config{{Name: "A-B", SubmitInterval: interval(60000), Offchain: true}}))
+	assert.Equal(t, map[int][]string{60000: {"A-B"}}, groupPairs(a))
+
 	// flag removed: E-F starts being submitted
 	require.NoError(t, a.applyConfigs(ctx, []Config{
 		{Name: "A-B", SubmitInterval: interval(60000)},

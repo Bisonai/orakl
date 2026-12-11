@@ -5,7 +5,8 @@
 // the fetched bytes equal the last applied ones, and refused (current config
 // kept) when the fetch or parse fails or the bundle looks wrong: empty, an
 // entry without name, a duplicate name, or more than MaxDropRatio of the
-// entries gone at once. With Keep, the checks run on the kept entries only. A
+// entries gone at once. With Keep, the empty and drop checks run on the kept
+// entries only (names are checked on the whole bundle). A
 // refused or failed reload is retried on the next poll.
 //
 // Environment:
@@ -111,10 +112,14 @@ func (r *Reloader[T]) Reload(ctx context.Context) (bool, error) {
 	if err := json.Unmarshal(body, &entries); err != nil {
 		return false, fmt.Errorf("decode config %s: %w", r.path, err)
 	}
+	// names over the whole bundle (as the node validates it), size over kept entries
+	if err := r.checkNames(entries); err != nil {
+		return false, err
+	}
 	if r.keep != nil {
 		entries = slices.DeleteFunc(entries, func(e T) bool { return !r.keep(e) })
 	}
-	if err := r.check(entries); err != nil {
+	if err := r.checkSize(entries); err != nil {
 		return false, err
 	}
 	if err := r.apply(ctx, entries); err != nil {
@@ -124,10 +129,7 @@ func (r *Reloader[T]) Reload(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-func (r *Reloader[T]) check(entries []T) error {
-	if len(entries) == 0 {
-		return fmt.Errorf("refusing config %s: bundle is empty", r.path)
-	}
+func (r *Reloader[T]) checkNames(entries []T) error {
 	seen := make(map[string]struct{}, len(entries))
 	for _, e := range entries {
 		n := r.name(e)
@@ -138,6 +140,13 @@ func (r *Reloader[T]) check(entries []T) error {
 			return fmt.Errorf("refusing config %s: duplicate entry %s", r.path, n)
 		}
 		seen[n] = struct{}{}
+	}
+	return nil
+}
+
+func (r *Reloader[T]) checkSize(entries []T) error {
+	if len(entries) == 0 {
+		return fmt.Errorf("refusing config %s: bundle is empty", r.path)
 	}
 	if float64(len(entries)) < float64(r.count)*(1-MaxDropRatio) {
 		return fmt.Errorf("refusing config %s: %d entries, down from %d (max drop %.0f%%; restart to apply)", r.path, len(entries), r.count, MaxDropRatio*100)

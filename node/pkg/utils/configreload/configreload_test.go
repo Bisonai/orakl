@@ -254,6 +254,8 @@ func TestReloadKeepFiltersBeforeChecks(t *testing.T) {
 	for name, body := range map[string]string{
 		"all skipped":        `[{"name":"A","skip":true},{"name":"B","skip":true},{"name":"C","skip":true},{"name":"D","skip":true}]`,
 		"large drop by skip": `[{"name":"A"},{"name":"B","skip":true},{"name":"C","skip":true},{"name":"D","skip":true}]`,
+		"duplicate skipped":  `[{"name":"A"},{"name":"B"},{"name":"C"},{"name":"A","skip":true}]`,
+		"skipped no name":    `[{"name":"A"},{"name":"B"},{"name":"C"},{"name":"","skip":true}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			newServer(t, body)
