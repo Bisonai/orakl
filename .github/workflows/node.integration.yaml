@@ -1,0 +1,203 @@
+name: "node: integration tests"
+
+# Per-component node tests that need secrets, public RPC/websocket endpoints or
+# REQUIRE_TEST_ENV=1 (missing env fails instead of skipping), which `gate` can't
+# run. Branch pushes only, so secrets are available; `gate` stays the required check.
+# `changes` picks the components whose paths differ from master, and `test` runs
+# one matrix job per picked component. Editing this file runs all of them.
+on:
+  push:
+    branches-ignore:
+      - "master"
+  workflow_dispatch:
+    inputs:
+      all:
+        description: "Run every component, not only changed ones"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Detect changed components
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          predicate-quantifier: some-with-excludes
+          filters: |
+            node:
+              - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
+              - "node/**"
+              - "!node/**.md"
+              - "!node/pkg/dal/**"
+              - "!node/pkg/boot/**"
+              - "!node/pkg/checker/**"
+              - "!node/pkg/delegator/**"
+              - "!node/pkg/api/**"
+              - "!node/migrations/api/**"
+              - "!node/cmd/dal/**"
+              - "!node/cmd/boot_api/**"
+              - "!node/cmd/delegator/**"
+              - "!node/cmd/api/**"
+              - "!node/cmd/sentinel/**"
+              - "!node/pkg/reporter/**"
+              - "!node/pkg/raft/**"
+            api:
+              - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
+              - "node/pkg/api/**"
+            boot-api:
+              - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
+              - "node/pkg/boot/**"
+              - "node/cmd/boot_api/**"
+              - "node/go.mod"
+              - "node/go.sum"
+              - "node/pkg/libp2p/**"
+            dal:
+              - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
+              - "node/pkg/dal/**"
+              - "node/cmd/dal/**"
+            dal-stream:
+              - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
+              - "node/pkg/dalstream/**"
+              - "node/cmd/dal_stream/**"
+              - "node/pkg/dal/common/**"
+              - "node/pkg/utils/**"
+              - "node/go.mod"
+              - "node/go.sum"
+              - "dockerfiles/orakl-dal-stream.Dockerfile"
+            delegator:
+              - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
+              - "node/pkg/delegator/**"
+              - "node/cmd/delegator/**"
+            raft:
+              - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
+              - "node/pkg/raft/**"
+            reporter:
+              - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
+              - "node/pkg/reporter/**"
+            sentinel:
+              - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
+              - "node/pkg/checker/**"
+
+      # Output names only: a job output holding the config gets dropped when any
+      # value equals a registered secret, and the config has short test values.
+      - name: Pick components
+        id: matrix
+        env:
+          CHANGES: ${{ steps.filter.outputs.changes }}
+          ALL: ${{ github.event_name == 'workflow_dispatch' && inputs.all }}
+        run: |
+          if [ "$ALL" = true ]; then
+            names=$(jq -c 'map(.name)' .github/node-integration.json)
+          else
+            names=$(jq -c --argjson changed "${CHANGES:-[]}" \
+              'map(.name) | map(select(. as $n | $changed | index($n)))' .github/node-integration.json)
+          fi
+          echo "components: ${names}"
+          echo "matrix=${names}" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.matrix != '[]' && needs.changes.outputs.matrix != ''
+    name: ${{ matrix.component }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        component: ${{ fromJSON(needs.changes.outputs.matrix) }}
+    defaults:
+      run:
+        working-directory: node
+    services:
+      postgres:
+        image: postgres
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: orakl-test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      redis:
+        image: redis
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: node/go.mod
+          cache-dependency-path: node/go.sum
+      - name: Install Task
+        uses: arduino/setup-task@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      # Config from .github/node-integration.json: env goes to GITHUB_ENV, the rest
+      # to step outputs (migrate, docker, which secrets) used below.
+      - name: Load component config
+        id: cfg
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          cfg=$(jq -ce --arg n "$COMPONENT" '.[] | select(.name == $n)' ../.github/node-integration.json)
+          jq -r '.env // {} | to_entries[] | "\(.key)=\(.value)"' <<<"$cfg" >> "$GITHUB_ENV"
+          for k in migrate docker signer reporter eth_reporter fee_payer; do
+            echo "${k}=$(jq -r --arg k "$k" '.[$k] // ""' <<<"$cfg")" >> "$GITHUB_OUTPUT"
+          done
+          jq -r '.run' <<<"$cfg" > "$RUNNER_TEMP/run.sh"
+      - name: Install golang-migrate
+        if: steps.cfg.outputs.migrate != ''
+        run: |
+          curl -fsSL -o migrate.tar.gz https://github.com/golang-migrate/migrate/releases/download/v4.17.0/migrate.linux-amd64.tar.gz
+          echo "26c53c9162c9c4aaa84c47cd12455d4a9ac725befbe82850a5937b5ec1e7b8e6  migrate.tar.gz" | sha256sum -c -
+          tar xzf migrate.tar.gz migrate
+          sudo mv ./migrate /usr/local/bin/migrate
+      - name: Migrate up
+        if: steps.cfg.outputs.migrate != ''
+        env:
+          SCHEMA: ${{ steps.cfg.outputs.migrate }}
+        run: migrate -database "postgresql://postgres:postgres@localhost:5432/orakl-test?search_path=public&sslmode=disable" -path "./migrations/${SCHEMA}" up
+      - name: Test
+        env:
+          SIGNER_PK: ${{ steps.cfg.outputs.signer == 'true' && secrets.TEST_DELEGATOR_REPORTER_PK || '' }}
+          KAIA_REPORTER_PK: ${{ steps.cfg.outputs.reporter == 'true' && secrets.TEST_DELEGATOR_REPORTER_PK || '' }}
+          ETH_REPORTER_PK: ${{ steps.cfg.outputs.eth_reporter == 'true' && secrets.TEST_DELEGATOR_REPORTER_PK || '' }}
+          TEST_FEE_PAYER_PK: ${{ steps.cfg.outputs.fee_payer == 'true' && secrets.DELEGATOR_FEEPAYER_PK || '' }}
+        run: bash -e "$RUNNER_TEMP/run.sh"
+      - name: Build image
+        if: steps.cfg.outputs.docker != ''
+        working-directory: .
+        env:
+          DOCKERFILE: ${{ steps.cfg.outputs.docker }}
+        run: docker build -f "$DOCKERFILE" .

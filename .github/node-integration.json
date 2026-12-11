@@ -1,0 +1,103 @@
+[
+  {
+    "name": "node",
+    "run": "task local:test",
+    "migrate": "node",
+    "signer": true,
+    "reporter": true,
+    "eth_reporter": true,
+    "fee_payer": true,
+    "env": {
+      "REQUIRE_TEST_ENV": "1",
+      "DATABASE_URL": "postgresql://postgres:postgres@localhost:5432/orakl-test?search_path=public",
+      "REDIS_HOST": "localhost",
+      "REDIS_PORT": "6379",
+      "ENCRYPT_PASSWORD": "anything",
+      "KAIA_WEBSOCKET_URL": "wss://public-en.node.kaia.io/ws",
+      "ETH_WEBSOCKET_URL": "wss://ethereum-rpc.publicnode.com",
+      "BSC_WEBSOCKET_URL": "wss://bsc-rpc.publicnode.com",
+      "POLYGON_WEBSOCKET_URL": "wss://polygon-bor-rpc.publicnode.com",
+      "KAIA_PROVIDER_URL": "https://public-en-kairos.node.kaia.io",
+      "ETH_PROVIDER_URL": "wss://ethereum-sepolia-rpc.publicnode.com",
+      "SUBMISSION_PROXY_CONTRACT": "0xE2bA32d006e6FEd86AeA2502C561540c28CF65e9",
+      "CHAIN": "test"
+    }
+  },
+  {
+    "name": "api",
+    "run": "go test ./pkg/api/tests -v",
+    "migrate": "api",
+    "env": {
+      "REQUIRE_TEST_ENV": "1",
+      "DATABASE_URL": "postgresql://postgres:postgres@localhost:5432/orakl-test?search_path=public",
+      "ENCRYPT_PASSWORD": "abc123",
+      "REDIS_HOST": "localhost",
+      "REDIS_PORT": "6379",
+      "TEST_MODE": "true"
+    }
+  },
+  {
+    "name": "boot-api",
+    "run": "task local:test-boot",
+    "env": {}
+  },
+  {
+    "name": "dal",
+    "run": "task local:test-dal",
+    "signer": true,
+    "env": {
+      "REQUIRE_TEST_ENV": "1",
+      "REDIS_HOST": "localhost",
+      "REDIS_PORT": "6379",
+      "KAIA_PROVIDER_URL": "https://public-en-kairos.node.kaia.io",
+      "KAIA_WEBSOCKET_URL": "wss://public-en-kairos.node.kaia.io/ws",
+      "SUBMISSION_PROXY_CONTRACT": "0x35bA1102A4954147272782302856BD8440227B85",
+      "API_KEY": "OraklTestApiKey"
+    }
+  },
+  {
+    "name": "dal-stream",
+    "run": "go vet ./pkg/dalstream/... ./cmd/dal_stream/... && task local:test-dal-stream",
+    "docker": "dockerfiles/orakl-dal-stream.Dockerfile",
+    "env": {}
+  },
+  {
+    "name": "delegator",
+    "run": "go test ./pkg/delegator/... -v",
+    "env": {
+      "REQUIRE_TEST_ENV": "1"
+    }
+  },
+  {
+    "name": "raft",
+    "run": "task local:test-raft && task local:test-cluster",
+    "env": {
+      "REQUIRE_TEST_ENV": "1",
+      "ENCRYPT_PASSWORD": "anything"
+    }
+  },
+  {
+    "name": "reporter",
+    "run": "task local:test-reporter",
+    "signer": true,
+    "reporter": true,
+    "env": {
+      "REQUIRE_TEST_ENV": "1",
+      "REDIS_HOST": "localhost",
+      "REDIS_PORT": "6379",
+      "KAIA_WEBSOCKET_URL": "wss://public-en-kairos.node.kaia.io/ws",
+      "KAIA_PROVIDER_URL": "https://public-en-kairos.node.kaia.io",
+      "SUBMISSION_PROXY_CONTRACT": "0xE2bA32d006e6FEd86AeA2502C561540c28CF65e9",
+      "CHAIN": "test"
+    }
+  },
+  {
+    "name": "sentinel",
+    "run": "task local:test-sentinel",
+    "env": {
+      "REQUIRE_TEST_ENV": "1",
+      "CHAIN": "kairos",
+      "JSON_RPC_URL": "https://public-en-kairos.node.kaia.io"
+    }
+  }
+]
