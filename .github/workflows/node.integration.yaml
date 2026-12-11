@@ -25,6 +25,9 @@ concurrency:
 
 jobs:
   changes:
+    # Dependabot pushes get no Actions secrets, so secret-gated components would
+    # fail; its PRs only bump actions and `gate` still runs on them.
+    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
