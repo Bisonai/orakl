@@ -127,7 +127,7 @@ func Default() *Store {
 	return defaultStore
 }
 
-// URL is the primary-source orakl-config bundle for $CHAIN (default kairos).
+// URL is the orakl-config bundle URL for $CHAIN (default kairos).
 func URL() string {
 	return configfetch.URL(feedsPath())
 }

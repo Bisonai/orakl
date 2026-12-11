@@ -23,12 +23,12 @@ import (
 	"bisonai.com/orakl/node/pkg/utils/request"
 )
 
-// GitHub App source: when CONFIG_GITHUB_APP_CLIENT_ID,
-// CONFIG_GITHUB_INSTALLATION_ID and CONFIG_GITHUB_APP_KEY (the App private key
-// PEM; escaped "\n" newlines are accepted for single-line env files) are all set,
-// configs are read from the orakl-config repo through the GitHub contents API
-// with a short-lived installation token, and that source is tried first.
-// CONFIG_GITHUB_REF (default master) selects the branch, tag or commit.
+// GitHub App source: CONFIG_GITHUB_APP_CLIENT_ID, CONFIG_GITHUB_INSTALLATION_ID
+// and CONFIG_GITHUB_APP_KEY (the App private key PEM; escaped "\n" newlines are
+// accepted for single-line env files) must all be set. Configs are read from
+// the orakl-config repo through the GitHub contents API with a short-lived
+// installation token. CONFIG_GITHUB_REF (default master) selects the branch,
+// tag or commit.
 const (
 	githubOwner      = "Bisonai"
 	githubRepo       = "orakl-config"
@@ -56,14 +56,14 @@ var (
 	apps   = map[string]*githubApp{} // keyed by config, so the token cache survives env re-reads
 )
 
-// githubFromEnv returns the configured App, nil when none is configured, or an
-// error when only some of the variables are set.
+// githubFromEnv returns the configured App, or an error when any of the
+// variables is missing.
 func githubFromEnv() (*githubApp, error) {
 	clientID := os.Getenv("CONFIG_GITHUB_APP_CLIENT_ID")
 	installationID := os.Getenv("CONFIG_GITHUB_INSTALLATION_ID")
 	keyPEM := os.Getenv("CONFIG_GITHUB_APP_KEY")
 	if clientID == "" && installationID == "" && keyPEM == "" {
-		return nil, nil
+		return nil, errors.New("orakl-config GitHub App not configured: set CONFIG_GITHUB_APP_CLIENT_ID, CONFIG_GITHUB_INSTALLATION_ID and CONFIG_GITHUB_APP_KEY")
 	}
 	if clientID == "" || installationID == "" || keyPEM == "" {
 		return nil, errors.New("CONFIG_GITHUB_APP_CLIENT_ID, CONFIG_GITHUB_INSTALLATION_ID and CONFIG_GITHUB_APP_KEY must be set together")

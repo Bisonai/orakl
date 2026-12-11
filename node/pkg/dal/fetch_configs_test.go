@@ -4,27 +4,24 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
 	errorsentinel "bisonai.com/orakl/node/pkg/error"
+	"bisonai.com/orakl/node/pkg/utils/configfetch/configfetchtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// Retry/fallback behaviour is covered in pkg/utils/configfetch; these
+// Retry behaviour is covered in pkg/utils/configfetch; these
 // tests only check the DAL wrapper (path + decoding + error propagation).
 
 const validConfigsBody = `[{"id":1,"name":"BTC-USDT","fetchInterval":2000,"aggregateInterval":5000,"submitInterval":15000}]`
 
-// withFetchServer points configfetch at an httptest server (no fallback).
+// withFetchServer serves configfetch requests from handler.
 func withFetchServer(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
-	t.Setenv("CONFIG_BASE_URL", srv.URL)
-	t.Setenv("CONFIG_FALLBACK_URL", "")
+	configfetchtest.Serve(t, handler)
 }
 
 func TestFetchConfigsDecodesBundle(t *testing.T) {
