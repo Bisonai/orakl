@@ -38,6 +38,10 @@ func (ws *WebsocketHelper) Dial(ctx context.Context) error {
 
 		proxyTransport := http.DefaultTransport.(*http.Transport).Clone()
 		proxyTransport.Proxy = http.ProxyURL(proxyURL)
+		// this transport is used for one dial only: a refused handshake (e.g.
+		// 403) leaves its connection idle here, open until the proxy times it
+		// out. A successful websocket is hijacked, so it is not affected.
+		defer proxyTransport.CloseIdleConnections()
 
 		dialOption = &websocket.DialOptions{
 			HTTPClient: &http.Client{
