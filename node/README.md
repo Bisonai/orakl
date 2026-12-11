@@ -99,7 +99,7 @@ APP_PORT=<Your App Port>
 # Optional metrics-only port (node); serves just GET /metrics (same as /api/v1/metrics), no auth, must differ from APP_PORT. Unset = disabled
 METRICS_PORT=<Your Metrics Port>
 
-# Optional admin API bearer token (env or Vault); when set, state-changing admin requests (not GET/HEAD/OPTIONS) need `Authorization: Bearer <token>`. Unset = no auth. See [Admin API auth](#admin-api-auth)
+# Optional admin API bearer token (env); when set, state-changing admin requests (not GET/HEAD/OPTIONS) need `Authorization: Bearer <token>`. Unset = no auth. See [Admin API auth](#admin-api-auth)
 ADMIN_TOKEN=<Your Admin Token>
 
 # PostgreSQL connection URL
@@ -242,9 +242,9 @@ cp .env.local .env
 
 ## Admin API auth
 
-Set `ADMIN_TOKEN` (env, or the Vault secret when Vault is configured) to require `Authorization: Bearer <ADMIN_TOKEN>` on every state-changing admin request (any method other than `GET`/`HEAD`/`OPTIONS`, incl. unknown paths); missing or wrong token → `401`. Unset = no auth (opt-in per deployment; startup logs a warning). Surrounding whitespace is ignored. The token is compared in constant time and never logged. There is no rate limit on failed attempts, so use a high-entropy token, e.g. `openssl rand -hex 32`. Read-only `GET`s stay open so k8s probes, Prometheus scraping and sentinel (peercount, metrics) need no token; they expose no secrets. The separate `METRICS_PORT` listener is never authenticated.
+Set `ADMIN_TOKEN` (env) to require `Authorization: Bearer <ADMIN_TOKEN>` on every state-changing admin request (any method other than `GET`/`HEAD`/`OPTIONS`, incl. unknown paths); missing or wrong token → `401`. Unset = no auth (opt-in per deployment; startup logs a warning). Surrounding whitespace is ignored. The token is compared in constant time and never logged. There is no rate limit on failed attempts, so use a high-entropy token, e.g. `openssl rand -hex 32`. Read-only `GET`s stay open so k8s probes, Prometheus scraping and sentinel (peercount, metrics) need no token; they expose no secrets. The separate `METRICS_PORT` listener is never authenticated.
 
-Set `ADMIN_AUTH_REQUIRED=true` to make the token mandatory: if the resolved `ADMIN_TOKEN` is empty (unset, blank, or the Vault read failed and env is empty), the admin server refuses to start and `nodebin` exits non-zero at startup (before joining the network) instead of running unauthenticated. Read from env only.
+Set `ADMIN_AUTH_REQUIRED=true` to make the token mandatory: if the resolved `ADMIN_TOKEN` is empty (unset or blank), the admin server refuses to start and `nodebin` exits non-zero at startup (before joining the network) instead of running unauthenticated. Read from env only.
 
 | `ADMIN_AUTH_REQUIRED` ([`strconv.ParseBool`](https://pkg.go.dev/strconv#ParseBool)) | `ADMIN_TOKEN` set | `ADMIN_TOKEN` empty                |
 | ---------------------------------------------- | ----------------- | ---------------------------------- |
@@ -300,7 +300,7 @@ nodebin state list            # address<TAB>state<TAB>tx_hash<TAB>updated_at, th
 
 ## Admin CLI
 
-`nodebin admin <command>` calls the admin API of the node running in the same pod (`http://127.0.0.1:$APP_PORT`, `APP_PORT` defaults to `8088`). If `ADMIN_TOKEN` is set (Vault secret when Vault is configured, else env), it sends `Authorization: Bearer <ADMIN_TOKEN>`; otherwise no header. If the secrets env file `$ADMIN_SECRETS_ENV_FILE` (default `/secrets/env`; `export NAME='value'` lines an init container writes and the node's start command sources, which a `kubectl exec` process does not inherit) exists, its `ADMIN_TOKEN`, `ADMIN_AUTH_REQUIRED` and `APP_PORT` override the env first, as for the node process; an unreadable or unparsable file is an error. With `ADMIN_AUTH_REQUIRED=true` and no token, commands fail (exit `1`) without sending a request. The token never leaves the pod and is never printed. Each call prints the HTTP status and response body, has a per-call timeout (`-timeout`, default `2m`, e.g. `nodebin admin -timeout 5m reload`), and exits non-zero on a non-2xx response or connection error. `nodebin admin help` prints the usage; invalid usage prints it and exits `2`.
+`nodebin admin <command>` calls the admin API of the node running in the same pod (`http://127.0.0.1:$APP_PORT`, `APP_PORT` defaults to `8088`). If `ADMIN_TOKEN` is set (env), it sends `Authorization: Bearer <ADMIN_TOKEN>`; otherwise no header. If the secrets env file `$ADMIN_SECRETS_ENV_FILE` (default `/secrets/env`; `export NAME='value'` lines an init container writes and the node's start command sources, which a `kubectl exec` process does not inherit) exists, its `ADMIN_TOKEN`, `ADMIN_AUTH_REQUIRED` and `APP_PORT` override the env first, as for the node process; an unreadable or unparsable file is an error. With `ADMIN_AUTH_REQUIRED=true` and no token, commands fail (exit `1`) without sending a request. The token never leaves the pod and is never printed. Each call prints the HTTP status and response body, has a per-call timeout (`-timeout`, default `2m`, e.g. `nodebin admin -timeout 5m reload`), and exits non-zero on a non-2xx response or connection error. `nodebin admin help` prints the usage; invalid usage prints it and exits `2`.
 
 ```sh
 kubectl exec <node-pod> -- nodebin admin reload
@@ -506,8 +506,6 @@ go test ./...
 ```
 
 `SIGNER_PK` must be whitelisted on `SUBMISSION_PROXY_CONTRACT`, and `KAIA_REPORTER_PK` must hold funds for the submission tests. Chain helper tests need a reporter key (`KAIA_REPORTER_PK` / `ETH_REPORTER_PK`) even for read-only calls. CI sets these per workflow (`.github/workflows/*.test.yaml`).
-
-The skip check reads only the process environment: values the code would otherwise load from Vault (`secrets.GetSecret`) must be exported as env vars too.
 
 Set `REQUIRE_TEST_ENV=1` when the environment is supposed to be complete: missing variables then fail the test (same message, naming the variables) instead of skipping it, so a renamed or missing CI secret turns the run red. The push workflows that provide their tests' env set it (`node`, `reporter`, `dal`, `api`, `sentinel`, `raft`, `delegator` `.test.yaml`); leave it unset for runs without secrets. It is not derived from `CI=true`.
 

@@ -74,7 +74,7 @@ type signerCandidate struct {
 }
 
 // getSignerPk returns a bootstrap private key (0x-trimmed) from an operator-supplied key or the
-// Vault SIGNER_PK secret. It is used ONLY to seed an empty keyring; it does not decide which key
+// SIGNER_PK env var. It is used ONLY to seed an empty keyring; it does not decide which key
 // signs (the on-chain whitelist does — see reconcile).
 func getSignerPk(config SignerConfig) (string, error) {
 	if config.pk != "" {

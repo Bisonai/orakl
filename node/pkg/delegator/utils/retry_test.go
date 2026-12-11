@@ -15,21 +15,19 @@ import (
 func noFeePayerSource(t *testing.T) {
 	t.Helper()
 	t.Setenv("DELEGATOR_FEEPAYER_PK", "")
-	t.Setenv("USE_VAULT", "false")
-	t.Setenv("USE_GOOGLE_SECRET_MANAGER", "false")
+	t.Setenv(EnvUseOnePassword, "false")
 }
 
 // The retry goroutine has no fiber recover middleware above it, so a panicking
 // secret-store client would kill the process once per interval.
 func TestReloadFeePayerRecoversPanic(t *testing.T) {
 	t.Setenv("DELEGATOR_FEEPAYER_PK", "")
-	t.Setenv("USE_VAULT", "true")
-	t.Setenv("USE_GOOGLE_SECRET_MANAGER", "false")
+	t.Setenv(EnvUseOnePassword, "true")
 
-	orig := loadFeePayerFromVault
-	t.Cleanup(func() { loadFeePayerFromVault = orig; UpdateFeePayer("") })
-	loadFeePayerFromVault = func(context.Context) (string, error) {
-		panic("vault client blew up")
+	orig := loadFeePayerFromOnePassword
+	t.Cleanup(func() { loadFeePayerFromOnePassword = orig; UpdateFeePayer("") })
+	loadFeePayerFromOnePassword = func(context.Context) (string, error) {
+		panic("1password client blew up")
 	}
 
 	err := reloadFeePayer(context.Background())
@@ -39,7 +37,7 @@ func TestReloadFeePayerRecoversPanic(t *testing.T) {
 	if !strings.Contains(err.Error(), "panic while loading fee payer") {
 		t.Fatalf("reloadFeePayer() = %v, want the panic surfaced as an error", err)
 	}
-	if !strings.Contains(err.Error(), "vault client blew up") {
+	if !strings.Contains(err.Error(), "1password client blew up") {
 		t.Fatalf("reloadFeePayer() = %v, want the panic value preserved", err)
 	}
 }
@@ -48,13 +46,12 @@ func TestReloadFeePayerRecoversPanic(t *testing.T) {
 // dressed up as a panic.
 func TestReloadFeePayerPassesThroughError(t *testing.T) {
 	t.Setenv("DELEGATOR_FEEPAYER_PK", "")
-	t.Setenv("USE_VAULT", "true")
-	t.Setenv("USE_GOOGLE_SECRET_MANAGER", "false")
+	t.Setenv(EnvUseOnePassword, "true")
 
-	orig := loadFeePayerFromVault
-	sentinel := errors.New("vault unreachable")
-	t.Cleanup(func() { loadFeePayerFromVault = orig; UpdateFeePayer("") })
-	loadFeePayerFromVault = func(context.Context) (string, error) { return "", sentinel }
+	orig := loadFeePayerFromOnePassword
+	sentinel := errors.New("1password unreachable")
+	t.Cleanup(func() { loadFeePayerFromOnePassword = orig; UpdateFeePayer("") })
+	loadFeePayerFromOnePassword = func(context.Context) (string, error) { return "", sentinel }
 
 	err := reloadFeePayer(context.Background())
 	if !errors.Is(err, sentinel) {

@@ -186,7 +186,7 @@ func TestResolveAdminToken(t *testing.T) {
 	}
 }
 
-// AdminToken reads both env vars (secrets falls back to env when Vault is not initialized).
+// AdminToken reads both env vars.
 func TestAdminTokenFromEnv(t *testing.T) {
 	t.Setenv(AdminTokenEnv, "")
 	t.Setenv(AdminAuthRequiredEnv, "true")
