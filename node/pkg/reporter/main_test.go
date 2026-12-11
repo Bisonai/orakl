@@ -7,10 +7,10 @@ import (
 	"testing"
 
 	"net/http"
-	"net/http/httptest"
 
 	"bisonai.com/orakl/node/pkg/db"
 	"bisonai.com/orakl/node/pkg/testutil/testenv"
+	"bisonai.com/orakl/node/pkg/utils/configfetch/configfetchtest"
 	"github.com/rs/zerolog"
 )
 
@@ -44,16 +44,17 @@ const testConfigsFixture = `[
 func TestMain(m *testing.M) {
 	zerolog.SetGlobalLevel(zerolog.InfoLevel)
 
-	// Serve the config bundle locally so the reporter tests never hit the live
-	// config.orakl.network CDN (whose test_configs.json was removed in
-	// orakl-config #208 -> 404). The handler is path-agnostic, so it keeps
-	// working across the _configs.json -> _feeds.json rename (#2587).
-	configServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// Serve the config bundle locally so the reporter tests never hit the
+	// network. The handler is path-agnostic, so it keeps working across the
+	// _configs.json -> _feeds.json rename (#2587).
+	restoreConfig, err := configfetchtest.Install(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(testConfigsFixture))
 	}))
-	os.Setenv("CONFIG_BASE_URL", configServer.URL)
-	os.Setenv("CONFIG_FALLBACK_URL", "")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 
 	stopRedis, err := testenv.StartRedis()
 	if err != nil {
@@ -65,6 +66,6 @@ func TestMain(m *testing.M) {
 
 	db.CloseRedis()
 	stopRedis()
-	configServer.Close()
+	restoreConfig()
 	os.Exit(code)
 }

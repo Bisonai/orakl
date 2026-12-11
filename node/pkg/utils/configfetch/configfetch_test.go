@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,22 +16,29 @@ import (
 
 const validBundle = `[{"name":"BTC-USDT","feeds":[]}]`
 
-// fastPolicy shrinks the retry policy and clears the env for one test.
+// fastPolicy shrinks the retry policy and clears the App env for one test.
 func fastPolicy(t *testing.T) {
 	t.Helper()
 	origRounds, origBackoff, origTimeout := rounds, backoff, timeout
 	rounds, backoff, timeout = 3, time.Millisecond, 100*time.Millisecond
 	t.Cleanup(func() { rounds, backoff, timeout = origRounds, origBackoff, origTimeout })
-	t.Setenv("CONFIG_BASE_URL", "")
-	t.Setenv("CONFIG_FALLBACK_URL", "")
+	for _, k := range []string{"CONFIG_GITHUB_APP_CLIENT_ID", "CONFIG_GITHUB_INSTALLATION_ID", "CONFIG_GITHUB_APP_KEY", "CONFIG_GITHUB_REF"} {
+		t.Setenv(k, "")
+	}
 }
 
-// server answers with the given handlers in order (the last one repeats) and
-// counts requests.
-func server(t *testing.T, handlers ...http.HandlerFunc) (*httptest.Server, *atomic.Int32) {
+// server configures the App against a fake GitHub API that mints tokens and
+// answers contents requests with the given handlers in order (the last one
+// repeats); it counts contents requests.
+func server(t *testing.T, handlers ...http.HandlerFunc) *atomic.Int32 {
 	t.Helper()
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/access_tokens") {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"token":"tok","expires_at":"` + time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + `"}`))
+			return
+		}
 		i := int(n.Add(1)) - 1
 		if i >= len(handlers) {
 			i = len(handlers) - 1
@@ -39,7 +46,9 @@ func server(t *testing.T, handlers ...http.HandlerFunc) (*httptest.Server, *atom
 		handlers[i](w, r)
 	}))
 	t.Cleanup(srv.Close)
-	return srv, &n
+	keyPEM, _ := writeKey(t, false)
+	useGitHub(t, &fakeGitHub{srv: srv}, keyPEM)
+	return &n
 }
 
 func status(code int) http.HandlerFunc {
@@ -57,24 +66,22 @@ func stall(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func TestDefaults(t *testing.T) {
+func TestURL(t *testing.T) {
 	fastPolicy(t)
-	os.Unsetenv("CONFIG_BASE_URL")
-	os.Unsetenv("CONFIG_FALLBACK_URL")
-	assert.Equal(t, []string{DefaultBaseURL, DefaultFallbackURL}, baseURLs())
-	assert.Equal(t, "https://config.orakl.network/mainnet_feeds.json", URL(FeedsPath("mainnet")))
-	assert.Equal(t, "https://config.orakl.network/kairos_feeds.json", URL(FeedsPath("kairos")))
+	assert.Equal(t, "https://api.github.com/repos/Bisonai/orakl-config/contents/mainnet_feeds.json?ref=master", URL(FeedsPath("mainnet")))
+	assert.Equal(t, "https://api.github.com/repos/Bisonai/orakl-config/contents/kairos_feeds.json?ref=master", URL(FeedsPath("kairos")))
+}
 
-	t.Setenv("CONFIG_BASE_URL", "http://primary/")
-	t.Setenv("CONFIG_FALLBACK_URL", "")
-	assert.Equal(t, []string{"http://primary"}, baseURLs())
+func TestAppNotConfigured(t *testing.T) {
+	fastPolicy(t)
+	_, err := Fetch(context.Background(), FeedsPath("mainnet"))
+	require.ErrorContains(t, err, "GitHub App not configured")
 }
 
 func TestRetriesTransientThenSucceeds(t *testing.T) {
 	fastPolicy(t)
 	rounds = 4
-	srv, n := server(t, status(503), status(429), stall, body(validBundle))
-	t.Setenv("CONFIG_BASE_URL", srv.URL)
+	n := server(t, status(503), status(429), stall, body(validBundle))
 
 	got, err := Get[[]map[string]any](context.Background(), FeedsPath("mainnet"))
 	require.NoError(t, err)
@@ -82,36 +89,9 @@ func TestRetriesTransientThenSucceeds(t *testing.T) {
 	assert.Equal(t, int32(4), n.Load())
 }
 
-func TestFallbackUsedWhenPrimaryFails(t *testing.T) {
-	fastPolicy(t)
-	primary, pn := server(t, status(502))
-	fallback, fn := server(t, body(validBundle))
-	t.Setenv("CONFIG_BASE_URL", primary.URL)
-	t.Setenv("CONFIG_FALLBACK_URL", fallback.URL)
-
-	b, err := Fetch(context.Background(), "/mag7/mainnet/AAPL.json")
-	require.NoError(t, err)
-	assert.JSONEq(t, validBundle, string(b))
-	assert.Equal(t, int32(1), pn.Load())
-	assert.Equal(t, int32(1), fn.Load())
-}
-
-func TestFallbackUsedOnInvalidJSON(t *testing.T) {
-	fastPolicy(t)
-	primary, _ := server(t, body("<html>error</html>"))
-	fallback, _ := server(t, body(validBundle))
-	t.Setenv("CONFIG_BASE_URL", primary.URL)
-	t.Setenv("CONFIG_FALLBACK_URL", fallback.URL)
-
-	b, err := Fetch(context.Background(), FeedsPath("mainnet"))
-	require.NoError(t, err)
-	assert.JSONEq(t, validBundle, string(b))
-}
-
 func TestAllTransientFailsAfterRounds(t *testing.T) {
 	fastPolicy(t)
-	srv, n := server(t, status(502))
-	t.Setenv("CONFIG_BASE_URL", srv.URL)
+	n := server(t, status(502))
 
 	_, err := Fetch(context.Background(), FeedsPath("mainnet"))
 	require.Error(t, err)
@@ -121,8 +101,7 @@ func TestAllTransientFailsAfterRounds(t *testing.T) {
 
 func TestNotFoundIsNotRetried(t *testing.T) {
 	fastPolicy(t)
-	srv, n := server(t, status(404))
-	t.Setenv("CONFIG_BASE_URL", srv.URL)
+	n := server(t, status(404))
 
 	_, err := Fetch(context.Background(), FeedsPath("mainnet"))
 	require.Error(t, err)
@@ -131,8 +110,7 @@ func TestNotFoundIsNotRetried(t *testing.T) {
 
 func TestInvalidJSONIsNotRetried(t *testing.T) {
 	fastPolicy(t)
-	srv, n := server(t, body("not json"))
-	t.Setenv("CONFIG_BASE_URL", srv.URL)
+	n := server(t, body("not json"))
 
 	_, err := Fetch(context.Background(), FeedsPath("mainnet"))
 	require.Error(t, err)
@@ -143,8 +121,7 @@ func TestInvalidJSONIsNotRetried(t *testing.T) {
 func TestCtxCancelDuringBackoff(t *testing.T) {
 	fastPolicy(t)
 	backoff = time.Hour
-	srv, _ := server(t, status(503))
-	t.Setenv("CONFIG_BASE_URL", srv.URL)
+	server(t, status(503))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -155,15 +132,8 @@ func TestCtxCancelDuringBackoff(t *testing.T) {
 	assert.True(t, errors.Is(err, context.Canceled), "got %v", err)
 }
 
-func TestInvalidInputs(t *testing.T) {
+func TestInvalidPath(t *testing.T) {
 	fastPolicy(t)
 	_, err := Fetch(context.Background(), "mainnet_feeds.json")
-	assert.Error(t, err)
-
-	for _, u := range []string{"example.com", "/path-only", "ftp://example.com", "mailto:x@example.com"} {
-		t.Setenv("CONFIG_BASE_URL", u)
-		_, err := Fetch(context.Background(), FeedsPath("mainnet"))
-		assert.Error(t, err, u)
-		assert.Contains(t, err.Error(), "invalid config base url", u)
-	}
+	assert.ErrorContains(t, err, "invalid config path")
 }

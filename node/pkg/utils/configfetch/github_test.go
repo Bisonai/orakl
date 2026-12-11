@@ -12,7 +12,6 @@ import (
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -191,43 +190,15 @@ func TestGitHubAppWrongKeyFailsFast(t *testing.T) {
 	assert.EqualValues(t, 0, f.gets.Load())
 }
 
-func TestGitHubAppSources(t *testing.T) {
+func TestGitHubAppRef(t *testing.T) {
 	fastPolicy(t)
 	keyFile, key := writeKey(t, false)
 	f := newFakeGitHub(t, &key.PublicKey, "Iv1.test", "123", validBundle)
 	useGitHub(t, f, keyFile)
 
-	// App set: public URL defaults are dropped.
-	os.Unsetenv("CONFIG_BASE_URL")
-	os.Unsetenv("CONFIG_FALLBACK_URL")
-	srcs, err := sources()
-	require.NoError(t, err)
-	require.Len(t, srcs, 1)
 	assert.Equal(t, f.srv.URL+"/repos/Bisonai/orakl-config/contents/mainnet_feeds.json?ref=master", URL(FeedsPath("mainnet")))
-
-	// Explicit URLs are tried after the App source.
-	t.Setenv("CONFIG_BASE_URL", "http://a/")
-	t.Setenv("CONFIG_FALLBACK_URL", "http://b")
 	t.Setenv("CONFIG_GITHUB_REF", "abc123")
-	srcs, err = sources()
-	require.NoError(t, err)
-	require.Len(t, srcs, 3)
-	assert.Equal(t, "http://a/x.json", srcs[1].url("/x.json"))
-	assert.Equal(t, "http://b/x.json", srcs[2].url("/x.json"))
-	assert.Contains(t, srcs[0].url("/x.json"), "?ref=abc123")
-}
-
-func TestGitHubAppFallsBackToURL(t *testing.T) {
-	fastPolicy(t)
-	keyFile, key := writeKey(t, false)
-	f := newFakeGitHub(t, &key.PublicKey, "Iv1.test", "123", validBundle)
-	useGitHub(t, f, keyFile)
-	f.reject.Store(100)
-	srv, _ := server(t, body(validBundle))
-	t.Setenv("CONFIG_FALLBACK_URL", srv.URL)
-
-	_, err := Fetch(context.Background(), FeedsPath("mainnet"))
-	require.NoError(t, err)
+	assert.Contains(t, URL("/x.json"), "?ref=abc123")
 }
 
 func TestGitHubAppPartialEnv(t *testing.T) {

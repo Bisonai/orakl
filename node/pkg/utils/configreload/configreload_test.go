@@ -3,13 +3,13 @@ package configreload
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/utils/configfetch/configfetchtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -34,7 +34,7 @@ func (b *bundleServer) set(body string, status int) {
 func newServer(t *testing.T, body string) *bundleServer {
 	t.Helper()
 	b := &bundleServer{body: body}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	configfetchtest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		if b.status != 0 {
@@ -43,9 +43,6 @@ func newServer(t *testing.T, body string) *bundleServer {
 		}
 		_, _ = w.Write([]byte(b.body))
 	}))
-	t.Cleanup(srv.Close)
-	t.Setenv("CONFIG_BASE_URL", srv.URL)
-	t.Setenv("CONFIG_FALLBACK_URL", "")
 	return b
 }
 

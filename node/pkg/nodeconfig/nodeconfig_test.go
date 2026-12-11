@@ -27,10 +27,11 @@ func parse(t *testing.T, s string) []Entry {
 }
 
 func TestURL(t *testing.T) {
+	t.Setenv("CONFIG_GITHUB_REF", "")
 	cases := map[string]string{
-		"mainnet": "https://config.orakl.network/mainnet_feeds.json",
-		"kairos":  "https://config.orakl.network/kairos_feeds.json",
-		"":        "https://config.orakl.network/kairos_feeds.json",
+		"mainnet": "https://api.github.com/repos/Bisonai/orakl-config/contents/mainnet_feeds.json?ref=master",
+		"kairos":  "https://api.github.com/repos/Bisonai/orakl-config/contents/kairos_feeds.json?ref=master",
+		"":        "https://api.github.com/repos/Bisonai/orakl-config/contents/kairos_feeds.json?ref=master",
 	}
 	for chain, want := range cases {
 		t.Setenv("CHAIN", chain)

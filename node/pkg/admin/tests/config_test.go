@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"bisonai.com/orakl/node/pkg/nodeconfig"
+	"bisonai.com/orakl/node/pkg/utils/configfetch/configfetchtest"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -37,35 +38,26 @@ const configSyncFixture = `[
 	}
 ]`
 
-// configFixtureTransport serves configSyncFixture for requests to the config
-// host and fails any other outbound request, so TestConfigSync makes no real
-// network egress. Installing it on http.DefaultTransport keeps the test hermetic
-// without any production hook: nodeconfig.URL() and the request package are
-// unchanged, and the request package's client (no explicit Transport) falls
-// through to http.DefaultTransport. If nodeconfig.URL() ever stops resolving to
-// config.orakl.network, the request errors here instead of quietly hitting the
-// live CDN.
-type configFixtureTransport struct{}
+// noEgressTransport fails every outbound request, so TestConfigSync makes no
+// real network egress. configfetchtest answers the config fetch in front of it;
+// anything else errors here instead of quietly hitting the network.
+type noEgressTransport struct{}
 
-func (t configFixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Host == "config.orakl.network" {
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(configSyncFixture)),
-			Request:    req,
-		}, nil
-	}
+func (t noEgressTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return nil, fmt.Errorf("unexpected outbound request in hermetic test: %s", req.URL)
 }
 
 func TestConfigSync(t *testing.T) {
 	ctx := context.Background()
 
-	// Intercept the live config.orakl.network fetch inside the sync handler.
+	// Serve the config fetch inside the sync handler from the fixture.
 	origTransport := http.DefaultTransport
-	http.DefaultTransport = configFixtureTransport{}
-	defer func() { http.DefaultTransport = origTransport }()
+	http.DefaultTransport = noEgressTransport{}
+	t.Cleanup(func() { http.DefaultTransport = origTransport })
+	configfetchtest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.Copy(w, strings.NewReader(configSyncFixture))
+	}))
 
 	cleanup, testItems, err := setup(ctx)
 	if err != nil {

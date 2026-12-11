@@ -127,8 +127,8 @@ func openHistory(ctx context.Context) (*history.Store, error) {
 	return store, nil
 }
 
-// fetchConfigs fetches the chain's config bundle (retries and fallback source:
-// see configfetch). An empty bundle (`[]`/`null`) is an error: starting with
+// fetchConfigs fetches the chain's config bundle (retries: see configfetch).
+// An empty bundle (`[]`/`null`) is an error: starting with
 // zero feeds would silently serve nothing.
 func fetchConfigs(ctx context.Context, chain string) ([]Config, error) {
 	path := configfetch.FeedsPath(chain)
