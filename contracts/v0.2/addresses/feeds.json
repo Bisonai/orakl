@@ -4,7 +4,7 @@
     "mainnet": {
       "proxy": "0x6cccf4a477d8ed5b8ffa8d7dee0967c4d380dd99",
       "feed": "0xd1617016dc011c956e3e69387d4532fec9c12afb",
-      "heartbeat": 61
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x8f2fbd79e392307af514f2409323bc0e99ca6549",
