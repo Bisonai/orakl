@@ -39,6 +39,7 @@ jobs:
           filters: |
             node:
               - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
               - "node/**"
               - "!node/**.md"
               - "!node/pkg/dal/**"
@@ -56,9 +57,11 @@ jobs:
               - "!node/pkg/raft/**"
             api:
               - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
               - "node/pkg/api/**"
             boot-api:
               - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
               - "node/pkg/boot/**"
               - "node/cmd/boot_api/**"
               - "node/go.mod"
@@ -66,10 +69,12 @@ jobs:
               - "node/pkg/libp2p/**"
             dal:
               - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
               - "node/pkg/dal/**"
               - "node/cmd/dal/**"
             dal-stream:
               - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
               - "node/pkg/dalstream/**"
               - "node/cmd/dal_stream/**"
               - "node/pkg/dal/common/**"
@@ -79,96 +84,49 @@ jobs:
               - "dockerfiles/orakl-dal-stream.Dockerfile"
             delegator:
               - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
               - "node/pkg/delegator/**"
               - "node/cmd/delegator/**"
             raft:
               - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
               - "node/pkg/raft/**"
             reporter:
               - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
               - "node/pkg/reporter/**"
             sentinel:
               - ".github/workflows/node.integration.yaml"
+              - ".github/node-integration.json"
               - "node/pkg/checker/**"
 
-      # One entry per component. run: test command (from node/). env: non-secret
-      # env. signer/reporter/eth_reporter/fee_payer: which secrets the job gets. migrate:
-      # schema to load into postgres. docker: Dockerfile to build after tests.
-      - name: Build matrix
+      # Output names only: a job output holding the config gets dropped when any
+      # value equals a registered secret, and the config has short test values.
+      - name: Pick components
         id: matrix
         env:
           CHANGES: ${{ steps.filter.outputs.changes }}
           ALL: ${{ github.event_name == 'workflow_dispatch' && inputs.all }}
         run: |
-          cat > components.json <<'EOF'
-          [
-            {"name": "node", "run": "task local:test", "migrate": "node",
-             "signer": true, "reporter": true, "eth_reporter": true, "fee_payer": true,
-             "env": {"REQUIRE_TEST_ENV": "1",
-                     "DATABASE_URL": "postgresql://postgres:postgres@localhost:5432/orakl-test?search_path=public",
-                     "REDIS_HOST": "localhost", "REDIS_PORT": "6379",
-                     "ENCRYPT_PASSWORD": "anything",
-                     "KAIA_WEBSOCKET_URL": "wss://public-en.node.kaia.io/ws",
-                     "ETH_WEBSOCKET_URL": "wss://ethereum-rpc.publicnode.com",
-                     "BSC_WEBSOCKET_URL": "wss://bsc-rpc.publicnode.com",
-                     "POLYGON_WEBSOCKET_URL": "wss://polygon-bor-rpc.publicnode.com",
-                     "KAIA_PROVIDER_URL": "https://public-en-kairos.node.kaia.io",
-                     "ETH_PROVIDER_URL": "wss://ethereum-sepolia-rpc.publicnode.com",
-                     "SUBMISSION_PROXY_CONTRACT": "0xE2bA32d006e6FEd86AeA2502C561540c28CF65e9",
-                     "CHAIN": "test"}},
-            {"name": "api", "run": "go test ./pkg/api/tests -v", "migrate": "api",
-             "env": {"REQUIRE_TEST_ENV": "1",
-                     "DATABASE_URL": "postgresql://postgres:postgres@localhost:5432/orakl-test?search_path=public",
-                     "ENCRYPT_PASSWORD": "abc123",
-                     "REDIS_HOST": "localhost", "REDIS_PORT": "6379",
-                     "TEST_MODE": "true"}},
-            {"name": "boot-api", "run": "task local:test-boot", "env": {}},
-            {"name": "dal", "run": "task local:test-dal", "signer": true,
-             "env": {"REQUIRE_TEST_ENV": "1",
-                     "REDIS_HOST": "localhost", "REDIS_PORT": "6379",
-                     "KAIA_PROVIDER_URL": "https://public-en-kairos.node.kaia.io",
-                     "KAIA_WEBSOCKET_URL": "wss://public-en-kairos.node.kaia.io/ws",
-                     "SUBMISSION_PROXY_CONTRACT": "0x35bA1102A4954147272782302856BD8440227B85",
-                     "API_KEY": "OraklTestApiKey"}},
-            {"name": "dal-stream",
-             "run": "go vet ./pkg/dalstream/... ./cmd/dal_stream/... && task local:test-dal-stream",
-             "docker": "dockerfiles/orakl-dal-stream.Dockerfile", "env": {}},
-            {"name": "delegator", "run": "go test ./pkg/delegator/... -v",
-             "env": {"REQUIRE_TEST_ENV": "1"}},
-            {"name": "raft", "run": "task local:test-raft && task local:test-cluster",
-             "env": {"REQUIRE_TEST_ENV": "1", "ENCRYPT_PASSWORD": "anything"}},
-            {"name": "reporter", "run": "task local:test-reporter", "signer": true, "reporter": true,
-             "env": {"REQUIRE_TEST_ENV": "1",
-                     "REDIS_HOST": "localhost", "REDIS_PORT": "6379",
-                     "KAIA_WEBSOCKET_URL": "wss://public-en-kairos.node.kaia.io/ws",
-                     "KAIA_PROVIDER_URL": "https://public-en-kairos.node.kaia.io",
-                     "SUBMISSION_PROXY_CONTRACT": "0xE2bA32d006e6FEd86AeA2502C561540c28CF65e9",
-                     "CHAIN": "test"}},
-            {"name": "sentinel", "run": "task local:test-sentinel",
-             "env": {"REQUIRE_TEST_ENV": "1",
-                     "CHAIN": "kairos",
-                     "JSON_RPC_URL": "https://public-en-kairos.node.kaia.io"}}
-          ]
-          EOF
           if [ "$ALL" = true ]; then
-            matrix=$(jq -c . components.json)
+            names=$(jq -c 'map(.name)' .github/node-integration.json)
           else
-            matrix=$(jq -c --argjson changed "${CHANGES:-[]}" \
-              '[.[] | select(.name as $n | $changed | index($n))]' components.json)
+            names=$(jq -c --argjson changed "${CHANGES:-[]}" \
+              'map(.name) | map(select(. as $n | $changed | index($n)))' .github/node-integration.json)
           fi
-          echo "components: $(jq -r 'map(.name) | join(", ")' <<<"$matrix")"
-          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+          echo "components: ${names}"
+          echo "matrix=${names}" >> "$GITHUB_OUTPUT"
 
   test:
     needs: changes
-    if: needs.changes.outputs.matrix != '[]'
-    name: ${{ matrix.name }}
+    if: needs.changes.outputs.matrix != '[]' && needs.changes.outputs.matrix != ''
+    name: ${{ matrix.component }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.changes.outputs.matrix) }}
+        component: ${{ fromJSON(needs.changes.outputs.matrix) }}
     defaults:
       run:
         working-directory: node
@@ -205,33 +163,41 @@ jobs:
         uses: arduino/setup-task@v3
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
+      # Config from .github/node-integration.json: env goes to GITHUB_ENV, the rest
+      # to step outputs (migrate, docker, which secrets) used below.
+      - name: Load component config
+        id: cfg
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          cfg=$(jq -ce --arg n "$COMPONENT" '.[] | select(.name == $n)' ../.github/node-integration.json)
+          jq -r '.env // {} | to_entries[] | "\(.key)=\(.value)"' <<<"$cfg" >> "$GITHUB_ENV"
+          for k in migrate docker signer reporter eth_reporter fee_payer; do
+            echo "${k}=$(jq -r --arg k "$k" '.[$k] // ""' <<<"$cfg")" >> "$GITHUB_OUTPUT"
+          done
+          jq -r '.run' <<<"$cfg" > "$RUNNER_TEMP/run.sh"
       - name: Install golang-migrate
-        if: matrix.migrate
+        if: steps.cfg.outputs.migrate != ''
         run: |
           curl -fsSL -o migrate.tar.gz https://github.com/golang-migrate/migrate/releases/download/v4.17.0/migrate.linux-amd64.tar.gz
           echo "26c53c9162c9c4aaa84c47cd12455d4a9ac725befbe82850a5937b5ec1e7b8e6  migrate.tar.gz" | sha256sum -c -
           tar xzf migrate.tar.gz migrate
           sudo mv ./migrate /usr/local/bin/migrate
       - name: Migrate up
-        if: matrix.migrate
+        if: steps.cfg.outputs.migrate != ''
         env:
-          SCHEMA: ${{ matrix.migrate }}
+          SCHEMA: ${{ steps.cfg.outputs.migrate }}
         run: migrate -database "postgresql://postgres:postgres@localhost:5432/orakl-test?search_path=public&sslmode=disable" -path "./migrations/${SCHEMA}" up
-      - name: Export component env
-        env:
-          COMPONENT_ENV: ${{ toJSON(matrix.env) }}
-        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' <<<"$COMPONENT_ENV" >> "$GITHUB_ENV"
       - name: Test
         env:
-          SIGNER_PK: ${{ matrix.signer && secrets.TEST_DELEGATOR_REPORTER_PK || '' }}
-          KAIA_REPORTER_PK: ${{ matrix.reporter && secrets.TEST_DELEGATOR_REPORTER_PK || '' }}
-          ETH_REPORTER_PK: ${{ matrix.eth_reporter && secrets.TEST_DELEGATOR_REPORTER_PK || '' }}
-          TEST_FEE_PAYER_PK: ${{ matrix.fee_payer && secrets.DELEGATOR_FEEPAYER_PK || '' }}
-          RUN: ${{ matrix.run }}
-        run: bash -c "$RUN"
+          SIGNER_PK: ${{ steps.cfg.outputs.signer == 'true' && secrets.TEST_DELEGATOR_REPORTER_PK || '' }}
+          KAIA_REPORTER_PK: ${{ steps.cfg.outputs.reporter == 'true' && secrets.TEST_DELEGATOR_REPORTER_PK || '' }}
+          ETH_REPORTER_PK: ${{ steps.cfg.outputs.eth_reporter == 'true' && secrets.TEST_DELEGATOR_REPORTER_PK || '' }}
+          TEST_FEE_PAYER_PK: ${{ steps.cfg.outputs.fee_payer == 'true' && secrets.DELEGATOR_FEEPAYER_PK || '' }}
+        run: bash -e "$RUNNER_TEMP/run.sh"
       - name: Build image
-        if: matrix.docker
+        if: steps.cfg.outputs.docker != ''
         working-directory: .
         env:
-          DOCKERFILE: ${{ matrix.docker }}
+          DOCKERFILE: ${{ steps.cfg.outputs.docker }}
         run: docker build -f "$DOCKERFILE" .
