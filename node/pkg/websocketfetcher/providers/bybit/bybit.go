@@ -50,7 +50,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 		wss.WithEndpoint(URL),
 		wss.WithSubscriptions(subscriptions),
 		wss.WithKeepalive(PingInterval, ping),
-		wss.WithProxyUrl(config.Proxy))
+		wss.WithProxyPool(config.ProxyPool))
 	if err != nil {
 		log.Error().Str("Player", "Bybit").Err(err).Msg("error in bybit.New")
 		return nil, err

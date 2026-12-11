@@ -36,7 +36,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 	ws, err := wss.NewWebsocketHelper(ctx,
 		wss.WithEndpoint(URL),
 		wss.WithSubscriptions([]any{subscription}),
-		wss.WithProxyUrl(config.Proxy))
+		wss.WithProxyPool(config.ProxyPool))
 	if err != nil {
 		log.Error().Str("Player", "Binance").Err(err).Msg("error in binance.New")
 		return nil, err

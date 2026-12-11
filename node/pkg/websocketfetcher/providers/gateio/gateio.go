@@ -51,7 +51,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 	ws, err := wss.NewWebsocketHelper(ctx,
 		wss.WithEndpoint(URL),
 		wss.WithSubscriptions(subscriptions),
-		wss.WithProxyUrl(config.Proxy))
+		wss.WithProxyPool(config.ProxyPool))
 	if err != nil {
 		log.Error().Str("Player", "Gateio").Err(err).Msg("error in gateio.New")
 		return nil, err

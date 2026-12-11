@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"math/rand"
+	"net/url"
 	"time"
 
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
+	"bisonai.com/orakl/node/pkg/utils/proxypool"
 	"bisonai.com/orakl/node/pkg/utils/reducer"
 	"bisonai.com/orakl/node/pkg/utils/request"
 	"bisonai.com/orakl/node/pkg/utils/retrier"
@@ -184,42 +184,47 @@ func (f *Fetcher) cex(definition *Definition, proxies []Proxy) (float64, error) 
 	return reducer.Reduce(rawResult, definition.Reducers)
 }
 
+// requestFeed fetches the feed URL through its host's proxy pool (sticky, see
+// proxypool): each retry uses the pool's current proxy, and an error that may
+// be the proxy's or its IP's fault moves the host to the next proxy first.
+// No proxies = direct.
 func (f *Fetcher) requestFeed(definition *Definition, proxies []Proxy) (interface{}, error) {
-	if len(proxies) > 0 {
-		proxy := proxies[rand.Intn(len(proxies))]
-		proxyUrl := fmt.Sprintf("%s://%s:%d", proxy.Protocol, proxy.Host, proxy.Port)
-		log.Debug().Str("Player", "Fetcher").Str("proxyUrl", proxyUrl).Msg("using proxy")
-		return f.requestWithProxy(definition, proxyUrl)
+	pool := proxypool.Get(httpPoolKey(*definition.Url), proxyURLs(proxies))
+	var result interface{}
+	err := retrier.Retry(func() error {
+		proxy := pool.Current()
+		var reqErr error
+		result, reqErr = request.Request[interface{}](
+			request.WithEndpoint(*definition.Url),
+			request.WithHeaders(definition.Headers),
+			request.WithProxy(proxy),
+			request.WithTimeout(FetcherRequestTimeout),
+		)
+		if proxypool.IsProxyFault(reqErr) {
+			pool.Fail(proxy, reqErr)
+		}
+		return reqErr
+	}, FetcherMaxRetries, FetcherRetryInitDelay, FetcherRetryMaxDelay)
+	return result, err
+}
+
+// httpPoolKey is the proxy pool key of a feed URL: its host, so every feed of
+// one data source shares a proxy (and a source IP).
+func httpPoolKey(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "http/"
 	}
-
-	return f.requestWithoutProxy(definition)
+	return "http/" + u.Host
 }
 
-func (f *Fetcher) requestWithoutProxy(definition *Definition) (interface{}, error) {
-	var result interface{}
-	err := retrier.Retry(func() error {
-		var reqErr error
-		result, reqErr = request.Request[interface{}](
-			request.WithEndpoint(*definition.Url),
-			request.WithHeaders(definition.Headers),
-			request.WithTimeout(FetcherRequestTimeout),
-		)
-		return reqErr
-	}, FetcherMaxRetries, FetcherRetryInitDelay, FetcherRetryMaxDelay)
-	return result, err
-}
-
-func (f *Fetcher) requestWithProxy(definition *Definition, proxyUrl string) (interface{}, error) {
-	var result interface{}
-	err := retrier.Retry(func() error {
-		var reqErr error
-		result, reqErr = request.Request[interface{}](
-			request.WithEndpoint(*definition.Url),
-			request.WithHeaders(definition.Headers),
-			request.WithProxy(proxyUrl),
-			request.WithTimeout(FetcherRequestTimeout),
-		)
-		return reqErr
-	}, FetcherMaxRetries, FetcherRetryInitDelay, FetcherRetryMaxDelay)
-	return result, err
+func proxyURLs(proxies []Proxy) []string {
+	if len(proxies) == 0 {
+		return nil
+	}
+	urls := make([]string, 0, len(proxies))
+	for i := range proxies {
+		urls = append(urls, proxies[i].GetProxyUrl())
+	}
+	return urls
 }

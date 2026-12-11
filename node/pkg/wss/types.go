@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/utils/proxypool"
 	"github.com/rs/zerolog/log"
 	"nhooyr.io/websocket"
 )
@@ -29,6 +30,7 @@ type WebsocketHelper struct {
 	Endpoint          string
 	Subscriptions     []any
 	Proxy             string
+	ProxyPool         *proxypool.Pool
 	Compression       bool
 	CustomDialFunc    *func(context.Context, string, *websocket.DialOptions) (*websocket.Conn, *http.Response, error)
 	CustomReadFunc    *func(context.Context, *websocket.Conn) (map[string]interface{}, error)
@@ -41,6 +43,7 @@ type WebsocketHelper struct {
 type ConnectionConfig struct {
 	Endpoint          string
 	Proxy             string
+	ProxyPool         *proxypool.Pool
 	Subscriptions     []any
 	Compression       bool
 	DialFunc          func(context.Context, string, *websocket.DialOptions) (*websocket.Conn, *http.Response, error)
@@ -75,6 +78,14 @@ func WithProxyUrl(proxyUrl string) ConnectionOption {
 			return
 		}
 		c.Proxy = proxyUrl
+	}
+}
+
+// WithProxyPool dials through the pool's current proxy and fails over to the
+// next one when a dial fails. Nil = WithProxyUrl / direct.
+func WithProxyPool(pool *proxypool.Pool) ConnectionOption {
+	return func(c *ConnectionConfig) {
+		c.ProxyPool = pool
 	}
 }
 
@@ -173,6 +184,7 @@ func NewWebsocketHelper(ctx context.Context, opts ...ConnectionOption) (*Websock
 		Endpoint:          config.Endpoint,
 		Subscriptions:     config.Subscriptions,
 		Proxy:             config.Proxy,
+		ProxyPool:         config.ProxyPool,
 		Compression:       config.Compression,
 		RequestHeaders:    config.RequestHeaders,
 		ReconnectInterval: config.ReconnectInterval,

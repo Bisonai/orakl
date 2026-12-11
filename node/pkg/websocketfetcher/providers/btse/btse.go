@@ -33,7 +33,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 	fetcher.quotes = common.NewQuoteCacheWithVolumes(&fetcher.VolumeCacheMap)
 	fetcher.FeedMap = config.FeedMaps.Separated
 	fetcher.FeedDataBuffer = config.FeedDataBuffer
-	fetcher.Proxy = config.Proxy
+	fetcher.ProxyPool = config.ProxyPool
 	fetcher.VolumeCacheMap = common.VolumeCacheMap{
 		Map:   make(map[int32]common.VolumeCache),
 		Mutex: sync.Mutex{},
@@ -62,7 +62,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 	ws, err := wss.NewWebsocketHelper(ctx,
 		wss.WithEndpoint(URL),
 		wss.WithSubscriptions(subscriptions),
-		wss.WithProxyUrl(config.Proxy),
+		wss.WithProxyPool(config.ProxyPool),
 		wss.WithReadLimit(IncreasedReadLimit),
 	)
 
@@ -88,7 +88,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 	bookWs, err := wss.NewWebsocketHelper(ctx,
 		wss.WithEndpoint(OrderbookURL),
 		wss.WithSubscriptions(bookSubscriptions),
-		wss.WithProxyUrl(config.Proxy),
+		wss.WithProxyPool(config.ProxyPool),
 		wss.WithReadLimit(IncreasedReadLimit),
 	)
 	if err != nil {
@@ -169,7 +169,7 @@ func (f *BtseFetcher) CacheVolumes(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	err := volumeFetcher(ctx, f.Proxy, f.FeedMap, &f.VolumeCacheMap)
+	err := volumeFetcher(ctx, f.ProxyPool.Current(), f.FeedMap, &f.VolumeCacheMap)
 	if err != nil {
 		log.Error().Str("Player", "Btse").Err(err).Msg("error in fetchVolumes")
 	}
@@ -182,7 +182,7 @@ func (f *BtseFetcher) CacheVolumes(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			err := volumeFetcher(ctx, f.Proxy, f.FeedMap, &f.VolumeCacheMap)
+			err := volumeFetcher(ctx, f.ProxyPool.Current(), f.FeedMap, &f.VolumeCacheMap)
 			if err != nil {
 				log.Error().Str("Player", "Btse").Err(err).Msg("error in fetchVolumes")
 			}

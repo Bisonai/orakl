@@ -32,7 +32,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 	fetcher.quotes = common.NewQuoteCacheWithVolumes(&fetcher.VolumeCacheMap)
 	fetcher.FeedMap = config.FeedMaps.Combined
 	fetcher.FeedDataBuffer = config.FeedDataBuffer
-	fetcher.Proxy = config.Proxy
+	fetcher.ProxyPool = config.ProxyPool
 	fetcher.VolumeCacheMap = common.VolumeCacheMap{
 		Map:   make(map[int32]common.VolumeCache),
 		Mutex: sync.Mutex{},
@@ -46,7 +46,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 	ws, err := wss.NewWebsocketHelper(ctx,
 		wss.WithEndpoint(URL+strings.Join(symbols, ",")),
 		wss.WithSubscriptions([]any{}),
-		wss.WithProxyUrl(config.Proxy))
+		wss.WithProxyPool(config.ProxyPool))
 	if err != nil {
 		log.Error().Str("Player", "Gemini").Err(err).Msg("error in gemini.New")
 		return nil, err
@@ -143,7 +143,7 @@ func (f *GeminiFetcher) CacheVolumes(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	volumeFetcher(ctx, f.Proxy, f.FeedMap, &f.VolumeCacheMap)
+	volumeFetcher(ctx, f.ProxyPool.Current(), f.FeedMap, &f.VolumeCacheMap)
 
 	for {
 		select {
@@ -153,7 +153,7 @@ func (f *GeminiFetcher) CacheVolumes(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			volumeFetcher(ctx, f.Proxy, f.FeedMap, &f.VolumeCacheMap)
+			volumeFetcher(ctx, f.ProxyPool.Current(), f.FeedMap, &f.VolumeCacheMap)
 			volumeTimer.Reset(common.VolumeFetchInterval * time.Millisecond)
 		}
 	}

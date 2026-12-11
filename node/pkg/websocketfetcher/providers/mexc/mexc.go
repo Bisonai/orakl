@@ -47,7 +47,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 		wss.WithSubscriptions([]any{subscription}),
 		wss.WithCustomReadFunc(readFrame),
 		wss.WithReadLimit(ReadLimit),
-		wss.WithProxyUrl(config.Proxy))
+		wss.WithProxyPool(config.ProxyPool))
 	if err != nil {
 		log.Error().Str("Player", "Mexc").Err(err).Msg("error in mexc.New")
 		return nil, err
@@ -64,7 +64,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 			wss.WithEndpoint(URL),
 			wss.WithSubscriptions([]any{Subscription{Method: "SUBSCRIPTION", Params: topics[i:end]}}),
 			wss.WithCustomReadFunc(readBookFrame),
-			wss.WithProxyUrl(config.Proxy))
+			wss.WithProxyPool(config.ProxyPool))
 		if err != nil {
 			log.Error().Str("Player", "Mexc").Err(err).Msg("error in mexc.New, book ticker connection")
 			return nil, err

@@ -40,7 +40,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 		// 2 subscriptions per symbol; with the default 1s pause the first
 		// read would start minutes after each (re)connect
 		wss.WithSubscribeDelay(SubscribeDelay),
-		wss.WithProxyUrl(config.Proxy))
+		wss.WithProxyPool(config.ProxyPool))
 	if err != nil {
 		log.Error().Str("Player", "Lbank").Err(err).Msg("error in lbank.New")
 		return nil, err

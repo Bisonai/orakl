@@ -9,6 +9,7 @@ import (
 
 	"bisonai.com/orakl/node/pkg/chain/websocketchainreader"
 	"bisonai.com/orakl/node/pkg/common/types"
+	"bisonai.com/orakl/node/pkg/utils/proxypool"
 	"bisonai.com/orakl/node/pkg/wss"
 )
 
@@ -84,7 +85,7 @@ type DexFeedDefinitionCapybara struct {
 
 type FetcherConfig struct {
 	FeedMaps       FeedMaps
-	Proxy          string
+	ProxyPool      *proxypool.Pool
 	FeedDataBuffer chan *FeedData
 }
 
@@ -107,9 +108,11 @@ func WithFeedMaps(feedMaps FeedMaps) FetcherOption {
 	}
 }
 
-func WithProxy(proxy string) FetcherOption {
+// WithProxyPool sets the fetcher's proxies (websocket + REST side calls);
+// nil = direct.
+func WithProxyPool(pool *proxypool.Pool) FetcherOption {
 	return func(c *FetcherConfig) {
-		c.Proxy = proxy
+		c.ProxyPool = pool
 	}
 }
 
@@ -144,8 +147,9 @@ type Fetcher struct {
 	Ws             *wss.WebsocketHelper
 	FeedDataBuffer chan *FeedData
 	VolumeCacheMap VolumeCacheMap
-	// Proxy for the fetcher's REST calls (e.g. volume), same as its websocket; "" = direct.
-	Proxy string
+	// ProxyPool for the fetcher's REST calls (e.g. volume): its current proxy,
+	// the same one the websocket uses; nil = direct.
+	ProxyPool *proxypool.Pool
 }
 
 type DexFetcher struct {

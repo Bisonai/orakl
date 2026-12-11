@@ -20,12 +20,18 @@ func (ws *WebsocketHelper) Dial(ctx context.Context) error {
 	// local copy: Endpoint is read by other goroutines (logs), so Dial must not
 	// rewrite the field on every reconnect
 	endpoint := ws.Endpoint
-	if ws.Proxy != "" {
+	// a pool (WithProxyPool) wins over the fixed Proxy; re-read on every dial
+	// so a failover applies to the next reconnect
+	proxy := ws.Proxy
+	if ws.ProxyPool != nil {
+		proxy = ws.ProxyPool.Current()
+	}
+	if proxy != "" {
 		if strings.HasPrefix(endpoint, "wss") {
 			endpoint = strings.Replace(endpoint, "wss", "ws", 1)
 		}
 
-		proxyURL, err := url.Parse(ws.Proxy)
+		proxyURL, err := url.Parse(proxy)
 		if err != nil {
 			return err
 		}
@@ -57,7 +63,12 @@ func (ws *WebsocketHelper) Dial(ctx context.Context) error {
 	}
 	conn, _, err := dialFunc(ctx, endpoint, dialOption)
 	if err != nil {
-		log.Warn().Err(err).Str("endpoint", endpoint).Msg("error opening websocket connection")
+		log.Warn().Err(err).Str("endpoint", endpoint).Str("proxy", proxy).Msg("error opening websocket connection")
+		// proxy down or its IP refused (e.g. 403 on the upgrade): next dial
+		// uses the next proxy; not on shutdown
+		if ctx.Err() == nil {
+			ws.ProxyPool.Fail(proxy, err)
+		}
 		return err
 	}
 

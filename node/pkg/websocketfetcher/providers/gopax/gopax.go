@@ -36,7 +36,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 	ws, err := wss.NewWebsocketHelper(ctx,
 		wss.WithEndpoint(URL),
 		wss.WithSubscriptions(subscription),
-		wss.WithProxyUrl(config.Proxy),
+		wss.WithProxyPool(config.ProxyPool),
 		wss.WithReadLimit(IncreasedReadLimit),
 		wss.WithCustomReadFunc(fetcher.customReadFunc),
 	)
