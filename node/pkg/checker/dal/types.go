@@ -18,7 +18,11 @@ var (
 type Config struct {
 	Name           string `json:"name"`
 	SubmitInterval *int   `json:"submitInterval"`
+	Offchain       bool   `json:"offchain"`
 }
+
+// IsOffchain reports whether the config is not served by the DAL (see configfetch.Onchain).
+func (c Config) IsOffchain() bool { return c.Offchain }
 
 type OutgoingSubmissionData struct {
 	Symbol        string `json:"symbol"`

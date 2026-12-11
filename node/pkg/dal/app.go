@@ -136,6 +136,7 @@ func fetchConfigs(ctx context.Context, chain string) ([]Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	configs = configfetch.Onchain(configs) // offchain configs are not served
 	if len(configs) == 0 {
 		return nil, fmt.Errorf("%s: %w", path, errorsentinel.ErrDalEmptyConfigs)
 	}

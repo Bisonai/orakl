@@ -194,3 +194,12 @@ func TestCheckDalMissingConfiguredSymbol(t *testing.T) {
 		t.Fatal("configured symbol should be kept")
 	}
 }
+
+func TestExpectedSymbolsSkipsOffchain(t *testing.T) {
+	e := &expectedSymbols{}
+	e.set([]Config{{Name: "BTC-USDT"}, {Name: "PHP-USD", Offchain: true}})
+	got := e.get()
+	if _, ok := got["PHP-USD"]; ok || len(got) != 1 {
+		t.Fatalf("expected only BTC-USDT, got %v", got)
+	}
+}

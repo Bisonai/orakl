@@ -2,9 +2,11 @@ package reporter
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"sort"
 
+	"bisonai.com/orakl/node/pkg/utils/configfetch"
 	"github.com/rs/zerolog/log"
 )
 
@@ -34,9 +36,16 @@ func pairIntervals(configs []Config) map[string]int {
 //   - the deviation reporter gets the full pair list;
 //   - removed pairs are dropped from the latest-data maps.
 //
+// Offchain configs are ignored, so marking a pair offchain removes it.
+//
 // All reporters keep sharing the one chain helper (nonce manager). Unchanged
 // pairs and groups are not touched.
 func (a *App) applyConfigs(ctx context.Context, configs []Config) error {
+	configs = configfetch.Onchain(configs)
+	if len(configs) == 0 {
+		return errors.New("no onchain configs") // would stop every reporter
+	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 

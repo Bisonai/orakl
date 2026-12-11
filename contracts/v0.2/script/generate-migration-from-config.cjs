@@ -21,7 +21,8 @@ const fetchConfigData = async (chain) => {
   const headers = { Authorization: `Bearer ${token}`, Accept: "application/vnd.github.raw+json" };
   try {
     const { data } = await axios.get(url, { headers });
-    return data.map((config) => config.name);
+    // offchain configs are observed only, not deployed (orakl node: configfetch.Onchain)
+    return data.filter((config) => !config.offchain).map((config) => config.name);
   } catch (error) {
     console.error(`Failed to fetch config data from ${url}:`, error);
     throw error;

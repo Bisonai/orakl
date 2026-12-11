@@ -64,3 +64,29 @@ func TestFetchConfigsRejectsEmptyBundle(t *testing.T) {
 		})
 	}
 }
+
+func TestFetchConfigsDropsOffchain(t *testing.T) {
+	withFetchServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"name":"BTC-USDT"},{"name":"PHP-USD","offchain":true}]`))
+	})
+
+	configs, err := fetchConfigs(context.Background(), "mainnet")
+	require.NoError(t, err)
+	require.Len(t, configs, 1)
+	assert.Equal(t, "BTC-USDT", configs[0].Name)
+}
+
+func TestFetchConfigsRejectsAllOffchain(t *testing.T) {
+	withFetchServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"name":"PHP-USD","offchain":true}]`))
+	})
+
+	_, err := fetchConfigs(context.Background(), "mainnet")
+	assert.ErrorIs(t, err, errorsentinel.ErrDalEmptyConfigs)
+}
+
+func TestApplyConfigsRefusesAllOffchain(t *testing.T) {
+	// refused before the collector or hub is touched
+	err := ApplyConfigs(context.Background(), nil, nil, []Config{{Name: "PHP-USD", Offchain: true}})
+	assert.ErrorIs(t, err, errorsentinel.ErrDalEmptyConfigs)
+}

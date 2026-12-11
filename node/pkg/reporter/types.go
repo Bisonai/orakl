@@ -32,7 +32,11 @@ type GlobalAggregate = types.GlobalAggregate
 type Config struct {
 	Name           string `json:"name"`
 	SubmitInterval *int   `json:"submitInterval"`
+	Offchain       bool   `json:"offchain"`
 }
+
+// IsOffchain reports whether the config is not submitted (see configfetch.Onchain).
+func (c Config) IsOffchain() bool { return c.Offchain }
 
 type App struct {
 	Reporters []*Reporter

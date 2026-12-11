@@ -42,7 +42,7 @@ func (a *App) Run(ctx context.Context) error {
 	go a.local.runWhitelistRefresh(ctx)
 
 	reloader := configreload.New(configfetch.FeedsPath(chainName()), len(configs),
-		func(c Config) string { return c.Name }, a.applyConfigs)
+		func(c Config) string { return c.Name }, a.applyConfigs).Keep(configfetch.IsOnchain[Config])
 	go reloader.Run(ctx, configreload.Interval(), configreload.NotifyHUP())
 
 	return nil
@@ -178,8 +178,13 @@ func chainName() string {
 	return chain
 }
 
+// fetchConfigs returns the bundle's onchain configs (offchain ones are not submitted).
 func fetchConfigs() ([]Config, error) {
-	return configfetch.Get[[]Config](context.Background(), configfetch.FeedsPath(chainName()))
+	configs, err := configfetch.Get[[]Config](context.Background(), configfetch.FeedsPath(chainName()))
+	if err != nil {
+		return nil, err
+	}
+	return configfetch.Onchain(configs), nil
 }
 
 func groupConfigsBySubmitIntervals(reporterConfigs []Config) map[int][]Config {

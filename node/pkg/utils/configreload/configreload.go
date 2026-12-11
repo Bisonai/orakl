@@ -5,7 +5,9 @@
 // the fetched bytes equal the last applied ones, and refused (current config
 // kept) when the fetch or parse fails or the bundle looks wrong: empty, an
 // entry without name, a duplicate name, or more than MaxDropRatio of the
-// entries gone at once. A refused or failed reload is retried on the next poll.
+// entries gone at once. With Keep, the empty and drop checks run on the kept
+// entries only (names are checked on the whole bundle). A
+// refused or failed reload is retried on the next poll.
 //
 // Environment:
 //   - CONFIG_RELOAD_INTERVAL: Go duration (e.g. "5m"), default DefaultInterval;
@@ -19,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -66,6 +69,7 @@ type Reloader[T any] struct {
 	path  string
 	name  func(T) string
 	apply func(context.Context, []T) error
+	keep  func(T) bool // nil = all
 
 	mu       sync.Mutex
 	count    int // entries of the applied bundle
@@ -79,6 +83,14 @@ type Reloader[T any] struct {
 // service consistent on error (the bundle is retried on the next reload).
 func New[T any](path string, count int, name func(T) string, apply func(context.Context, []T) error) *Reloader[T] {
 	return &Reloader[T]{path: path, count: count, name: name, apply: apply}
+}
+
+// Keep makes the reloader drop entries for which keep is false before the
+// checks and apply, so the drop guard and count see only kept entries (count
+// passed to New must then count kept entries too). Call before Run.
+func (r *Reloader[T]) Keep(keep func(T) bool) *Reloader[T] {
+	r.keep = keep
+	return r
 }
 
 // Reload fetches the bundle once and applies it if its content changed. It
@@ -100,7 +112,14 @@ func (r *Reloader[T]) Reload(ctx context.Context) (bool, error) {
 	if err := json.Unmarshal(body, &entries); err != nil {
 		return false, fmt.Errorf("decode config %s: %w", r.path, err)
 	}
-	if err := r.check(entries); err != nil {
+	// names over the whole bundle (as the node validates it), size over kept entries
+	if err := r.checkNames(entries); err != nil {
+		return false, err
+	}
+	if r.keep != nil {
+		entries = slices.DeleteFunc(entries, func(e T) bool { return !r.keep(e) })
+	}
+	if err := r.checkSize(entries); err != nil {
 		return false, err
 	}
 	if err := r.apply(ctx, entries); err != nil {
@@ -110,10 +129,7 @@ func (r *Reloader[T]) Reload(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-func (r *Reloader[T]) check(entries []T) error {
-	if len(entries) == 0 {
-		return fmt.Errorf("refusing config %s: bundle is empty", r.path)
-	}
+func (r *Reloader[T]) checkNames(entries []T) error {
 	seen := make(map[string]struct{}, len(entries))
 	for _, e := range entries {
 		n := r.name(e)
@@ -124,6 +140,13 @@ func (r *Reloader[T]) check(entries []T) error {
 			return fmt.Errorf("refusing config %s: duplicate entry %s", r.path, n)
 		}
 		seen[n] = struct{}{}
+	}
+	return nil
+}
+
+func (r *Reloader[T]) checkSize(entries []T) error {
+	if len(entries) == 0 {
+		return fmt.Errorf("refusing config %s: bundle is empty", r.path)
 	}
 	if float64(len(entries)) < float64(r.count)*(1-MaxDropRatio) {
 		return fmt.Errorf("refusing config %s: %d entries, down from %d (max drop %.0f%%; restart to apply)", r.path, len(entries), r.count, MaxDropRatio*100)

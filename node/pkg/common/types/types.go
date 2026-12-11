@@ -92,7 +92,12 @@ type Config struct {
 	SubmitInterval      *int   `db:"submit_interval" json:"submitInterval"`
 	Decimals            *int   `db:"decimals" json:"decimals"`
 	FeedDataFreshness *int `db:"feed_data_freshness" json:"feedDataFreshness"`
+	Offchain          bool `json:"offchain"`
 }
+
+// IsOffchain reports whether the config is not submitted nor served by the
+// DAL (see configfetch.Onchain).
+func (c Config) IsOffchain() bool { return c.Offchain }
 
 type LatestFeedDataMap struct {
 	FeedDataMap map[int32]*FeedData

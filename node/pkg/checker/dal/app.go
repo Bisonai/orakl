@@ -98,7 +98,7 @@ func Start(ctx context.Context) error {
 		func(_ context.Context, c []Config) error {
 			expected.set(c)
 			return nil
-		})
+		}).Keep(configfetch.IsOnchain[Config])
 	go reloader.Run(ctx, configreload.Interval(), nil)
 
 	names := make([]string, len(configs))
@@ -179,7 +179,7 @@ type expectedSymbols struct {
 func (e *expectedSymbols) set(configs []Config) {
 	symbols := make(map[string]struct{}, len(configs))
 	for _, c := range configs {
-		if slices.Contains(checker.SymbolsToBeDelisted, c.Name) {
+		if c.Offchain || slices.Contains(checker.SymbolsToBeDelisted, c.Name) {
 			continue
 		}
 		symbols[c.Name] = struct{}{}
@@ -275,8 +275,13 @@ func isDataEmpty(data *OutgoingSubmissionData) bool {
 	return data.Symbol == "" || data.Value == "" || data.AggregateTime == "" || data.Proof == "" || data.FeedHash == "" || data.Decimals == ""
 }
 
+// fetchConfigs returns the bundle's configs the DAL serves (not offchain).
 func fetchConfigs() ([]Config, error) {
-	return configfetch.Get[[]Config](context.Background(), configfetch.FeedsPath(configChain()))
+	configs, err := configfetch.Get[[]Config](context.Background(), configfetch.FeedsPath(configChain()))
+	if err != nil {
+		return nil, err
+	}
+	return configfetch.Onchain(configs), nil
 }
 
 func configChain() string {
