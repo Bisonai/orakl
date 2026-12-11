@@ -13,7 +13,7 @@ func TestCacheVolumesExitsOnCancel(t *testing.T) {
 	var calls atomic.Int64
 	called := make(chan struct{}, 1)
 	orig := volumeFetcher
-	volumeFetcher = func(context.Context, map[string][]int32, *common.VolumeCacheMap) {
+	volumeFetcher = func(context.Context, string, map[string][]int32, *common.VolumeCacheMap) {
 		calls.Add(1)
 		select {
 		case called <- struct{}{}:
@@ -63,7 +63,7 @@ func TestFetchVolumesStopsOnCancel(t *testing.T) {
 	volumeCacheMap := &common.VolumeCacheMap{Map: make(map[int32]common.VolumeCache)}
 
 	start := time.Now()
-	fetchVolumes(ctx, feedMap, volumeCacheMap)
+	fetchVolumes(ctx, "", feedMap, volumeCacheMap)
 	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
 		t.Fatalf("fetchVolumes did not return promptly on cancelled ctx: %v", elapsed)
 	}

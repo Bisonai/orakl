@@ -32,6 +32,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 	fetcher.quotes = common.NewQuoteCacheWithVolumes(&fetcher.VolumeCacheMap)
 	fetcher.FeedMap = config.FeedMaps.Combined
 	fetcher.FeedDataBuffer = config.FeedDataBuffer
+	fetcher.Proxy = config.Proxy
 	fetcher.VolumeCacheMap = common.VolumeCacheMap{
 		Map:   make(map[int32]common.VolumeCache),
 		Mutex: sync.Mutex{},
@@ -142,7 +143,7 @@ func (f *GeminiFetcher) CacheVolumes(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	volumeFetcher(ctx, f.FeedMap, &f.VolumeCacheMap)
+	volumeFetcher(ctx, f.Proxy, f.FeedMap, &f.VolumeCacheMap)
 
 	for {
 		select {
@@ -152,7 +153,7 @@ func (f *GeminiFetcher) CacheVolumes(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			volumeFetcher(ctx, f.FeedMap, &f.VolumeCacheMap)
+			volumeFetcher(ctx, f.Proxy, f.FeedMap, &f.VolumeCacheMap)
 			volumeTimer.Reset(common.VolumeFetchInterval * time.Millisecond)
 		}
 	}

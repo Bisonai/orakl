@@ -124,7 +124,7 @@ func runHelper(t *testing.T, ws *wss.WebsocketHelper) func() {
 func TestBulletPingIntervalPerConnection(t *testing.T) {
 	tokens := tokenServer(t, 50, 0, 400, -1)
 	ps := newPingServer(t)
-	ws, err := newWebsocketHelper(context.Background(), tokens.URL,
+	ws, err := newWebsocketHelper(context.Background(), tokens.URL, "",
 		wss.WithEndpoint(ps.url()),
 		wss.WithReconnectInterval(time.Second))
 	require.NoError(t, err)
@@ -146,9 +146,9 @@ func TestBulletPingIntervalNotShared(t *testing.T) {
 	slowTokens := tokenServer(t, 0)
 	fast, slow := newPingServer(t), newPingServer(t)
 
-	fastWs, err := newWebsocketHelper(context.Background(), fastTokens.URL, wss.WithEndpoint(fast.url()), wss.WithReconnectInterval(time.Second))
+	fastWs, err := newWebsocketHelper(context.Background(), fastTokens.URL, "", wss.WithEndpoint(fast.url()), wss.WithReconnectInterval(time.Second))
 	require.NoError(t, err)
-	slowWs, err := newWebsocketHelper(context.Background(), slowTokens.URL, wss.WithEndpoint(slow.url()), wss.WithReconnectInterval(time.Second))
+	slowWs, err := newWebsocketHelper(context.Background(), slowTokens.URL, "", wss.WithEndpoint(slow.url()), wss.WithReconnectInterval(time.Second))
 	require.NoError(t, err)
 	stopFast := runHelper(t, fastWs)
 	stopSlow := runHelper(t, slowWs)

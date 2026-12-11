@@ -45,6 +45,8 @@ type App struct {
 	dalApiKey          string
 	trackingPairs      map[baseAndQuote]struct{}
 	priceDiffThreshold float64
+	// proxies for the Binance request (PROXIES env, random per request); none = direct
+	proxies []string
 }
 
 type Option func(*App)
