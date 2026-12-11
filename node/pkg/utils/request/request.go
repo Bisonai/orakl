@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
@@ -15,6 +16,22 @@ import (
 )
 
 const DefaultTimeout = 2 * time.Second
+
+const (
+	// idle connections kept per proxy; all target hosts share the proxy's
+	// connections (plain HTTP to the proxy)
+	proxyMaxIdleConns = 64
+	// below nginx's default keepalive_timeout (75s), so an idle connection is
+	// not reused just as the proxy closes it
+	proxyIdleConnTimeout = 50 * time.Second
+	// at most this much of a non-200 body is read so the connection can be reused
+	maxDrainBytes = 64 << 10
+)
+
+// proxyTransports holds one transport per proxy URL, so requests through a
+// proxy reuse its connections instead of opening (and leaving open) a new one
+// each time.
+var proxyTransports sync.Map // proxy URL -> *http.Transport
 
 type RequestConfig struct {
 	Context  context.Context
@@ -99,12 +116,15 @@ func Request[T any](opts ...RequestOption) (T, error) {
 		log.Error().Err(err).Msg("failed to make request")
 		return result, err
 	}
+	// closing the body returns the connection to the pool
+	defer response.Body.Close()
 
 	if response.StatusCode != http.StatusOK {
 		log.Info().
 			Int("status", response.StatusCode).
 			Str("url", config.Endpoint).
 			Msg("failed to make request")
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxDrainBytes))
 		return result, &StatusError{Code: response.StatusCode}
 	}
 
@@ -187,10 +207,11 @@ func requestRaw(config RequestConfig) (*http.Response, error) {
 	}
 
 	if config.Proxy != "" {
-		err := setProxy(client, config.Proxy)
+		transport, err := proxyTransport(config.Proxy)
 		if err != nil {
 			return nil, err
 		}
+		client.Transport = transport
 
 		if url.Scheme == "https" {
 			url.Scheme = "http"
@@ -201,16 +222,21 @@ func requestRaw(config RequestConfig) (*http.Response, error) {
 	return client.Do(req)
 }
 
-func setProxy(client *http.Client, proxyURL string) error {
+// proxyTransport returns the shared transport for proxyURL.
+func proxyTransport(proxyURL string) (*http.Transport, error) {
+	if t, ok := proxyTransports.Load(proxyURL); ok {
+		return t.(*http.Transport), nil
+	}
 	parsedURL, err := url.Parse(proxyURL)
 	if err != nil {
 		log.Error().Err(err).Str("proxy", proxyURL).Msg("failed to parse proxy")
-		return err
+		return nil, err
 	}
-
-	client.Transport = &http.Transport{
-		Proxy: http.ProxyURL(parsedURL),
-	}
-
-	return nil
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = http.ProxyURL(parsedURL)
+	t.MaxIdleConns = proxyMaxIdleConns
+	t.MaxIdleConnsPerHost = proxyMaxIdleConns
+	t.IdleConnTimeout = proxyIdleConnTimeout
+	actual, _ := proxyTransports.LoadOrStore(proxyURL, t)
+	return actual.(*http.Transport), nil
 }
