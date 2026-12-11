@@ -64,8 +64,6 @@ func TestInitFeePayerPKFromOnePassword(t *testing.T) {
 	const pk = "4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318"
 	stubOnePassword(t, pk)
 	t.Setenv("DELEGATOR_FEEPAYER_PK", "")
-	t.Setenv("USE_VAULT", "false")
-	t.Setenv("USE_GOOGLE_SECRET_MANAGER", "false")
 	t.Setenv(EnvUseOnePassword, "true")
 	t.Setenv(EnvOnePasswordRef, "op://vault/item/field")
 	t.Setenv(EnvOnePasswordToken, "ops_env")

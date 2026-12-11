@@ -101,7 +101,7 @@ func New(opts ...ChainReaderOption) (*ChainReader, error) {
 	}
 
 	// Base is optional — environments that have not yet provisioned a Base RPC
-	// (e.g. nodes running before BASE_WEBSOCKET_URL was added to Vault/values)
+	// (e.g. nodes running before BASE_WEBSOCKET_URL was added to their env)
 	// keep working without it instead of failing to start.
 	var (
 		baseClient  *eth_client.EthClient

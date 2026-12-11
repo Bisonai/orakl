@@ -19,7 +19,7 @@ const adminUsage = `usage: nodebin admin [-timeout 2m] <command> [args]
 
 Calls the admin API of the node running in this pod/host
 (http://127.0.0.1:$APP_PORT, APP_PORT defaults to 8088). Sends
-"Authorization: Bearer <ADMIN_TOKEN>" when ADMIN_TOKEN is set (Vault or env;
+"Authorization: Bearer <ADMIN_TOKEN>" when ADMIN_TOKEN is set (env;
 ADMIN_TOKEN, ADMIN_AUTH_REQUIRED and APP_PORT from the secrets env file
 $ADMIN_SECRETS_ENV_FILE, default /secrets/env, override the env, as when the
 node's start command sources it),

@@ -13,11 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"bisonai.com/orakl/node/pkg/delegator/secrets"
 	"bisonai.com/orakl/node/pkg/delegator/store"
 	"bisonai.com/orakl/node/pkg/utils/crossorigin"
-	secretmanager "cloud.google.com/go/secretmanager/apiv1"
-	"cloud.google.com/go/secretmanager/apiv1/secretmanagerpb"
 	"github.com/gofiber/fiber/v2"
 	// aliased: the package name "recover" shadows the builtin, which
 	// reloadFeePayer needs
@@ -45,11 +42,7 @@ var (
 
 // indirected so tests can substitute a loader that panics, which is the only
 // way to exercise the recover in reloadFeePayer.
-var (
-	loadFeePayerFromVault       = LoadFeePayerFromVault
-	loadFeePayerFromGSM         = LoadFeePayerFromGSM
-	loadFeePayerFromOnePassword = LoadFeePayerFromOnePassword
-)
+var loadFeePayerFromOnePassword = LoadFeePayerFromOnePassword
 
 func Setup(options ...string) (AppConfig, error) {
 	var version string
@@ -133,24 +126,12 @@ func InitFeePayerPK(ctx context.Context) error {
 		return setFeePayer(pk)
 	}
 
-	useGoogleSecretManager, _ := strconv.ParseBool(os.Getenv("USE_GOOGLE_SECRET_MANAGER"))
-	useVault, _ := strconv.ParseBool(os.Getenv("USE_VAULT"))
 	useOnePassword, _ := strconv.ParseBool(os.Getenv(EnvUseOnePassword))
-
-	var (
-		pk  string
-		err error
-	)
-	switch {
-	case useVault:
-		pk, err = loadFeePayerFromVault(ctx)
-	case useOnePassword:
-		pk, err = loadFeePayerFromOnePassword(ctx)
-	case useGoogleSecretManager:
-		pk, err = loadFeePayerFromGSM(ctx)
-	default:
+	if !useOnePassword {
 		return errors.New("no fee payer source configured")
 	}
+
+	pk, err := loadFeePayerFromOnePassword(ctx)
 	if err != nil {
 		return err
 	}
@@ -297,49 +278,6 @@ func GetStore(c *fiber.Ctx) *store.Store {
 	return ref.s
 }
 
-func LoadFeePayerFromGSM(ctx context.Context) (string, error) {
-	/*
-		When you're running your application on Google Kubernetes Engine (GKE),
-		you typically don't need to manually set the GOOGLE_APPLICATION_CREDENTIALS environment variable.
-
-		By default, applications running on GKE have access to the Compute Engine default service account.
-		This default service account has broad access, so it's recommended to limit its access by creating and using a custom service account.
-
-		To use a custom service account, you can:
-
-		- Create a new service account in the Google Cloud Console.
-		- Grant the necessary IAM roles to the service account.
-		- Create a new GKE node pool with the service account.
-		- (Optional) If you want to use the service account for a specific workload instead of the whole node, you can use the Workload Identity feature.
-
-		Once you've set up the service account, the Google Cloud client libraries can automatically use its credentials,
-		so you don't need to manually set GOOGLE_APPLICATION_CREDENTIALS.
-		The client libraries can also automatically refresh the credentials when they expire.
-	*/
-	client, err := secretmanager.NewClient(ctx)
-	if err != nil {
-		return "", err
-	}
-	accessRequest := &secretmanagerpb.AccessSecretVersionRequest{
-		Name: os.Getenv("GOOGLE_SECRET_PATH"),
-	}
-
-	result, err := client.AccessSecretVersion(ctx, accessRequest)
-	if err != nil {
-		// returned rather than panicked: this runs on the retry goroutine, where
-		// a panic is unrecoverable and would kill the process every 60s
-		return "", fmt.Errorf("failed to access secret version: %w", err)
-	}
-
-	if string(result.Payload.Data) == "" {
-		return "", fmt.Errorf("failed to get secret from secret manager")
-	}
-
-	feePayer := result.Payload.Data
-	pk := strings.TrimPrefix(string(feePayer), "0x")
-	return pk, nil
-}
-
 func GetPublicKey(pk string) (string, error) {
 	pk = strings.TrimPrefix(pk, "0x")
 
@@ -362,29 +300,4 @@ func GetPublicKey(pk string) (string, error) {
 
 	address := crypto.PubkeyToAddress(*publicKeyECDSA)
 	return address.String(), nil
-}
-
-func LoadFeePayerFromVault(ctx context.Context) (string, error) {
-	feePayer := ""
-	vaultRole := os.Getenv("VAULT_ROLE")
-	jwtPath := os.Getenv("JWT_PATH")
-	vaultSecretPath := os.Getenv("VAULT_SECRET_PATH")
-	vaultKeyName := os.Getenv("VAULT_KEY_NAME")
-
-	if vaultRole != "" && jwtPath != "" && vaultSecretPath != "" && vaultKeyName != "" {
-		secretsEnv := secrets.SecretEnv{
-			VaultRole:       vaultRole,
-			JwtPath:         jwtPath,
-			VaultSecretPath: vaultSecretPath,
-			VaultKeyName:    vaultKeyName,
-		}
-
-		secrets, err := secretsEnv.GetSecretFromVaultWithKubernetesAuth()
-		if err != nil {
-			return "", err
-		}
-		feePayer = secrets.FeePayer
-	}
-	feePayer = strings.TrimPrefix(string(feePayer), "0x")
-	return feePayer, nil
 }

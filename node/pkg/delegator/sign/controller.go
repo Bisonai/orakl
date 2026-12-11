@@ -65,8 +65,8 @@ type SignModel struct {
 	ReporterId  *utils.CustomInt64    `json:"reporterId" db:"reporterId"`
 }
 
-// initialize reloads the fee payer key from the configured source (env, Vault
-// or GSM). A key passed in the request is refused: keys must not travel in
+// initialize reloads the fee payer key from the configured source (env or
+// 1Password). A key passed in the request is refused: keys must not travel in
 // URLs (access logs, proxies) and the key source is the only place to set one.
 func initialize(c *fiber.Ctx) error {
 	if c.Query("feePayerPrivateKey") != "" {

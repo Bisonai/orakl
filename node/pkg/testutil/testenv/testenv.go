@@ -19,9 +19,7 @@
 //
 // Postgres and other env-dependent resources: Postgres and Env skip the test
 // with a clear reason when the required variables are missing. Env checks only
-// the process environment (os.Getenv): values the code under test would read
-// from Vault via secrets.GetSecret must still be exported as env vars, or the
-// test is treated as unconfigured.
+// the process environment (os.Getenv).
 //
 // REQUIRE_TEST_ENV: set REQUIRE_TEST_ENV=1 where the environment is supposed
 // to be complete (CI workflows that provide the secrets and services). Postgres

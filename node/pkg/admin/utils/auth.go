@@ -13,7 +13,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// AdminTokenEnv names the secret (Vault or env) holding the admin API bearer token.
+// AdminTokenEnv names the env var holding the admin API bearer token.
 const AdminTokenEnv = "ADMIN_TOKEN"
 
 // AdminAuthRequiredEnv names the env var that makes ADMIN_TOKEN mandatory.
@@ -22,10 +22,10 @@ const AdminTokenEnv = "ADMIN_TOKEN"
 const AdminAuthRequiredEnv = "ADMIN_AUTH_REQUIRED"
 
 // ErrAdminTokenRequired is returned when ADMIN_AUTH_REQUIRED is set but the
-// resolved ADMIN_TOKEN is empty (unset, blank, or Vault read failed).
+// resolved ADMIN_TOKEN is empty (unset or blank).
 var ErrAdminTokenRequired = errors.New(AdminAuthRequiredEnv + " is true but " + AdminTokenEnv + " is empty or unreadable")
 
-// AdminToken returns the trimmed ADMIN_TOKEN (Vault or env). It fails if
+// AdminToken returns the trimmed ADMIN_TOKEN from env. It fails if
 // ADMIN_AUTH_REQUIRED is invalid, or true while the token is empty, so callers
 // never run (or call) the admin API unauthenticated by accident.
 func AdminToken() (string, error) {

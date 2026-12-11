@@ -122,7 +122,7 @@ const (
 	DelegatorEndpoint = "/api/v1/sign/v2"
 
 	EnvDelegatorUrl = "DELEGATOR_URL"
-	// DelegatorToken is the delegator bearer token (env or Vault secret).
+	// DelegatorToken is the delegator bearer token (env).
 	DelegatorToken  = "DELEGATOR_TOKEN"
 	KaiaProviderUrl = "KAIA_PROVIDER_URL"
 	KaiaReporterPk  = "KAIA_REPORTER_PK"
