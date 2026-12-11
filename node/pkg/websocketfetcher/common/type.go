@@ -144,6 +144,8 @@ type Fetcher struct {
 	Ws             *wss.WebsocketHelper
 	FeedDataBuffer chan *FeedData
 	VolumeCacheMap VolumeCacheMap
+	// Proxy for the fetcher's REST calls (e.g. volume), same as its websocket; "" = direct.
+	Proxy string
 }
 
 type DexFetcher struct {

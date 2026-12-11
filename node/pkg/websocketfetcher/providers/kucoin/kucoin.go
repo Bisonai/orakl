@@ -54,7 +54,7 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 		}
 	}
 
-	ws, err := newWebsocketHelper(ctx, TokenUrl,
+	ws, err := newWebsocketHelper(ctx, TokenUrl, config.Proxy,
 		wss.WithEndpoint(URL),
 		wss.WithSubscriptions(subscriptions),
 		wss.WithProxyUrl(config.Proxy))
@@ -146,13 +146,14 @@ func (f *KucoinFetcher) Run(ctx context.Context) {
 
 // newWebsocketHelper wires the bullet-API dial and the client ping. The ping
 // interval comes from the bullet API on every dial and is applied to that
-// connection; it is per helper, so fetchers do not share it.
-func newWebsocketHelper(ctx context.Context, tokenURL string, opts ...wss.ConnectionOption) (*wss.WebsocketHelper, error) {
+// connection; it is per helper, so fetchers do not share it. The bullet-API
+// request uses proxy ("" = direct), like the websocket itself.
+func newWebsocketHelper(ctx context.Context, tokenURL, proxy string, opts ...wss.ConnectionOption) (*wss.WebsocketHelper, error) {
 	var pingIntervalMs atomic.Int64
 	pingIntervalMs.Store(DEFAULT_PING_INTERVAL)
 
 	opts = append(opts,
-		wss.WithCustomDialFunc(newDialFunc(tokenURL, &pingIntervalMs)),
+		wss.WithCustomDialFunc(newDialFunc(tokenURL, proxy, &pingIntervalMs)),
 		wss.WithKeepalive(DEFAULT_PING_INTERVAL*time.Millisecond, ping),
 		wss.WithKeepaliveIntervalFunc(func() time.Duration {
 			return time.Duration(pingIntervalMs.Load()) * time.Millisecond
@@ -173,9 +174,9 @@ func ping(ctx context.Context, w wss.ConnWriter) error {
 // newDialFunc fetches a token and ping interval from the bullet API before
 // each dial and stores the interval (validated, else the default) in
 // pingIntervalMs for the connection being dialed.
-func newDialFunc(tokenURL string, pingIntervalMs *atomic.Int64) func(context.Context, string, *websocket.DialOptions) (*websocket.Conn, *http.Response, error) {
+func newDialFunc(tokenURL, proxy string, pingIntervalMs *atomic.Int64) func(context.Context, string, *websocket.DialOptions) (*websocket.Conn, *http.Response, error) {
 	return func(ctx context.Context, endpoint string, dialOptions *websocket.DialOptions) (*websocket.Conn, *http.Response, error) {
-		token, interval, err := getTokenAndPingInterval(tokenURL)
+		token, interval, err := getTokenAndPingInterval(tokenURL, proxy)
 		if err != nil {
 			log.Error().Str("Player", "Kucoin").Err(err).Msg("error in kucoin.customDialFunc")
 			return nil, nil, err
@@ -197,8 +198,8 @@ func newDialFunc(tokenURL string, pingIntervalMs *atomic.Int64) func(context.Con
 
 // getTokenAndPingInterval returns the token and the ping interval in ms; the
 // interval is 0 when the response has no instance server.
-func getTokenAndPingInterval(tokenURL string) (string, int, error) {
-	resp, err := request.Request[TokenResponse](request.WithEndpoint(tokenURL), request.WithMethod("POST"))
+func getTokenAndPingInterval(tokenURL, proxy string) (string, int, error) {
+	resp, err := request.Request[TokenResponse](request.WithEndpoint(tokenURL), request.WithMethod("POST"), request.WithProxy(proxy))
 	if err != nil {
 		log.Error().Str("Player", "Kucoin").Err(err).Msg("error in kucoin.getToken")
 		return "", DEFAULT_PING_INTERVAL, err

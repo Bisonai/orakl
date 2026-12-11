@@ -278,7 +278,7 @@ The node does not use PostgreSQL (#2695). Its only state, the signer keyring (in
 | Env                | Description |
 | ------------------ | ----------- |
 | `NODE_SQLITE_PATH` | Required. Path of the SQLite state file, e.g. `/app/data/node.db`. Put it on a persistent volume. `nodebin` refuses to start if it is unset or the file is missing (create it with `state init`). The directory must be writable (SQLite WAL files). |
-| `PROXIES`  | Optional. Forward proxies for HTTP fetches **and** websockets, comma separated `http://host:port` (`ws://` = same), e.g. `http://172.0.200.20:4000`. Each request / websocket uses one at random. Feed `location` values are ignored. Unset = connect directly. |
+| `PROXIES`  | Optional. Forward proxies for HTTP fetches **and** websockets, comma separated `http://host:port` (`ws://` = same), e.g. `http://172.0.200.20:4000`. Each request / websocket uses one at random. Covers every exchange / data-source call: feed REST, websockets, websocket providers' REST side calls (volume, kucoin token; test `TestProvidersRequestsUseProxy`) and the sentinel's Binance price check. Not: chain RPC (incl. DEX on-chain reads), DAL, delegator, boot API, GitHub config. Feed `location` values are ignored. Unset = connect directly. |
 | `FETCHER_PROXIES`  | Deprecated, read only while `PROXIES` is unset. HTTP fetcher proxies, comma separated `[location=]protocol://host:port`, e.g. `http://172.0.200.20:4000,kr=http://3.39.22.82:80`. A feed with a `location` uses only proxies of that location, others use any proxy. |
 | `WS_PROXY`  | Deprecated, read only while `PROXIES` is unset. One websocket proxy URL. |
 | `ENCRYPT_PASSWORD` | Same value as the node. Keyring private keys are encrypted with it. |

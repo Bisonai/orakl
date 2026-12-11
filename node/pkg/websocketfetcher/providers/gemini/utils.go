@@ -52,13 +52,13 @@ func TradeResponseToFeedDataList(data Response, feedMap map[string][]int32, volu
 	return feedDataList, nil
 }
 
-func fetchVolumes(ctx context.Context, feedMap map[string][]int32, volumeCacheMap *common.VolumeCacheMap) {
+func fetchVolumes(ctx context.Context, proxy string, feedMap map[string][]int32, volumeCacheMap *common.VolumeCacheMap) {
 	for symbol, ids := range feedMap {
 		if ctx.Err() != nil {
 			return
 		}
 		endpoint := TICKER_ENDPOINT + strings.ToLower(symbol)
-		result, err := request.Request[HttpTickerResponse](request.WithContext(ctx), request.WithEndpoint(endpoint), request.WithTimeout(common.VolumeFetchTimeout))
+		result, err := request.Request[HttpTickerResponse](request.WithContext(ctx), request.WithEndpoint(endpoint), request.WithTimeout(common.VolumeFetchTimeout), request.WithProxy(proxy))
 		if err != nil {
 			log.Warn().Str("Player", "Gemini").Err(err).Msg("fetch volumes, http request failed")
 			continue

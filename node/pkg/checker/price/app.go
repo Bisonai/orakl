@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"math/rand"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"bisonai.com/orakl/node/pkg/utils/proxyenv"
 	"bisonai.com/orakl/node/pkg/utils/request"
 )
 
@@ -44,6 +46,14 @@ func Start(ctx context.Context, opts ...Option) error {
 
 	if len(app.trackingPairs) == 0 {
 		return errors.New("no tracking pairs provided")
+	}
+
+	entries, err := proxyenv.HTTP()
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		app.proxies = append(app.proxies, e.URL())
 	}
 
 	thresholdGauge.Set(app.priceDiffThreshold)
@@ -223,7 +233,16 @@ func (a *App) getBinanceTickers() ([]binanceResponse, error) {
 	return request.Request[[]binanceResponse](
 		request.WithEndpoint(binanceEndpoint),
 		request.WithTimeout(defaultTimeout),
+		request.WithProxy(a.pickProxy()),
 	)
+}
+
+// pickProxy returns a random configured proxy, "" (direct) if none.
+func (a *App) pickProxy() string {
+	if len(a.proxies) == 0 {
+		return ""
+	}
+	return a.proxies[rand.Intn(len(a.proxies))]
 }
 
 func (a *App) getDalTickers() ([]dalResponse, error) {

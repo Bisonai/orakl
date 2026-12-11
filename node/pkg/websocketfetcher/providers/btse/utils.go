@@ -44,8 +44,8 @@ func ResponseToFeedDataList(data Response, feedMap map[string][]int32, volumeCac
 	return feedData, nil
 }
 
-func FetchVolumes(ctx context.Context, feedMap map[string][]int32, volumeCacheMap *common.VolumeCacheMap) error {
-	result, err := request.Request[[]MarketSummary](request.WithContext(ctx), request.WithEndpoint(MARKET_SUMMARY_ENDPOINT), request.WithTimeout(common.VolumeFetchTimeout))
+func FetchVolumes(ctx context.Context, proxy string, feedMap map[string][]int32, volumeCacheMap *common.VolumeCacheMap) error {
+	result, err := request.Request[[]MarketSummary](request.WithContext(ctx), request.WithEndpoint(MARKET_SUMMARY_ENDPOINT), request.WithTimeout(common.VolumeFetchTimeout), request.WithProxy(proxy))
 	if err != nil {
 		log.Error().Str("Player", "btse").Err(err).Msg("error in FetchVolumes")
 		return err
