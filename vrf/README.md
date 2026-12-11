@@ -36,7 +36,7 @@ yarn lint
 
 ## Publishing
 
-`@bisonai/orakl-vrf` is published through [Github Actions pipeline](https://github.com/Bisonai/orakl/blob/master/.github/workflows/vrf.build+publish.yaml) when package version specified in `package.json` changes.
+`@bisonai/orakl-vrf` is no longer published: VRF shuts down on 2026-12-31.
 
 ## Acknowledgements
 
