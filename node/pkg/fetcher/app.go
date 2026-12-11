@@ -371,8 +371,8 @@ func (a *App) buildState(ctx context.Context) (*fetcherState, error) {
 	}, nil
 }
 
-// loadProxies returns the HTTP fetcher's proxies (proxyenv: PROXIES, else the
-// legacy FETCHER_PROXIES); none means fetch directly.
+// loadProxies returns the HTTP fetcher's proxies (PROXIES); none means fetch
+// directly.
 func loadProxies() ([]Proxy, error) {
 	entries, err := proxyenv.HTTP()
 	if err != nil {
@@ -380,7 +380,7 @@ func loadProxies() ([]Proxy, error) {
 	}
 	var proxies []Proxy
 	for i, e := range entries {
-		proxies = append(proxies, Proxy{ID: int64(i + 1), Protocol: e.Protocol, Host: e.Host, Port: e.Port, Location: e.Location})
+		proxies = append(proxies, Proxy{ID: int64(i + 1), Protocol: e.Protocol, Host: e.Host, Port: e.Port})
 	}
 	return proxies, nil
 }

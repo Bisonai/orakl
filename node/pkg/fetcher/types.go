@@ -126,7 +126,6 @@ type Definition struct {
 	Headers  map[string]string `json:"headers"`
 	Method   *string           `json:"method"`
 	Reducers []reducer.Reducer `json:"reducers"`
-	Location *string           `json:"location"`
 
 	// dex specific
 	Type           *string `json:"type"`

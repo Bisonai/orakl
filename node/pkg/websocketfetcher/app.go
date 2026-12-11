@@ -214,7 +214,7 @@ func (a *App) initializeCex(ctx context.Context, appConfig AppConfig) error {
 	a.buffer = make(chan *common.FeedData, appConfig.BufferSize)
 	a.storeInterval = appConfig.StoreInterval
 
-	// proxyenv: PROXIES, else the legacy WS_PROXY; none = connect directly.
+	// proxyenv: PROXIES; none = connect directly.
 	// Each provider's fetcher gets one proxy (random if several).
 	wsProxies, err := proxyenv.Websocket()
 	if err != nil {

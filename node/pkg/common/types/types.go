@@ -13,7 +13,6 @@ type Proxy struct {
 	Protocol string  `db:"protocol"`
 	Host     string  `db:"host"`
 	Port     int     `db:"port"`
-	Location *string `db:"location"`
 }
 
 func (proxy *Proxy) GetProxyUrl() string {
