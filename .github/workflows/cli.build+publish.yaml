@@ -8,6 +8,9 @@ on:
     paths:
       - "cli/**"
 
+permissions:
+  contents: read
+
 jobs:
   build-publish:
     runs-on: ubuntu-24.04

@@ -16,9 +16,10 @@ on:
       - "contracts/v0.2/addresses/kairos/**"
       - "contracts/v0.2/script/collect-addresses.cjs"
 
+# Branch push + PR go through the orakl-bot App token: a PR opened with
+# GITHUB_TOKEN triggers no workflows, so `gate` would never run on it.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: collect-addresses
@@ -50,9 +51,20 @@ jobs:
           # Dispatch: read config at the pushed commit; otherwise master.
           CONFIG_REF: ${{ github.event.client_payload.sha || 'master' }}
         run: node ./script/collect-addresses.cjs
+      - name: Generate orakl PR token
+        id: pr-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv1.c13a65499d8e95e6
+          private-key: ${{ secrets.GH_ORAKL_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Open PR if changed
         uses: peter-evans/create-pull-request@v7
         with:
+          token: ${{ steps.pr-token.outputs.token }}
           branch: chore/collect-addresses
           delete-branch: true
           add-paths: |

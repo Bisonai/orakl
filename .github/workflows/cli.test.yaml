@@ -9,6 +9,9 @@ on:
       - ".github/workflows/cli.test.yaml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-24.04

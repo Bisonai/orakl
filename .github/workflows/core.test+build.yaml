@@ -7,6 +7,9 @@ on:
     paths:
       - "core/**"
 
+permissions:
+  contents: read
+
 jobs:
   core-build:
     runs-on: ubuntu-24.04
