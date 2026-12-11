@@ -1,0 +1,16 @@
+version: 2
+updates:
+  # Actions are SHA-pinned (repo requires it); Dependabot bumps the SHA and the
+  # `# vX.Y.Z` comment. One grouped PR per week; releases must be 14 days old.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: ci
