@@ -23,7 +23,7 @@ const AdminAuthRequiredEnv = "ADMIN_AUTH_REQUIRED"
 
 // ErrAdminTokenRequired is returned when ADMIN_AUTH_REQUIRED is set but the
 // resolved ADMIN_TOKEN is empty (unset or blank).
-var ErrAdminTokenRequired = errors.New(AdminAuthRequiredEnv + " is true but " + AdminTokenEnv + " is empty or unreadable")
+var ErrAdminTokenRequired = errors.New(AdminAuthRequiredEnv + " is true but " + AdminTokenEnv + " is empty")
 
 // AdminToken returns the trimmed ADMIN_TOKEN from env. It fails if
 // ADMIN_AUTH_REQUIRED is invalid, or true while the token is empty, so callers

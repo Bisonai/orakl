@@ -128,6 +128,10 @@ func InitFeePayerPK(ctx context.Context) error {
 
 	useOnePassword, _ := strconv.ParseBool(os.Getenv(EnvUseOnePassword))
 	if !useOnePassword {
+		// say why a pre-migration env no longer works instead of failing silently
+		if os.Getenv("USE_VAULT") != "" || os.Getenv("USE_GOOGLE_SECRET_MANAGER") != "" {
+			return errors.New("no fee payer source configured (USE_VAULT and USE_GOOGLE_SECRET_MANAGER are no longer supported: set DELEGATOR_FEEPAYER_PK or USE_1PASSWORD)")
+		}
 		return errors.New("no fee payer source configured")
 	}
 
