@@ -100,46 +100,17 @@ func New(opts ...ChainReaderOption) (*ChainReader, error) {
 		chainIdToChainType[polygonChainId.String()] = Polygon
 	}
 
-	// Base is optional — environments that have not yet provisioned a Base RPC
-	// (e.g. nodes running before BASE_WEBSOCKET_URL was added to their env)
-	// keep working without it instead of failing to start.
-	var (
-		baseClient  *eth_client.EthClient
-		baseChainId *big.Int
-	)
+	// Base and Arbitrum are optional: without a URL the chain is not registered
+	// and its DEX feeds are skipped at chain-type lookup time; with an
+	// unreachable one see connectOptional.
+	var baseClient, arbitrumClient utils.ClientInterface
 	if config.BaseWebsocketUrl != "" {
-		baseClient, err = eth_client.Dial(config.BaseWebsocketUrl)
-		if err != nil {
-			return nil, err
-		}
-
-		baseChainId, err = baseClient.ChainID(context.Background())
-		if err != nil {
-			return nil, err
-		}
-
-		chainIdToChainType[baseChainId.String()] = Base
+		baseClient = connectOptional("base", dialEth(config.BaseWebsocketUrl, baseChainId))
+		chainIdToChainType[baseChainId] = Base
 	}
-
-	// Arbitrum is optional for the same reason as Base — environments
-	// without ARBITRUM_WEBSOCKET_URL keep working but DEX feeds on
-	// Arbitrum will be skipped at chain-type lookup time.
-	var (
-		arbitrumClient  *eth_client.EthClient
-		arbitrumChainId *big.Int
-	)
 	if config.ArbitrumWebsocketUrl != "" {
-		arbitrumClient, err = eth_client.Dial(config.ArbitrumWebsocketUrl)
-		if err != nil {
-			return nil, err
-		}
-
-		arbitrumChainId, err = arbitrumClient.ChainID(context.Background())
-		if err != nil {
-			return nil, err
-		}
-
-		chainIdToChainType[arbitrumChainId.String()] = Arbitrum
+		arbitrumClient = connectOptional("arbitrum", dialEth(config.ArbitrumWebsocketUrl, arbitrumChainId))
+		chainIdToChainType[arbitrumChainId] = Arbitrum
 	}
 
 	return &ChainReader{
