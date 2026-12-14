@@ -13,6 +13,7 @@ import (
 	"bisonai.com/orakl/node/pkg/utils/proxyenv"
 	"bisonai.com/orakl/node/pkg/utils/proxypool"
 	"bisonai.com/orakl/node/pkg/websocketfetcher/common"
+	"bisonai.com/orakl/node/pkg/websocketfetcher/providers/aerodrome"
 	"bisonai.com/orakl/node/pkg/websocketfetcher/providers/binance"
 	"bisonai.com/orakl/node/pkg/websocketfetcher/providers/bingx"
 	"bisonai.com/orakl/node/pkg/websocketfetcher/providers/bitget"
@@ -160,6 +161,7 @@ func (a *App) Init(ctx context.Context, opts ...AppOption) error {
 		"capybara":    capybara.New,
 		"pancakeswap": pancakeswap.New,
 		"uniswapv4":   uniswapv4.New,
+		"aerodrome":   aerodrome.New,
 	}
 
 	appConfig := &AppConfig{
