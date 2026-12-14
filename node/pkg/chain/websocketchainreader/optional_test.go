@@ -125,7 +125,7 @@ func TestRedialStalledDial(t *testing.T) {
 }
 
 func TestDialEthHidesUrl(t *testing.T) {
-	for _, u := range []string{"wss://host/secret-key\x7f", "http://127.0.0.1:1/secret-key", "ws://127.0.0.1:1/secret-key"} {
+	for _, u := range []string{"wss://host/secret-key\x7f", "http://127.0.0.1:1/secret-key", "host/secret-key", "ws://127.0.0.1:1/secret-key"} {
 		_, err := dialEth(u, baseChainId)(context.Background())
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "secret-key")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,7 +28,10 @@ const (
 	arbitrumChainId = "42161"
 )
 
-var errOptionalClientClosed = errors.New("optional chain client closed")
+var (
+	errOptionalClientClosed = errors.New("optional chain client closed")
+	errOptionalUrlScheme    = errors.New("websocket url must start with ws:// or wss://")
+)
 
 type dialFunc func(ctx context.Context) (utils.ClientInterface, error)
 
@@ -55,6 +59,10 @@ func connectOptional(name string, dial dialFunc) utils.ClientInterface {
 // chain is registered under.
 func dialEth(rawurl, wantChainId string) dialFunc {
 	return func(ctx context.Context) (utils.ClientInterface, error) {
+		// other schemes cannot subscribe, and their errors quote the URL
+		if !strings.HasPrefix(rawurl, "wss://") && !strings.HasPrefix(rawurl, "ws://") {
+			return nil, errOptionalUrlScheme
+		}
 		c, err := eth_client.DialContext(ctx, rawurl)
 		if err != nil {
 			return nil, hideUrl(err)
