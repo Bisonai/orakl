@@ -259,7 +259,8 @@ func (a *App) initializeDex(ctx context.Context, appConfig AppConfig) error {
 	// Base / Arbitrum WSS are optional; only nodes that need DEX feeds on
 	// those chains set them.  Missing URLs simply skip the dial and the
 	// chain won't appear in ChainIdToChainType, so feeds targeting them
-	// will fail their per-feed lookup (logged and skipped).
+	// will fail their per-feed lookup (logged and skipped).  Unreachable
+	// ones don't fail the others and are redialed on use.
 	baseWebsocketUrl := secrets.GetSecret("BASE_WEBSOCKET_URL")
 	arbitrumWebsocketUrl := secrets.GetSecret("ARBITRUM_WEBSOCKET_URL")
 	if kaiaWebsocketUrl == "" || ethWebsocketUrl == "" || bscWebsocketUrl == "" || polygonWebsocketUrl == "" {
