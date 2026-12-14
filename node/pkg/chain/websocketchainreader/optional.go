@@ -23,74 +23,107 @@ const (
 	// client and retry on their own schedules.
 	optionalRedialInterval = 5 * time.Second
 
-	baseMainnetChainId     = "8453"
-	arbitrumMainnetChainId = "42161"
+	baseChainId     = "8453"
+	arbitrumChainId = "42161"
 )
 
 var errOptionalClientClosed = errors.New("optional chain client closed")
 
-type dialFunc func(ctx context.Context) (utils.ClientInterface, string, error)
+type dialFunc func(ctx context.Context) (utils.ClientInterface, error)
 
-// connectOptional dials an optional chain (Base, Arbitrum) and returns its
-// client and chain id. An unreachable endpoint must not fail New, which would
-// take down the DEX feeds of every chain: it is logged, and the returned
-// client dials again when used, so the chain's feeds (which retry) start by
-// themselves once the endpoint is back.
-func connectOptional(name, expectedChainId string, dial dialFunc) (utils.ClientInterface, string) {
+// connectOptional dials an optional chain (Base, Arbitrum). An unreachable
+// endpoint must not fail New, which would take down the DEX feeds of every
+// chain: it is logged, and the returned client dials again when used, so the
+// chain's feeds (which retry) start by themselves once the endpoint is back.
+//
+// On a fetcher refresh this can replace a working connection with one that is
+// still redialing: that chain's feeds then pause until a redial works, while
+// failing New would have dropped the refresh for every chain.
+func connectOptional(name string, dial dialFunc) utils.ClientInterface {
 	ctx, cancel := context.WithTimeout(context.Background(), optionalDialTimeout)
 	defer cancel()
-	c, chainId, err := dial(ctx)
+	c, err := dial(ctx)
 	if err == nil {
-		return c, chainId
+		return c
 	}
 	log.Error().Err(err).Str("Player", "ChainReader").Str("chain", name).
 		Msg("optional chain unreachable, its DEX feeds start once it can be dialed")
-	return &redialClient{
-		name:     name,
-		chainId:  expectedChainId,
-		dial:     dial,
-		lastDial: time.Now(),
-		lastErr:  err,
-	}, expectedChainId
+	return &redialClient{name: name, dial: dial, lastDial: time.Now(), lastErr: err}
 }
 
-// dialEth dials rawurl and reads its chain id.
-func dialEth(rawurl string) dialFunc {
-	return func(ctx context.Context) (utils.ClientInterface, string, error) {
+// dialEth dials rawurl and checks that it serves chain wantChainId, the id the
+// chain is registered under.
+func dialEth(rawurl, wantChainId string) dialFunc {
+	return func(ctx context.Context) (utils.ClientInterface, error) {
 		c, err := eth_client.DialContext(ctx, rawurl)
 		if err != nil {
-			// url.Error quotes the URL, which may hold an API key
-			var urlErr *url.Error
-			if errors.As(err, &urlErr) {
-				err = fmt.Errorf("invalid websocket url: %w", urlErr.Err)
-			}
-			return nil, "", err
+			return nil, hideUrl(err)
 		}
 		chainId, err := c.ChainID(ctx)
+		if err == nil && chainId.String() != wantChainId {
+			err = fmt.Errorf("unexpected chain id %s, want %s", chainId, wantChainId)
+		}
 		if err != nil {
 			c.Close()
-			return nil, "", err
+			return nil, hideUrl(err)
 		}
-		return c, chainId.String(), nil
+		return c, nil
 	}
+}
+
+// hideUrl drops the URL that url.Error quotes: it may hold an API key.
+func hideUrl(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Errorf("websocket url: %w", urlErr.Err)
+	}
+	return err
 }
 
 // redialClient is a client whose first dial failed. It dials on use, at most
 // once per optionalRedialInterval, and then delegates; the connected client
 // reconnects by itself.
 type redialClient struct {
-	name    string
-	chainId string
-	dial    dialFunc
+	name string
+	dial dialFunc
 
-	mu       sync.Mutex
+	mu       sync.Mutex // not held while dialing, so Close never waits for a dial
 	client   utils.ClientInterface
+	dialing  bool
 	lastDial time.Time
 	lastErr  error
 	closed   bool
 }
 
 func (r *redialClient) get(ctx context.Context) (utils.ClientInterface, error) {
+	if c, err := r.connectedOrStartDial(ctx); c != nil || err != nil {
+		return c, err
+	}
+
+	dialCtx, cancel := context.WithTimeout(ctx, optionalDialTimeout)
+	defer cancel()
+	c, err := r.dial(dialCtx)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dialing = false
+	r.lastDial = time.Now()
+	if err != nil {
+		r.lastErr = err
+		return nil, fmt.Errorf("%s not connected: %w", r.name, err)
+	}
+	if r.closed {
+		c.Close()
+		return nil, errOptionalClientClosed
+	}
+	log.Info().Str("Player", "ChainReader").Str("chain", r.name).Msg("optional chain connected")
+	r.client = c
+	return c, nil
+}
+
+// connectedOrStartDial returns the connected client, an error when the caller
+// must not dial now, or neither when the caller has to dial.
+func (r *redialClient) connectedOrStartDial(ctx context.Context) (utils.ClientInterface, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
@@ -102,25 +135,11 @@ func (r *redialClient) get(ctx context.Context) (utils.ClientInterface, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if time.Since(r.lastDial) < optionalRedialInterval {
+	if r.dialing || time.Since(r.lastDial) < optionalRedialInterval {
 		return nil, fmt.Errorf("%s not connected: %w", r.name, r.lastErr)
 	}
-
-	dialCtx, cancel := context.WithTimeout(ctx, optionalDialTimeout)
-	defer cancel()
-	c, chainId, err := r.dial(dialCtx)
-	if err == nil && chainId != r.chainId {
-		c.Close()
-		err = fmt.Errorf("unexpected chain id %s, want %s", chainId, r.chainId)
-	}
-	r.lastDial = time.Now()
-	if err != nil {
-		r.lastErr = err
-		return nil, fmt.Errorf("%s not connected: %w", r.name, err)
-	}
-	log.Info().Str("Player", "ChainReader").Str("chain", r.name).Msg("optional chain connected")
-	r.client = c
-	return c, nil
+	r.dialing = true
+	return nil, nil
 }
 
 func (r *redialClient) Close() {

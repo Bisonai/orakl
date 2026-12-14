@@ -105,14 +105,12 @@ func New(opts ...ChainReaderOption) (*ChainReader, error) {
 	// unreachable one see connectOptional.
 	var baseClient, arbitrumClient utils.ClientInterface
 	if config.BaseWebsocketUrl != "" {
-		var chainId string
-		baseClient, chainId = connectOptional("base", baseMainnetChainId, dialEth(config.BaseWebsocketUrl))
-		chainIdToChainType[chainId] = Base
+		baseClient = connectOptional("base", dialEth(config.BaseWebsocketUrl, baseChainId))
+		chainIdToChainType[baseChainId] = Base
 	}
 	if config.ArbitrumWebsocketUrl != "" {
-		var chainId string
-		arbitrumClient, chainId = connectOptional("arbitrum", arbitrumMainnetChainId, dialEth(config.ArbitrumWebsocketUrl))
-		chainIdToChainType[chainId] = Arbitrum
+		arbitrumClient = connectOptional("arbitrum", dialEth(config.ArbitrumWebsocketUrl, arbitrumChainId))
+		chainIdToChainType[arbitrumChainId] = Arbitrum
 	}
 
 	return &ChainReader{

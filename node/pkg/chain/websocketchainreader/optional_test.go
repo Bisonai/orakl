@@ -22,17 +22,16 @@ type blockClient struct{ stubClient }
 func (c *blockClient) BlockNumber(context.Context) (*big.Int, error) { return big.NewInt(7), nil }
 
 type dialResult struct {
-	client  utils.ClientInterface
-	chainId string
-	err     error
+	client utils.ClientInterface
+	err    error
 }
 
 // dialer returns the given results in order and counts dials.
 func dialer(n *int, results ...dialResult) dialFunc {
-	return func(context.Context) (utils.ClientInterface, string, error) {
+	return func(context.Context) (utils.ClientInterface, error) {
 		r := results[*n]
 		*n++
-		return r.client, r.chainId, r.err
+		return r.client, r.err
 	}
 }
 
@@ -43,18 +42,13 @@ func allowRedial(c utils.ClientInterface) {
 
 func TestConnectOptionalReachable(t *testing.T) {
 	n, want := 0, &blockClient{}
-	// a testnet keeps its own chain id
-	c, chainId := connectOptional("base", baseMainnetChainId, dialer(&n, dialResult{want, "84532", nil}))
-	assert.Same(t, want, c)
-	assert.Equal(t, "84532", chainId)
+	assert.Same(t, want, connectOptional("base", dialer(&n, dialResult{want, nil})))
 }
 
 func TestConnectOptionalRecovers(t *testing.T) {
 	ctx := context.Background()
 	n, connected, down := 0, &blockClient{}, errors.New("down")
-	c, chainId := connectOptional("base", baseMainnetChainId, dialer(&n,
-		dialResult{err: down}, dialResult{err: down}, dialResult{connected, baseMainnetChainId, nil}))
-	require.Equal(t, baseMainnetChainId, chainId, "chain must stay known, else feeds give up for good")
+	c := connectOptional("base", dialer(&n, dialResult{err: down}, dialResult{err: down}, dialResult{connected, nil}))
 
 	_, err := c.BlockNumber(ctx)
 	assert.ErrorIs(t, err, down)
@@ -79,19 +73,9 @@ func TestConnectOptionalRecovers(t *testing.T) {
 	assert.ErrorIs(t, err, errOptionalClientClosed)
 }
 
-func TestRedialRejectsWrongChain(t *testing.T) {
-	n, wrong := 0, &blockClient{}
-	c, _ := connectOptional("base", baseMainnetChainId, dialer(&n,
-		dialResult{err: errors.New("down")}, dialResult{wrong, "1", nil}))
-	allowRedial(c)
-	_, err := c.BlockNumber(context.Background())
-	assert.ErrorContains(t, err, "unexpected chain id 1")
-	assert.True(t, wrong.closed)
-}
-
 func TestRedialClosedNeverDials(t *testing.T) {
 	n := 0
-	c, _ := connectOptional("base", baseMainnetChainId, dialer(&n, dialResult{err: errors.New("down")}))
+	c := connectOptional("base", dialer(&n, dialResult{err: errors.New("down")}))
 	allowRedial(c)
 	c.Close()
 	_, err := c.BlockNumber(context.Background())
@@ -99,10 +83,62 @@ func TestRedialClosedNeverDials(t *testing.T) {
 	assert.Equal(t, 1, n)
 }
 
+// A stalled dial must block neither Close (a fetcher refresh closes the old
+// reader while all feeds are stopped) nor the chain's other feeds, and its
+// late connection must not leak.
+func TestRedialStalledDial(t *testing.T) {
+	started, release, late := make(chan struct{}), make(chan struct{}), &blockClient{}
+	first := true
+	c := connectOptional("base", func(context.Context) (utils.ClientInterface, error) {
+		if first {
+			first = false
+			return nil, errors.New("down")
+		}
+		close(started)
+		<-release // ignores ctx, as the websocket handshake does
+		return late, nil
+	})
+	allowRedial(c)
+	dialErr := make(chan error, 1)
+	go func() {
+		_, err := c.BlockNumber(context.Background())
+		dialErr <- err
+	}()
+	<-started
+
+	done := make(chan struct{})
+	go func() {
+		_, err := c.BlockNumber(context.Background())
+		assert.ErrorContains(t, err, "base not connected")
+		c.Close()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("blocked by a stalled dial")
+	}
+
+	close(release)
+	assert.ErrorIs(t, <-dialErr, errOptionalClientClosed)
+	assert.True(t, late.closed)
+}
+
 func TestDialEthHidesUrl(t *testing.T) {
-	_, _, err := dialEth("wss://host/secret-key\x7f")(context.Background())
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "secret-key")
+	for _, u := range []string{"wss://host/secret-key\x7f", "http://127.0.0.1:1/secret-key", "ws://127.0.0.1:1/secret-key"} {
+		_, err := dialEth(u, baseChainId)(context.Background())
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "secret-key")
+	}
+}
+
+func TestDialEthChecksChainId(t *testing.T) {
+	_, err := dialEth(rpcServer(t, "0x1"), baseChainId)(context.Background())
+	assert.ErrorContains(t, err, "unexpected chain id 1, want 8453")
+
+	c, err := dialEth(rpcServer(t, "0x2105"), baseChainId)(context.Background())
+	require.NoError(t, err)
+	c.Close()
 }
 
 // rpcServer answers eth_chainId with chainId over a websocket.
@@ -149,7 +185,7 @@ func TestNewSurvivesUnreachableOptionalChains(t *testing.T) {
 	// unset: not registered, as before
 	c, err = New(required...)
 	require.NoError(t, err)
-	assert.NotContains(t, c.ChainIdToChainType, baseMainnetChainId)
+	assert.NotContains(t, c.ChainIdToChainType, baseChainId)
 	c.Close()
 
 	// a required chain still fails New
