@@ -140,8 +140,7 @@ func (r *Reporter) regularReporterJob(ctx context.Context) error {
 		return nil
 	}
 
-	r.local.submitted.start(r.LatestSubmittedDataMap, pairsMap)
-	err := r.report(ctx, pairsMap)
+	err := r.report(ctx, pairsMap, r.local.submitted.start(pairsMap))
 	if err != nil {
 		return err
 	}
@@ -149,25 +148,26 @@ func (r *Reporter) regularReporterJob(ctx context.Context) error {
 }
 
 func (r *Reporter) deviationJob(ctx context.Context) error {
+	rounds := r.local.submitted.refresh(r.LatestSubmittedDataMap, r.local.now())
 	r.pruneSubmitted()
 	deviatingAggregates := GetDeviatingAggregates(r.LatestSubmittedDataMap, r.LatestDataMap, r.deviationThreshold)
 	deviatingAggregates = r.local.prepare(ctx, deviatingAggregates)
-	deviatingAggregates = r.local.submitted.startDeviation(r.LatestSubmittedDataMap, deviatingAggregates, r.local.now())
+	deviatingAggregates, submission := r.local.submitted.startDeviation(deviatingAggregates, rounds)
 	if len(deviatingAggregates) == 0 {
 		return nil
 	}
 	log.Debug().Str("Player", "Reporter").Msgf("deviating aggregates found: %v", deviatingAggregates)
 
-	err := r.report(ctx, deviatingAggregates)
+	err := r.report(ctx, deviatingAggregates, submission)
 	if err != nil {
 		return err
 	}
 	return nil
 }
 
-// report submits pairs, already recorded as submitted (submittedValues), in
-// batches and records how each batch ended.
-func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData) error {
+// report submits pairs in batches and records how each ended under submission,
+// the id they were started with (submittedValues).
+func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData, submission uint64) error {
 	var feedHashes [][32]byte
 	var values []*big.Int
 	var timestamps []*big.Int
@@ -183,7 +183,6 @@ func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData) 
 	}
 
 	dataLen := len(feedHashes)
-	startedAt := r.local.now()
 	wg := sync.WaitGroup{}
 
 	// a report counts as delivered if any batch got through: one feed's bad
@@ -209,9 +208,7 @@ func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData) 
 		go func() {
 			defer wg.Done()
 			err := r.submit(ctx, SUBMIT_WITH_PROOFS, batchFeedHashes, batchValues, batchTimestamps, batchProofs)
-			for _, pair := range batchPairs {
-				r.local.submitted.finish(r.LatestSubmittedDataMap, pair, pairs[pair], startedAt, err)
-			}
+			r.local.submitted.finish(submission, batchPairs, r.local.now(), err)
 			if err != nil {
 				errorsChan <- err
 			}

@@ -102,8 +102,10 @@ func TestPendingDeviation(t *testing.T) {
 			rec.release <- nil
 			require.NoError(t, <-done)
 			require.NoError(t, <-doneSecond)
+			require.NoError(t, deviation.Job())
 			got, _ := a.LatestSubmittedDataMap.Load("A-B")
 			assert.Equal(t, int64(150), got, "newest value kept whichever ends last")
+			assert.Empty(t, rec.started)
 		})
 	}
 }
@@ -122,13 +124,20 @@ func TestFailedDeviationRetried(t *testing.T) {
 	rec.next(t)
 
 	require.NoError(t, deviation.Job())
-	assert.Empty(t, rec.started, "retried before deviationRetryInterval")
+	assert.Empty(t, rec.started, "retried too early")
 
-	now = now.Add(deviationRetryInterval)
-	rec.release <- nil
-	require.NoError(t, deviation.Job())
+	now = now.Add(failedValueKept)
+	rec.release <- errors.New("reverted")
+	require.Error(t, deviation.Job())
 	assert.Equal(t, []int64{120}, rec.next(t))
 
+	// a further move doesn't wait
+	ingest(150, now.Add(2*time.Second))
+	rec.release <- nil
+	require.NoError(t, deviation.Job())
+	assert.Equal(t, []int64{150}, rec.next(t))
+
+	now = now.Add(failedValueKept)
 	require.NoError(t, deviation.Job())
 	assert.Empty(t, rec.started, "submitted again after success")
 }
@@ -162,14 +171,14 @@ func TestBatchesFinishSeparately(t *testing.T) {
 	}
 	r, err := a.newReporter(context.Background(), 60000, configs, ReportJob)
 	require.NoError(t, err)
-	old := map[string]SubmissionData{}
+	old, names := map[string]SubmissionData{}, []string{}
 	for name := range pairs {
 		old[name] = SubmissionData{Symbol: name, Value: 100, AggregateTime: 1000}
+		names = append(names, name)
 	}
-	a.local.submitted.start(a.LatestSubmittedDataMap, old)
-	for name, data := range old {
-		a.local.submitted.finish(a.LatestSubmittedDataMap, name, data, time.Now(), nil)
-	}
+	now := time.Now()
+	a.local.now = func() time.Time { return now }
+	a.local.submitted.finish(a.local.submitted.start(old), names, now, nil)
 	r.submit = func(_ context.Context, _ string, args ...any) error {
 		if len(args[1].([]*big.Int)) == 1 {
 			return errors.New("reverted")
@@ -177,41 +186,81 @@ func TestBatchesFinishSeparately(t *testing.T) {
 		return nil
 	}
 
-	a.local.submitted.start(a.LatestSubmittedDataMap, pairs)
-	require.Error(t, r.report(context.Background(), pairs))
+	require.Error(t, r.report(context.Background(), pairs, a.local.submitted.start(pairs)))
+	a.local.submitted.refresh(a.LatestSubmittedDataMap, now.Add(failedValueKept))
 	count := map[int64]int{}
 	a.LatestSubmittedDataMap.Range(func(_, v any) bool { count[v.(int64)]++; return true })
 	assert.Equal(t, map[int64]int{120: MAX_REPORT_BATCH_SIZE, 100: 1}, count)
 }
 
 func TestSubmittedValues(t *testing.T) {
-	now := time.UnixMilli(1_700_000_000_000)
+	t0 := time.UnixMilli(1_700_000_000_000)
+	expired := t0.Add(failedValueKept)
 	failure := errors.New("failed")
-	data := func(value, aggregateTime int64) SubmissionData {
-		return SubmissionData{Value: value, AggregateTime: aggregateTime}
+	pair := []string{"A-B"}
+	one := func(value, aggregateTime int64) map[string]SubmissionData {
+		return map[string]SubmissionData{"A-B": {Value: value, AggregateTime: aggregateTime}}
 	}
-	one := func(d SubmissionData) map[string]SubmissionData { return map[string]SubmissionData{"A-B": d} }
+	value := func(s *submittedValues, now time.Time) int64 {
+		latest := new(sync.Map)
+		s.refresh(latest, now)
+		v, _ := latest.Load("A-B")
+		return v.(int64)
+	}
+	confirmed := func() *submittedValues {
+		s := newSubmittedValues()
+		s.finish(s.start(one(100, 1000)), pair, t0, nil)
+		return s
+	}
 
-	s, latest := newSubmittedValues(), new(sync.Map)
-	value := func() any { v, _ := latest.Load("A-B"); return v }
-
-	// first submission fails: nothing to compare with
-	s.start(latest, one(data(90, 500)))
-	s.finish(latest, "A-B", data(90, 500), now, failure)
-	assert.Nil(t, value())
-
-	s.start(latest, one(data(100, 1000)))
-	s.finish(latest, "A-B", data(100, 1000), now, nil)
-
-	// the round was submitted between the job's comparison and its start
-	assert.Empty(t, s.startDeviation(latest, one(data(100, 1000)), now))
-
-	// two overlapping submissions fail: back to the confirmed value, not to
-	// the first failed one
-	assert.Len(t, s.startDeviation(latest, one(data(120, 2000)), now), 1)
-	assert.Len(t, s.startDeviation(latest, one(data(150, 3000)), now), 1)
-	s.finish(latest, "A-B", data(120, 2000), now, failure)
-	assert.Equal(t, int64(150), value(), "older failure must not touch the newer submission")
-	s.finish(latest, "A-B", data(150, 3000), now, failure)
-	assert.Equal(t, int64(100), value())
+	t.Run("first submission fails: still a value to compare with", func(t *testing.T) {
+		s := newSubmittedValues()
+		s.finish(s.start(one(90, 500)), pair, t0, failure)
+		assert.Equal(t, int64(90), value(s, expired))
+		s.finish(s.start(one(95, 600)), pair, t0, failure)
+		assert.Equal(t, int64(95), value(s, expired))
+		assert.Len(t, s.pairs["A-B"].attempts, 1, "only the newest is kept")
+	})
+	t.Run("overlapping submissions fail: back to the confirmed value", func(t *testing.T) {
+		s := confirmed()
+		first, second := s.start(one(120, 2000)), s.start(one(150, 3000))
+		s.finish(first, pair, t0, failure)
+		assert.Equal(t, int64(150), value(s, expired), "second still pending")
+		s.finish(second, pair, t0, failure)
+		assert.Equal(t, int64(150), value(s, t0))
+		assert.Equal(t, int64(100), value(s, expired))
+	})
+	t.Run("newer fails before older succeeds", func(t *testing.T) {
+		s := confirmed()
+		first, second := s.start(one(120, 2000)), s.start(one(150, 3000))
+		s.finish(second, pair, t0, failure)
+		assert.Equal(t, int64(120), value(s, expired), "first still pending")
+		s.finish(first, pair, expired, nil)
+		assert.Equal(t, int64(120), value(s, expired))
+	})
+	t.Run("older fails after newer succeeded", func(t *testing.T) {
+		s := confirmed()
+		first, second := s.start(one(120, 2000)), s.start(one(150, 3000))
+		s.finish(second, pair, t0, nil)
+		s.finish(first, pair, t0, failure)
+		assert.Equal(t, int64(150), value(s, t0))
+		assert.Empty(t, s.pairs["A-B"].attempts)
+	})
+	t.Run("same round twice, one fails", func(t *testing.T) {
+		s := confirmed()
+		first, second := s.start(one(120, 2000)), s.start(one(120, 2000))
+		s.finish(first, pair, t0, failure)
+		assert.Equal(t, int64(120), value(s, expired))
+		s.finish(second, pair, expired, nil)
+		assert.Equal(t, int64(120), value(s, expired))
+	})
+	t.Run("submitted since the comparison: skipped", func(t *testing.T) {
+		s := confirmed()
+		rounds := s.refresh(new(sync.Map), t0)
+		s.start(one(120, 2000))
+		got, _ := s.startDeviation(one(121, 3000), rounds)
+		assert.Empty(t, got)
+		got, _ = s.startDeviation(one(150, 3000), s.refresh(new(sync.Map), t0))
+		assert.Len(t, got, 1)
+	})
 }
