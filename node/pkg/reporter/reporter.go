@@ -140,7 +140,7 @@ func (r *Reporter) regularReporterJob(ctx context.Context) error {
 		return nil
 	}
 
-	err := r.report(ctx, pairsMap, r.local.submitted.start(pairsMap))
+	err := r.report(ctx, pairsMap, r.local.submitted.start(pairsMap, r.local.now()))
 	if err != nil {
 		return err
 	}
@@ -152,7 +152,7 @@ func (r *Reporter) deviationJob(ctx context.Context) error {
 	r.pruneSubmitted()
 	deviatingAggregates := GetDeviatingAggregates(r.LatestSubmittedDataMap, r.LatestDataMap, r.deviationThreshold)
 	deviatingAggregates = r.local.prepare(ctx, deviatingAggregates)
-	deviatingAggregates, submission := r.local.submitted.startDeviation(deviatingAggregates, rounds)
+	deviatingAggregates, submission := r.local.submitted.startDeviation(deviatingAggregates, rounds, r.local.now())
 	if len(deviatingAggregates) == 0 {
 		return nil
 	}
