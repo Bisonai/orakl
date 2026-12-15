@@ -35,13 +35,10 @@ func NewReporter(ctx context.Context, opts ...ReporterOption) (*Reporter, error)
 
 	groupInterval := time.Duration(config.Interval) * time.Millisecond
 
-	deviationThreshold := GetDeviationThreshold(groupInterval)
-
 	reporter := &Reporter{
 		contractAddress:        config.ContractAddress,
 		SubmissionInterval:     groupInterval,
 		CachedWhitelist:        config.CachedWhitelist,
-		deviationThreshold:     deviationThreshold,
 		KaiaHelper:             config.KaiaHelper,
 		LatestDataMap:          config.LatestDataMap,
 		LatestSubmittedDataMap: config.LatestSubmittedDataMap,
@@ -57,6 +54,7 @@ func NewReporter(ctx context.Context, opts ...ReporterOption) (*Reporter, error)
 			return reporter.regularReporterJob(ctx)
 		}
 	} else {
+		reporter.deviationThresholds = deviationThresholds(config.Configs)
 		reporter.Job = func() error {
 			return reporter.deviationJob(ctx)
 		}
@@ -124,6 +122,21 @@ func (r *Reporter) SetPairs(pairs []string) {
 	r.Pairs = append([]string(nil), pairs...)
 }
 
+// getDeviationThresholds returns the thresholds by pair; the map is replaced
+// as a whole, never changed, so a job can read it without the lock.
+func (r *Reporter) getDeviationThresholds() map[string]float64 {
+	r.pairsMu.RLock()
+	defer r.pairsMu.RUnlock()
+	return r.deviationThresholds
+}
+
+// setDeviationThresholds replaces the thresholds from the next job on.
+func (r *Reporter) setDeviationThresholds(thresholds map[string]float64) {
+	r.pairsMu.Lock()
+	defer r.pairsMu.Unlock()
+	r.deviationThresholds = thresholds
+}
+
 func (r *Reporter) regularReporterJob(ctx context.Context) error {
 	pairs := r.GetPairs()
 	if len(pairs) == 0 {
@@ -146,7 +159,7 @@ func (r *Reporter) regularReporterJob(ctx context.Context) error {
 
 func (r *Reporter) deviationJob(ctx context.Context) error {
 	r.pruneSubmitted()
-	deviatingAggregates := GetDeviatingAggregates(r.LatestSubmittedDataMap, r.LatestDataMap, r.deviationThreshold)
+	deviatingAggregates := GetDeviatingAggregates(r.LatestSubmittedDataMap, r.LatestDataMap, r.getDeviationThresholds())
 	deviatingAggregates = r.local.prepare(ctx, deviatingAggregates)
 	if len(deviatingAggregates) == 0 {
 		return nil

@@ -19,12 +19,14 @@ const (
 	DEVIATION_INTERVAL    = 2000
 
 	DEVIATION_ABSOLUTE_THRESHOLD = 0.1
-	DECIMALS                     = 8
-
-	MAX_DEVIATION_THRESHOLD = 0.01
-	MIN_DEVIATION_THRESHOLD = 0.05
-	MIN_INTERVAL            = 15
-	MAX_INTERVAL            = 3600
+	// DEFAULT_DEVIATION_THRESHOLD is used for a pair without a valid
+	// deviationThreshold in its config (ratio, 0.05 = 5%).
+	DEFAULT_DEVIATION_THRESHOLD = 0.05
+	// Accepted deviationThreshold range: lower would submit on nearly every
+	// tick, higher is likely percent written as ratio (0.5 for 0.5%).
+	LOWEST_DEVIATION_THRESHOLD  = 0.0005
+	HIGHEST_DEVIATION_THRESHOLD = 0.1
+	DECIMALS                    = 8
 )
 
 type GlobalAggregate = types.GlobalAggregate
@@ -32,7 +34,10 @@ type GlobalAggregate = types.GlobalAggregate
 type Config struct {
 	Name           string `json:"name"`
 	SubmitInterval *int   `json:"submitInterval"`
-	Offchain       bool   `json:"offchain"`
+	// DeviationThreshold is the price move since the last submission that
+	// triggers one before the next interval (ratio, 0.01 = 1%).
+	DeviationThreshold *float64 `json:"deviationThreshold"`
+	Offchain           bool     `json:"offchain"`
 }
 
 // IsOffchain reports whether the config is not submitted (see configfetch.Onchain).
@@ -51,7 +56,7 @@ type App struct {
 	deps      reporterDeps
 	groups    map[int]*Reporter // regular reporters by submit interval (ms)
 	deviation *Reporter
-	pairs     map[string]int // applied pair -> submit interval (ms)
+	pairs     map[string]pairSettings // applied settings by pair
 
 	// local holds the node's own data (Ingest) and leadership.
 	local *localSource
@@ -146,8 +151,7 @@ type Reporter struct {
 	SubmissionInterval time.Duration
 	CachedWhitelist    []common.Address
 
-	contractAddress    string
-	deviationThreshold float64
+	contractAddress string
 
 	local *localSource
 	// in-node regular reporter: its reports gate the node's health
@@ -157,7 +161,10 @@ type Reporter struct {
 	LatestSubmittedDataMap *sync.Map
 	Job                    func() error
 
-	pairsMu  sync.RWMutex // guards Pairs (replaced on config reload)
+	// deviationThresholds by pair, set on the deviation reporter only
+	deviationThresholds map[string]float64
+
+	pairsMu  sync.RWMutex // guards Pairs and deviationThresholds (replaced on config reload)
 	stop     chan struct{}
 	stopOnce sync.Once
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"math"
 	"sync"
-	"time"
 
 	"bisonai.com/orakl/node/pkg/chain/helper"
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
@@ -13,7 +12,10 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-func GetDeviatingAggregates(latestSubmittedData *sync.Map, latestData *sync.Map, threshold float64) map[string]SubmissionData {
+// GetDeviatingAggregates returns the pairs whose latest value moved more than
+// their threshold since the last submission; a pair missing from thresholds
+// uses DEFAULT_DEVIATION_THRESHOLD.
+func GetDeviatingAggregates(latestSubmittedData *sync.Map, latestData *sync.Map, thresholds map[string]float64) map[string]SubmissionData {
 	deviatingSubmissionPairs := map[string]SubmissionData{}
 	latestSubmittedData.Range(func(key, value any) bool {
 		pair := key.(string)
@@ -23,6 +25,11 @@ func GetDeviatingAggregates(latestSubmittedData *sync.Map, latestData *sync.Map,
 		if !ok {
 			log.Error().Str("Player", "Reporter").Msg("latest data not found during deviation check")
 			return true
+		}
+
+		threshold, ok := thresholds[pair]
+		if !ok {
+			threshold = DEFAULT_DEVIATION_THRESHOLD
 		}
 
 		if ShouldReportDeviation(oldValue, newValue.Value, threshold) {
@@ -84,15 +91,4 @@ func ReadOnchainWhitelist(ctx context.Context, chainHelper *helper.ChainHelper, 
 		return nil, errorSentinel.ErrReporterResultCastToAddressFail
 	}
 	return arr, nil
-}
-
-func GetDeviationThreshold(submissionInterval time.Duration) float64 {
-	if submissionInterval <= 15*time.Second {
-		return MIN_DEVIATION_THRESHOLD
-	} else if submissionInterval >= 60*time.Second {
-		return MAX_DEVIATION_THRESHOLD
-	} else {
-		submissionIntervalSec := submissionInterval.Seconds()
-		return MIN_DEVIATION_THRESHOLD - ((submissionIntervalSec-MIN_INTERVAL)/(MAX_INTERVAL-MIN_INTERVAL))*(MIN_DEVIATION_THRESHOLD-MAX_DEVIATION_THRESHOLD)
-	}
 }
