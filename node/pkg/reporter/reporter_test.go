@@ -131,6 +131,6 @@ func TestGetDeviatingAggregates(t *testing.T) {
 		})
 	}
 
-	deviatingAggregates := GetDeviatingAggregates(deviationReporter.LatestSubmittedDataMap, app.LatestDataMap, 0.05)
+	deviatingAggregates := GetDeviatingAggregates(deviationReporter.LatestSubmittedDataMap, app.LatestDataMap, nil)
 	assert.Equal(t, len(configs), len(deviatingAggregates))
 }

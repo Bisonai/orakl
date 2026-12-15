@@ -19,11 +19,42 @@ func submitInterval(c Config) int {
 	return defaultSubmitInterval
 }
 
-// pairIntervals maps each pair to its submit interval (ms).
-func pairIntervals(configs []Config) map[string]int {
-	out := make(map[string]int, len(configs))
+// validDeviationThreshold reports whether t is a usable ratio: 0 would submit
+// on every tick, 1 and more would miss any fall.
+func validDeviationThreshold(t float64) bool { return t > 0 && t < 1 }
+
+func deviationThreshold(c Config) float64 {
+	if c.DeviationThreshold != nil && validDeviationThreshold(*c.DeviationThreshold) {
+		return *c.DeviationThreshold
+	}
+	return DEFAULT_DEVIATION_THRESHOLD
+}
+
+func deviationThresholds(configs []Config) map[string]float64 {
+	out := make(map[string]float64, len(configs))
 	for _, c := range configs {
-		out[c.Name] = submitInterval(c)
+		out[c.Name] = deviationThreshold(c)
+	}
+	return out
+}
+
+// pairSettings is what the reporter applies per pair; a change in any field
+// makes a reload take effect.
+type pairSettings struct {
+	submitInterval     int // ms
+	deviationThreshold float64
+}
+
+// settingsByPair maps each pair to its applied settings and logs invalid
+// deviation thresholds.
+func settingsByPair(configs []Config) map[string]pairSettings {
+	out := make(map[string]pairSettings, len(configs))
+	for _, c := range configs {
+		if t := c.DeviationThreshold; t != nil && !validDeviationThreshold(*t) {
+			log.Error().Str("Player", "Reporter").Str("pair", c.Name).Float64("deviationThreshold", *t).
+				Msg("invalid deviation threshold, using default")
+		}
+		out[c.Name] = pairSettings{submitInterval: submitInterval(c), deviationThreshold: deviationThreshold(c)}
 	}
 	return out
 }
@@ -33,7 +64,7 @@ func pairIntervals(configs []Config) map[string]int {
 //     next tick; a running job keeps its snapshot);
 //   - a new interval gets a new reporter; an interval left without pairs is
 //     stopped (its running job, if any, finishes; never cancelled mid-submit);
-//   - the deviation reporter gets the full pair list;
+//   - the deviation reporter gets the full pair list and thresholds;
 //   - removed pairs are dropped from the latest-data maps.
 //
 // Offchain configs are ignored, so marking a pair offchain removes it.
@@ -49,7 +80,7 @@ func (a *App) applyConfigs(ctx context.Context, configs []Config) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	newPairs := pairIntervals(configs)
+	newPairs := settingsByPair(configs)
 	if maps.Equal(newPairs, a.pairs) {
 		return nil
 	}
@@ -99,6 +130,7 @@ func (a *App) applyConfigs(ctx context.Context, configs []Config) error {
 		go r.Run(ctx)
 	}
 
+	a.deviation.setDeviationThresholds(deviationThresholds(configs))
 	a.deviation.SetPairs(configNames(configs))
 
 	for _, name := range removed {

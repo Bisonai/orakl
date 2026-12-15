@@ -121,7 +121,7 @@ func (a *App) buildReporters(ctx context.Context, configs []Config) error {
 		return errNewDeviationReporter
 	}
 	a.deviation = deviationReporter
-	a.pairs = pairIntervals(configs)
+	a.pairs = settingsByPair(configs)
 	a.rebuildReporterList()
 
 	log.Info().Str("Player", "Reporter").Msgf("%d reporters set", len(a.Reporters))

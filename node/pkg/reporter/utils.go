@@ -13,7 +13,10 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-func GetDeviatingAggregates(latestSubmittedData *sync.Map, latestData *sync.Map, threshold float64) map[string]SubmissionData {
+// GetDeviatingAggregates returns the pairs whose latest value moved more than
+// their threshold since the last submission; a pair missing from thresholds
+// uses DEFAULT_DEVIATION_THRESHOLD.
+func GetDeviatingAggregates(latestSubmittedData *sync.Map, latestData *sync.Map, thresholds map[string]float64) map[string]SubmissionData {
 	deviatingSubmissionPairs := map[string]SubmissionData{}
 	latestSubmittedData.Range(func(key, value any) bool {
 		pair := key.(string)
@@ -23,6 +26,11 @@ func GetDeviatingAggregates(latestSubmittedData *sync.Map, latestData *sync.Map,
 		if !ok {
 			log.Error().Str("Player", "Reporter").Msg("latest data not found during deviation check")
 			return true
+		}
+
+		threshold, ok := thresholds[pair]
+		if !ok {
+			threshold = DEFAULT_DEVIATION_THRESHOLD
 		}
 
 		if ShouldReportDeviation(oldValue, newValue.Value, threshold) {
