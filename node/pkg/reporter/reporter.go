@@ -47,6 +47,9 @@ func NewReporter(ctx context.Context, opts ...ReporterOption) (*Reporter, error)
 	}
 
 	reporter.Pairs = configNames(config.Configs)
+	reporter.submit = func(ctx context.Context, functionString string, args ...any) error {
+		return reporter.KaiaHelper.SubmitDelegatedFallbackDirect(ctx, reporter.contractAddress, functionString, args...)
+	}
 
 	if config.JobType == ReportJob {
 		reporter.trackHealth = true
@@ -150,7 +153,7 @@ func (r *Reporter) regularReporterJob(ctx context.Context) error {
 		return nil
 	}
 
-	err := r.report(ctx, pairsMap)
+	err := r.report(ctx, pairsMap, r.local.submitted.start(pairsMap, r.local.now()))
 	if err != nil {
 		return err
 	}
@@ -158,22 +161,26 @@ func (r *Reporter) regularReporterJob(ctx context.Context) error {
 }
 
 func (r *Reporter) deviationJob(ctx context.Context) error {
+	rounds := r.local.submitted.refresh(r.LatestSubmittedDataMap, r.local.now())
 	r.pruneSubmitted()
 	deviatingAggregates := GetDeviatingAggregates(r.LatestSubmittedDataMap, r.LatestDataMap, r.getDeviationThresholds())
 	deviatingAggregates = r.local.prepare(ctx, deviatingAggregates)
+	deviatingAggregates, submission := r.local.submitted.startDeviation(deviatingAggregates, rounds, r.local.now())
 	if len(deviatingAggregates) == 0 {
 		return nil
 	}
 	log.Debug().Str("Player", "Reporter").Msgf("deviating aggregates found: %v", deviatingAggregates)
 
-	err := r.report(ctx, deviatingAggregates)
+	err := r.report(ctx, deviatingAggregates, submission)
 	if err != nil {
 		return err
 	}
 	return nil
 }
 
-func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData) error {
+// report submits pairs in batches and records how each ended under submission,
+// the id they were started with (submittedValues).
+func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData, submission uint64) error {
 	var feedHashes [][32]byte
 	var values []*big.Int
 	var timestamps []*big.Int
@@ -209,10 +216,12 @@ func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData) 
 		batchValues := values[start:end]
 		batchTimestamps := timestamps[start:end]
 		batchProofs := proofs[start:end]
+		batchPairs := submittedPairs[start:end]
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := r.KaiaHelper.SubmitDelegatedFallbackDirect(ctx, r.contractAddress, SUBMIT_WITH_PROOFS, batchFeedHashes, batchValues, batchTimestamps, batchProofs)
+			err := r.submit(ctx, SUBMIT_WITH_PROOFS, batchFeedHashes, batchValues, batchTimestamps, batchProofs)
+			r.local.submitted.finish(submission, batchPairs, r.local.now(), err)
 			if err != nil {
 				errorsChan <- err
 			}
@@ -231,10 +240,6 @@ func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData) 
 			log.Debug().Err(err).Str("Player", "Reporter").Msg("should refresh nonce")
 			shouldRefreshNonce = true
 		}
-	}
-
-	for i, pair := range submittedPairs {
-		r.LatestSubmittedDataMap.Store(pair, values[i].Int64())
 	}
 
 	if shouldRefreshNonce {

@@ -1,6 +1,7 @@
 package reporter
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -160,6 +161,7 @@ type Reporter struct {
 	LatestDataMap          *sync.Map
 	LatestSubmittedDataMap *sync.Map
 	Job                    func() error
+	submit                 func(ctx context.Context, functionString string, args ...any) error
 
 	// deviationThresholds by pair, set on the deviation reporter only
 	deviationThresholds map[string]float64

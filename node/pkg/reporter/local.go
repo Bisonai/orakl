@@ -44,6 +44,9 @@ type localSource struct {
 
 	lastRefresh atomic.Int64 // UnixNano of the last on-demand refresh
 
+	// last submitted values the deviation job compares with
+	submitted *submittedValues
+
 	// whether this reporter can submit; gates the node's leadership (Healthy)
 	health *health
 
@@ -51,7 +54,7 @@ type localSource struct {
 }
 
 func newLocalSource() *localSource {
-	return &localSource{now: time.Now, health: newHealth(time.Now())}
+	return &localSource{now: time.Now, submitted: newSubmittedValues(), health: newHealth(time.Now())}
 }
 
 // SetLeads makes the in-node reporter submit a pair only while leads reports
