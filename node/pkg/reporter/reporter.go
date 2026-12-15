@@ -50,6 +50,9 @@ func NewReporter(ctx context.Context, opts ...ReporterOption) (*Reporter, error)
 	}
 
 	reporter.Pairs = configNames(config.Configs)
+	reporter.submit = func(ctx context.Context, functionString string, args ...any) error {
+		return reporter.KaiaHelper.SubmitDelegatedFallbackDirect(ctx, reporter.contractAddress, functionString, args...)
+	}
 
 	if config.JobType == ReportJob {
 		reporter.trackHealth = true
@@ -137,6 +140,9 @@ func (r *Reporter) regularReporterJob(ctx context.Context) error {
 		return nil
 	}
 
+	// never skips pairs: a pair must be submitted at every interval
+	defer r.local.inflight.add(pairsMap, r.local.now())()
+
 	err := r.report(ctx, pairsMap)
 	if err != nil {
 		return err
@@ -145,9 +151,12 @@ func (r *Reporter) regularReporterJob(ctx context.Context) error {
 }
 
 func (r *Reporter) deviationJob(ctx context.Context) error {
+	busy := r.local.inflight.pairs(r.local.now()) // before the last submitted values are read
 	r.pruneSubmitted()
 	deviatingAggregates := GetDeviatingAggregates(r.LatestSubmittedDataMap, r.LatestDataMap, r.deviationThreshold)
 	deviatingAggregates = r.local.prepare(ctx, deviatingAggregates)
+	deviatingAggregates, done := r.local.inflight.claim(deviatingAggregates, busy, r.local.now())
+	defer done()
 	if len(deviatingAggregates) == 0 {
 		return nil
 	}
@@ -199,7 +208,7 @@ func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData) 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := r.KaiaHelper.SubmitDelegatedFallbackDirect(ctx, r.contractAddress, SUBMIT_WITH_PROOFS, batchFeedHashes, batchValues, batchTimestamps, batchProofs)
+			err := r.submit(ctx, SUBMIT_WITH_PROOFS, batchFeedHashes, batchValues, batchTimestamps, batchProofs)
 			if err != nil {
 				errorsChan <- err
 			}
@@ -221,7 +230,7 @@ func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData) 
 	}
 
 	for i, pair := range submittedPairs {
-		r.LatestSubmittedDataMap.Store(pair, values[i].Int64())
+		r.local.inflight.storeSubmitted(r.LatestSubmittedDataMap, pair, values[i].Int64(), timestamps[i].Int64())
 	}
 
 	if shouldRefreshNonce {

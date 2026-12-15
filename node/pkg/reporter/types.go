@@ -1,6 +1,7 @@
 package reporter
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -156,6 +157,7 @@ type Reporter struct {
 	LatestDataMap          *sync.Map
 	LatestSubmittedDataMap *sync.Map
 	Job                    func() error
+	submit                 func(ctx context.Context, functionString string, args ...any) error
 
 	pairsMu  sync.RWMutex // guards Pairs (replaced on config reload)
 	stop     chan struct{}
