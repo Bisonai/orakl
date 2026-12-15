@@ -27,11 +27,6 @@ const (
 	LOWEST_DEVIATION_THRESHOLD  = 0.0005
 	HIGHEST_DEVIATION_THRESHOLD = 0.1
 	DECIMALS                    = 8
-
-	MAX_DEVIATION_THRESHOLD = 0.01
-	MIN_DEVIATION_THRESHOLD = 0.05
-	MIN_INTERVAL            = 15
-	MAX_INTERVAL            = 3600
 )
 
 type GlobalAggregate = types.GlobalAggregate
