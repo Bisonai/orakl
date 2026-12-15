@@ -22,6 +22,10 @@ const (
 	// DEFAULT_DEVIATION_THRESHOLD is used for a pair without a valid
 	// deviationThreshold in its config (ratio, 0.05 = 5%).
 	DEFAULT_DEVIATION_THRESHOLD = 0.05
+	// Accepted deviationThreshold range: lower would submit on nearly every
+	// tick, higher is likely percent written as ratio (0.5 for 0.5%).
+	LOWEST_DEVIATION_THRESHOLD  = 0.0005
+	HIGHEST_DEVIATION_THRESHOLD = 0.1
 	DECIMALS                    = 8
 
 	MAX_DEVIATION_THRESHOLD = 0.01

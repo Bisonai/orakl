@@ -19,9 +19,9 @@ func submitInterval(c Config) int {
 	return defaultSubmitInterval
 }
 
-// validDeviationThreshold reports whether t is a usable ratio: 0 would submit
-// on every tick, 1 and more would miss any fall.
-func validDeviationThreshold(t float64) bool { return t > 0 && t < 1 }
+func validDeviationThreshold(t float64) bool {
+	return t >= LOWEST_DEVIATION_THRESHOLD && t <= HIGHEST_DEVIATION_THRESHOLD
+}
 
 func deviationThreshold(c Config) float64 {
 	if c.DeviationThreshold != nil && validDeviationThreshold(*c.DeviationThreshold) {

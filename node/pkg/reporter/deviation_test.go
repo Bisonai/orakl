@@ -19,15 +19,23 @@ func TestDeviationThresholdFromConfig(t *testing.T) {
 		{"name": "UNSET"},
 		{"name": "ZERO", "deviationThreshold": 0},
 		{"name": "NEGATIVE", "deviationThreshold": -0.01},
-		{"name": "PERCENT", "deviationThreshold": 5}
+		{"name": "PERCENT", "deviationThreshold": 5},
+		{"name": "HALF-PERCENT", "deviationThreshold": 0.5},
+		{"name": "TOO-LOW", "deviationThreshold": 0.00001},
+		{"name": "LOWEST", "deviationThreshold": 0.0005},
+		{"name": "HIGHEST", "deviationThreshold": 0.1}
 	]`), &configs))
 
 	assert.Equal(t, map[string]float64{
-		"SET":      0.0025,
-		"UNSET":    DEFAULT_DEVIATION_THRESHOLD,
-		"ZERO":     DEFAULT_DEVIATION_THRESHOLD,
-		"NEGATIVE": DEFAULT_DEVIATION_THRESHOLD,
-		"PERCENT":  DEFAULT_DEVIATION_THRESHOLD,
+		"SET":          0.0025,
+		"UNSET":        DEFAULT_DEVIATION_THRESHOLD,
+		"ZERO":         DEFAULT_DEVIATION_THRESHOLD,
+		"NEGATIVE":     DEFAULT_DEVIATION_THRESHOLD,
+		"PERCENT":      DEFAULT_DEVIATION_THRESHOLD,
+		"HALF-PERCENT": DEFAULT_DEVIATION_THRESHOLD,
+		"TOO-LOW":      DEFAULT_DEVIATION_THRESHOLD,
+		"LOWEST":       0.0005,
+		"HIGHEST":      0.1,
 	}, deviationThresholds(configs))
 }
 
