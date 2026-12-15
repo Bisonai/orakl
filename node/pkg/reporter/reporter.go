@@ -140,9 +140,7 @@ func (r *Reporter) regularReporterJob(ctx context.Context) error {
 		return nil
 	}
 
-	// never skips pairs: a pair must be submitted at every interval
-	defer r.local.inflight.add(pairsMap, r.local.now())()
-
+	r.local.submitted.start(r.LatestSubmittedDataMap, pairsMap)
 	err := r.report(ctx, pairsMap)
 	if err != nil {
 		return err
@@ -151,12 +149,10 @@ func (r *Reporter) regularReporterJob(ctx context.Context) error {
 }
 
 func (r *Reporter) deviationJob(ctx context.Context) error {
-	busy := r.local.inflight.pairs(r.local.now()) // before the last submitted values are read
 	r.pruneSubmitted()
 	deviatingAggregates := GetDeviatingAggregates(r.LatestSubmittedDataMap, r.LatestDataMap, r.deviationThreshold)
 	deviatingAggregates = r.local.prepare(ctx, deviatingAggregates)
-	deviatingAggregates, done := r.local.inflight.claim(deviatingAggregates, busy, r.local.now())
-	defer done()
+	deviatingAggregates = r.local.submitted.startDeviation(r.LatestSubmittedDataMap, deviatingAggregates, r.local.now())
 	if len(deviatingAggregates) == 0 {
 		return nil
 	}
@@ -169,6 +165,8 @@ func (r *Reporter) deviationJob(ctx context.Context) error {
 	return nil
 }
 
+// report submits pairs, already recorded as submitted (submittedValues), in
+// batches and records how each batch ended.
 func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData) error {
 	var feedHashes [][32]byte
 	var values []*big.Int
@@ -185,6 +183,7 @@ func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData) 
 	}
 
 	dataLen := len(feedHashes)
+	startedAt := r.local.now()
 	wg := sync.WaitGroup{}
 
 	// a report counts as delivered if any batch got through: one feed's bad
@@ -205,10 +204,14 @@ func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData) 
 		batchValues := values[start:end]
 		batchTimestamps := timestamps[start:end]
 		batchProofs := proofs[start:end]
+		batchPairs := submittedPairs[start:end]
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			err := r.submit(ctx, SUBMIT_WITH_PROOFS, batchFeedHashes, batchValues, batchTimestamps, batchProofs)
+			for _, pair := range batchPairs {
+				r.local.submitted.finish(r.LatestSubmittedDataMap, pair, pairs[pair], startedAt, err)
+			}
 			if err != nil {
 				errorsChan <- err
 			}
@@ -227,10 +230,6 @@ func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData) 
 			log.Debug().Err(err).Str("Player", "Reporter").Msg("should refresh nonce")
 			shouldRefreshNonce = true
 		}
-	}
-
-	for i, pair := range submittedPairs {
-		r.local.inflight.storeSubmitted(r.LatestSubmittedDataMap, pair, values[i].Int64(), timestamps[i].Int64())
 	}
 
 	if shouldRefreshNonce {
