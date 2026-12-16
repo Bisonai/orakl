@@ -2,7 +2,7 @@ package helper
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"math/big"
 	"testing"
 	"time"
@@ -16,72 +16,92 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// slowFakeClient accepts txs but never returns a receipt. next is the
-// account's next nonce on the chain, pending txs included.
+// slowFakeClient accepts txs. next is the account's next nonce as the node
+// answers it, pending txs included; receipt is nil until the tx is mined.
 type slowFakeClient struct {
 	*nonceFakeClient
 	next    uint64
 	nextErr error
-	sendErr error
+	receipt *types.Receipt
 }
 
 func (c *slowFakeClient) PendingNonceAt(context.Context, common.Address) (uint64, error) {
 	return c.next, c.nextErr
 }
-func (c *slowFakeClient) SendTransaction(context.Context, *types.Transaction) error {
-	return c.sendErr
-}
+func (c *slowFakeClient) SendTransaction(context.Context, *types.Transaction) error { return nil }
 func (c *slowFakeClient) TransactionReceipt(context.Context, common.Hash) (*types.Receipt, error) {
-	return nil, kaia.NotFound
+	if c.receipt == nil {
+		return nil, kaia.NotFound
+	}
+	return c.receipt, nil
 }
 
-func TestSubmitTimeout(t *testing.T) {
-	// the first tx uses nonce 100
+var errTimedOut = fmt.Errorf("%w: %w", errorSentinel.ErrChainMineTimeout, context.DeadlineExceeded)
+
+func newTimedOutTest(t *testing.T, client *slowFakeClient) (*ChainHelper, *types.Transaction) {
+	t.Helper()
+	h, base := newNonceTestHelper(t)
+	tx, err := h.MakeDirectTx(context.Background(), "0x1234", testSubmitFunc, big.NewInt(1))
+	require.NoError(t, err)
+	require.Equal(t, uint64(100), tx.Nonce())
+	client.nonceFakeClient = base
+	h.client = client
+	return h, tx
+}
+
+func TestCheckTimedOut(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		client      slowFakeClient
-		unconfirmed bool
-		result      string
+		name   string
+		client slowFakeClient
+		err    error
+		want   error // errTimedOut makes the reporter reset the nonce pool
 	}{
-		{"pending or mined", slowFakeClient{next: 101}, true, submission.ResultUnconfirmed},
-		{"never arrived: gap", slowFakeClient{next: 100}, false, submission.ResultFailed},
-		{"earlier gap", slowFakeClient{next: 98}, false, submission.ResultFailed},
-		{"nonce lookup fails", slowFakeClient{next: 101, nextErr: errFakeRPC}, false, submission.ResultFailed},
+		{"pending", slowFakeClient{next: 101}, errTimedOut, errorSentinel.ErrChainTransactionUnconfirmed},
+		{"mined since", slowFakeClient{next: 101, receipt: &types.Receipt{Status: 1}}, errTimedOut, nil},
+		{"reverted since", slowFakeClient{next: 101, receipt: &types.Receipt{Status: 0}}, errTimedOut, errorSentinel.ErrChainTransactionFail},
+		{"lost", slowFakeClient{next: 100}, errTimedOut, errTimedOut},
+		{"earlier gap", slowFakeClient{next: 98}, errTimedOut, errTimedOut},
+		{"nonce lookup fails", slowFakeClient{next: 101, nextErr: errFakeRPC}, errTimedOut, errTimedOut},
+		{"send timed out, nonce used by another tx", slowFakeClient{next: 105}, context.DeadlineExceeded, context.DeadlineExceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			submission.Register()
-			h, base := newNonceTestHelper(t)
-			tc.client.nonceFakeClient = base
-			tc.client.sendErr = context.DeadlineExceeded // as the wait for mining, without the 10 s
-			h.client = &tc.client
-			before := resultCount(t, submission.PurposeSubmit, tc.result)
-
-			err := h.SubmitDelegatedFallbackDirect(context.Background(), "0x1234", testSubmitFunc, big.NewInt(1))
-
-			assert.Equal(t, tc.unconfirmed, errors.Is(err, errorSentinel.ErrChainTransactionUnconfirmed))
-			// DeadlineExceeded makes the reporter reset the nonce pool
-			assert.Equal(t, !tc.unconfirmed, errors.Is(err, context.DeadlineExceeded))
-			assert.Equal(t, before+1, resultCount(t, submission.PurposeSubmit, tc.result))
+			h, tx := newTimedOutTest(t, &tc.client)
+			assert.Equal(t, tc.want, h.checkTimedOut(context.Background(), tx, tc.err))
 		})
 	}
 }
 
-// The real wait for mining ends in the error the check looks for.
-func TestSubmitMineWaitTimeout(t *testing.T) {
-	t.Parallel()
-	h, base := newNonceTestHelper(t)
-	h.client = &slowFakeClient{nonceFakeClient: base, next: 101}
-	start := time.Now()
-	err := h.SubmitDelegatedFallbackDirect(context.Background(), "0x1234", testSubmitFunc, big.NewInt(1))
-	require.ErrorIs(t, err, errorSentinel.ErrChainTransactionUnconfirmed)
-	assert.Greater(t, time.Since(start), 5*time.Second)
+// A node that holds a tx the others never got must not block resets forever.
+func TestCheckTimedOutResetsWhenNothingIsMined(t *testing.T) {
+	client := &slowFakeClient{next: 101}
+	h, tx := newTimedOutTest(t, client)
+	ctx := context.Background()
+	check := func() error { return h.checkTimedOut(ctx, tx, errTimedOut) }
+	age := func() { h.unconfirmedSince.Add(-int64(unconfirmedMax + time.Second)) }
+
+	require.Equal(t, errorSentinel.ErrChainTransactionUnconfirmed, check())
+	require.Equal(t, errorSentinel.ErrChainTransactionUnconfirmed, check())
+	age()
+	assert.Equal(t, errTimedOut, check(), "reset after unconfirmedMax")
+	assert.Equal(t, errorSentinel.ErrChainTransactionUnconfirmed, check(), "only one reset per unconfirmedMax")
+
+	age()
+	require.NoError(t, h.checkTimedOut(ctx, tx, nil))
+	assert.Equal(t, errorSentinel.ErrChainTransactionUnconfirmed, check(), "a mined tx starts over")
 }
 
-func TestSubmitCancelledIsNotUnconfirmed(t *testing.T) {
+// The whole path, with the real wait for mining.
+func TestSubmitNotMinedInTime(t *testing.T) {
+	submission.Register()
+	client := &slowFakeClient{next: 101}
 	h, base := newNonceTestHelper(t)
-	h.client = &slowFakeClient{nonceFakeClient: base, next: 101, sendErr: context.DeadlineExceeded}
-	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
-	defer cancel()
-	err := h.SubmitDelegatedFallbackDirect(ctx, "0x1234", testSubmitFunc, big.NewInt(1))
-	assert.NotErrorIs(t, err, errorSentinel.ErrChainTransactionUnconfirmed)
+	client.nonceFakeClient = base
+	h.client = client
+	before := resultCount(t, submission.PurposeSubmit, submission.ResultUnconfirmed)
+
+	err := h.SubmitDelegatedFallbackDirect(context.Background(), "0x1234", testSubmitFunc, big.NewInt(1))
+
+	require.ErrorIs(t, err, errorSentinel.ErrChainTransactionUnconfirmed)
+	assert.NotErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, before+1, resultCount(t, submission.PurposeSubmit, submission.ResultUnconfirmed))
 }

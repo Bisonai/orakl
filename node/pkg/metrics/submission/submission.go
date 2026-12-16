@@ -41,7 +41,7 @@ const (
 	ResultOK = "ok"
 	// not built, not sent, not mined in time, or reverted
 	ResultFailed = "failed"
-	// not mined in time, but its nonce is used: most likely mined late
+	// not mined in time, but its nonce is used: most likely slow
 	ResultUnconfirmed = "unconfirmed"
 )
 
@@ -62,7 +62,7 @@ var (
 	}, []string{metricnames.PathLabel, metricnames.PurposeLabel})
 	results = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: metricnames.ReporterResults,
-		Help: "Finished reporter transactions, by purpose (submit, rotate) and result (ok = mined without revert, failed = not built, sent or mined in time, or reverted; unconfirmed = not mined in time, but known to the chain)",
+		Help: "Finished reporter transactions, by purpose (submit, rotate) and result (ok = mined without revert, failed = not built, sent or mined in time, or reverted; unconfirmed = sent, not mined in time, but its nonce is used)",
 	}, []string{metricnames.PurposeLabel, metricnames.ResultLabel})
 	delegatorErrors = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: metricnames.ReporterDelegatorErrors,

@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"math/big"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bisonai.com/orakl/node/pkg/chain/eth_client"
@@ -26,6 +27,9 @@ type ChainHelper struct {
 	// beforeSend, when set, is called right before submitDelegatedFallbackDirect
 	// sends the signed tx (signer rotation uses it to tell "not sent" errors apart)
 	beforeSend func()
+
+	// when txs started to stay unconfirmed (unix ns); 0: the last one was mined
+	unconfirmedSince atomic.Int64
 }
 
 type ChainHelperConfig struct {
@@ -130,9 +134,13 @@ const (
 	EthProviderUrl  = "ETH_PROVIDER_URL"
 	EthReporterPk   = "ETH_REPORTER_PK"
 
-	DelegatorTimeout            = 10 * time.Second
-	// nonceLookupTimeout bounds the nonce check after a tx timed out
-	nonceLookupTimeout          = 3 * time.Second
+	DelegatorTimeout = 10 * time.Second
+	// timedOutCheckTimeout bounds the lookups after a tx was not mined in time
+	timedOutCheckTimeout = 3 * time.Second
+	// unconfirmedMax is how long txs may stay unconfirmed, with none mined,
+	// before the nonce pool is reset anyway
+	unconfirmedMax = 30 * time.Second
+
 	DefaultSignerRenewInterval  = 12 * time.Hour
 	DefaultSignerRenewThreshold = 7 * 24 * time.Hour
 	SignerDetailFuncSignature   = "whitelist(address) returns ((uint256, uint256))"

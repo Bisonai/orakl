@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"strings"
+	"time"
 	"unicode"
 
 	"bisonai.com/orakl/node/pkg/chain/noncemanagerv2"
@@ -287,27 +288,54 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 	if t.beforeSend != nil {
 		t.beforeSend()
 	}
-	err = utils.SubmitRawTx(ctx, t.client, signed)
-	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && t.nonceUsed(ctx, nonce) {
-		return errorSentinel.ErrChainTransactionUnconfirmed
-	}
-	return err
+	return t.checkTimedOut(ctx, signed, utils.SubmitRawTx(ctx, t.client, signed))
 }
 
-// nonceUsed reports whether the chain has a tx with nonce, mined or pending
-// with no gap before it. Then a timed out tx is only slow, or its receipt is:
-// resetting the nonce pool can't help, and an outdated answer from the node
-// would hand out used nonces. If not, the tx may never have arrived; every
-// later one waits behind the gap until a reset. False if the lookup fails.
-func (t *ChainHelper) nonceUsed(ctx context.Context, nonce uint64) bool {
-	ctx, cancel := context.WithTimeout(ctx, nonceLookupTimeout)
-	defer cancel()
-	next, err := utils.GetNonceFromPk(ctx, t.wallet, t.client)
-	if err != nil {
-		log.Warn().Str("Player", "ChainHelper").Err(err).Msg("failed to look up nonce of timed out tx")
-		return false
+// checkTimedOut refines err, the result of sending tx, if tx was accepted but
+// not mined in time: nil or ErrChainTransactionFail if it has been mined since,
+// ErrChainTransactionUnconfirmed if the node still knows its nonce as used.
+// Then tx is only slow, and resetting the nonce pool can't help: an outdated
+// answer from the node would hand out used nonces.
+//
+// Otherwise err stays, which makes the reporter reset the pool: tx may be lost,
+// with every later one waiting behind the gap. So it does once no tx was mined
+// for unconfirmedMax: the node asked may hold a tx that the others never got.
+func (t *ChainHelper) checkTimedOut(ctx context.Context, tx *types.Transaction, err error) error {
+	if !errors.Is(err, errorSentinel.ErrChainMineTimeout) {
+		if err == nil || errors.Is(err, errorSentinel.ErrChainTransactionFail) {
+			t.unconfirmedSince.Store(0)
+		}
+		return err
 	}
-	return next > nonce
+
+	ctx, cancel := context.WithTimeout(ctx, timedOutCheckTimeout)
+	defer cancel()
+	if receipt, rErr := t.client.TransactionReceipt(ctx, tx.Hash()); rErr == nil && receipt != nil {
+		t.unconfirmedSince.Store(0)
+		if receipt.Status != types.ReceiptStatusSuccessful {
+			log.Error().Str("Player", "ChainHelper").Str("tx", tx.Hash().String()).Msg("tx failed")
+			return errorSentinel.ErrChainTransactionFail
+		}
+		return nil
+	}
+
+	next, nErr := utils.GetNonceFromPk(ctx, t.wallet, t.client)
+	if nErr != nil {
+		log.Warn().Str("Player", "ChainHelper").Err(nErr).Msg("failed to look up nonce of timed out tx")
+		return err
+	}
+	if next <= tx.Nonce() {
+		return err
+	}
+	now := time.Now().UnixNano()
+	if !t.unconfirmedSince.CompareAndSwap(0, now) {
+		since := t.unconfirmedSince.Load()
+		if since != 0 && now-since > int64(unconfirmedMax) {
+			t.unconfirmedSince.Store(now) // next reset after another unconfirmedMax
+			return err
+		}
+	}
+	return errorSentinel.ErrChainTransactionUnconfirmed
 }
 
 // signOrFallback asks the delegator to sign tx. It returns the signed tx and
