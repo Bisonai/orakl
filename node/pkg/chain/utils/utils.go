@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -359,6 +360,9 @@ func SubmitRawTx(ctx context.Context, client ClientInterface, tx *types.Transact
 	receipt, err := bind.WaitMined(ctxWithTimeout, client, tx)
 	if err != nil {
 		log.Error().Str("Player", "ChainHelper").Err(err).Msg("failed to wait for tx to be mined")
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return fmt.Errorf("%w: %w", errorSentinel.ErrChainMineTimeout, err)
+		}
 		return err
 	}
 	log.Debug().Str("Player", "ChainHelper").Str("tx", tx.Hash().String()).Msg("tx mined")

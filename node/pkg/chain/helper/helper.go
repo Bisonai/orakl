@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"strings"
+	"time"
 	"unicode"
 
 	"bisonai.com/orakl/node/pkg/chain/noncemanagerv2"
@@ -287,7 +288,68 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 	if t.beforeSend != nil {
 		t.beforeSend()
 	}
-	return utils.SubmitRawTx(ctx, t.client, signed)
+	return t.checkTimedOut(ctx, signed, utils.SubmitRawTx(ctx, t.client, signed))
+}
+
+// checkTimedOut refines err, the result of sending tx, if tx was accepted but
+// not mined in time: nil or ErrChainTransactionFail if it has been mined since,
+// ErrChainTransactionUnconfirmed if the node still knows its nonce as used.
+// Then tx is only slow, and resetting the nonce pool can't help: an outdated
+// answer from the node would hand out used nonces.
+//
+// Otherwise err stays, which makes the reporter reset the pool: tx may be lost,
+// with every later one waiting behind the gap. So it does when a tx stays
+// unmined for unconfirmedMax: the node asked may hold one the others never got.
+func (t *ChainHelper) checkTimedOut(ctx context.Context, tx *types.Transaction, err error) error {
+	if !errors.Is(err, errorSentinel.ErrChainMineTimeout) {
+		return err
+	}
+
+	if receipt := t.minedReceipt(ctx, tx.Hash()); receipt != nil {
+		if receipt.Status != types.ReceiptStatusSuccessful {
+			log.Error().Str("Player", "ChainHelper").Str("tx", tx.Hash().String()).Msg("tx failed")
+			return errorSentinel.ErrChainTransactionFail
+		}
+		return nil
+	}
+
+	nonceCtx, cancel := context.WithTimeout(ctx, timedOutLookupTimeout)
+	defer cancel()
+	next, nErr := utils.GetNonceFromPk(nonceCtx, t.wallet, t.client)
+	if nErr != nil {
+		log.Warn().Str("Player", "ChainHelper").Err(nErr).Msg("failed to look up nonce of timed out tx")
+		return err
+	}
+	if next <= tx.Nonce() || t.unconfirmedTooLong(ctx, tx.Hash(), time.Now()) {
+		return err
+	}
+	return errorSentinel.ErrChainTransactionUnconfirmed
+}
+
+// minedReceipt returns the receipt of a tx, nil if not mined or not known.
+func (t *ChainHelper) minedReceipt(ctx context.Context, hash common.Hash) *types.Receipt {
+	ctx, cancel := context.WithTimeout(ctx, timedOutLookupTimeout)
+	defer cancel()
+	receipt, err := t.client.TransactionReceipt(ctx, hash)
+	if err != nil {
+		return nil
+	}
+	return receipt
+}
+
+// unconfirmedTooLong records that hash is unconfirmed at now, and reports
+// whether the tx watched since an earlier call is still not mined after
+// unconfirmedMax. Then hash is watched next, so concurrent callers get true
+// only once.
+func (t *ChainHelper) unconfirmedTooLong(ctx context.Context, hash common.Hash, now time.Time) bool {
+	t.unconfirmedMu.Lock()
+	defer t.unconfirmedMu.Unlock()
+	if !t.unconfirmedSince.IsZero() && now.Sub(t.unconfirmedSince) <= unconfirmedMax {
+		return false
+	}
+	tooLong := !t.unconfirmedSince.IsZero() && t.minedReceipt(ctx, t.unconfirmedTx) == nil
+	t.unconfirmedTx, t.unconfirmedSince = hash, now
+	return tooLong
 }
 
 // signOrFallback asks the delegator to sign tx. It returns the signed tx and

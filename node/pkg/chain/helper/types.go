@@ -26,6 +26,11 @@ type ChainHelper struct {
 	// beforeSend, when set, is called right before submitDelegatedFallbackDirect
 	// sends the signed tx (signer rotation uses it to tell "not sent" errors apart)
 	beforeSend func()
+
+	// tx not mined in time that is watched, and since when (unconfirmedTooLong)
+	unconfirmedMu    sync.Mutex
+	unconfirmedTx    common.Hash
+	unconfirmedSince time.Time
 }
 
 type ChainHelperConfig struct {
@@ -130,7 +135,13 @@ const (
 	EthProviderUrl  = "ETH_PROVIDER_URL"
 	EthReporterPk   = "ETH_REPORTER_PK"
 
-	DelegatorTimeout            = 10 * time.Second
+	DelegatorTimeout = 10 * time.Second
+	// timedOutLookupTimeout bounds each lookup after a tx was not mined in time
+	timedOutLookupTimeout = 3 * time.Second
+	// unconfirmedMax is how long a tx may stay unmined before the nonce pool
+	// is reset although its nonce is used
+	unconfirmedMax = 30 * time.Second
+
 	DefaultSignerRenewInterval  = 12 * time.Hour
 	DefaultSignerRenewThreshold = 7 * 24 * time.Hour
 	SignerDetailFuncSignature   = "whitelist(address) returns ((uint256, uint256))"

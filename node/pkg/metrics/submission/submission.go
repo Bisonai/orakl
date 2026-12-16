@@ -12,6 +12,7 @@ import (
 	"errors"
 	"sync"
 
+	errorSentinel "bisonai.com/orakl/node/pkg/error"
 	metricnames "bisonai.com/orakl/node/pkg/metrics/names"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -40,6 +41,8 @@ const (
 	ResultOK = "ok"
 	// not built, not sent, not mined in time, or reverted
 	ResultFailed = "failed"
+	// not mined in time, but its nonce is used: most likely slow
+	ResultUnconfirmed = "unconfirmed"
 )
 
 const (
@@ -59,7 +62,7 @@ var (
 	}, []string{metricnames.PathLabel, metricnames.PurposeLabel})
 	results = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: metricnames.ReporterResults,
-		Help: "Finished reporter transactions, by purpose (submit, rotate) and result (ok = mined without revert, failed = not built, sent or mined in time, or reverted)",
+		Help: "Finished reporter transactions, by purpose (submit, rotate) and result (ok = mined without revert, failed = not built, sent or mined in time, or reverted; unconfirmed = sent, not mined in time, but its nonce is used)",
 	}, []string{metricnames.PurposeLabel, metricnames.ResultLabel})
 	delegatorErrors = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: metricnames.ReporterDelegatorErrors,
@@ -77,7 +80,7 @@ func Register() {
 			for _, path := range []string{PathDelegated, PathDirectFallback, PathDirect} {
 				submissions.WithLabelValues(path, purpose)
 			}
-			for _, result := range []string{ResultOK, ResultFailed} {
+			for _, result := range []string{ResultOK, ResultFailed, ResultUnconfirmed} {
 				results.WithLabelValues(purpose, result)
 			}
 			for _, reason := range []string{ReasonRequest, ReasonHTTPStatus, ReasonInvalidResponse} {
@@ -101,6 +104,8 @@ func RecordResult(purpose string, err error) {
 	switch {
 	case err == nil:
 		results.WithLabelValues(purpose, ResultOK).Inc()
+	case errors.Is(err, errorSentinel.ErrChainTransactionUnconfirmed):
+		results.WithLabelValues(purpose, ResultUnconfirmed).Inc()
 	case !errors.Is(err, context.Canceled):
 		results.WithLabelValues(purpose, ResultFailed).Inc()
 	}

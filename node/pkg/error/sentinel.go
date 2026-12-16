@@ -98,6 +98,8 @@ var (
 	ErrBusUnknownCommand   = &CustomError{Service: Others, Code: InvalidBusMessageError, Message: "Unknown command"}
 
 	ErrChainTransactionFail                  = &CustomError{Service: Others, Code: InternalError, Message: "transaction failed"}
+	ErrChainTransactionUnconfirmed           = &CustomError{Service: Others, Code: InternalError, Message: "transaction sent but not confirmed in time"}
+	ErrChainMineTimeout                      = &CustomError{Service: Others, Code: InternalError, Message: "timed out waiting for tx to be mined"}
 	ErrChainEmptyNameParam                   = &CustomError{Service: Others, Code: InvalidInputError, Message: "empty name param"}
 	ErrChainFailedToFindMethodSignatureMatch = &CustomError{Service: Others, Code: InternalError, Message: "failed to find method signature match"}
 	ErrChainInvalidSignatureLength           = &CustomError{Service: Others, Code: InvalidInputError, Message: "invalid signature length"}
