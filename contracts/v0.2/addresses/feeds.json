@@ -30,12 +30,12 @@
     "mainnet": {
       "proxy": "0x0898d73897c001fad7d6425db941dadb614432a9",
       "feed": "0xd50746b9e3975a383167943658a0f42f0e4b5a13",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0xe9866efcc7c4a6e611967438c7923d7fabd01a61",
       "feed": "0xb77d63ffd4ef64e59bc7ec862b029987aaf6ad24",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "AAVE-KRW": {
@@ -82,12 +82,12 @@
     "mainnet": {
       "proxy": "0x22740d5af8ee07a8cfc717d076e6f83b08553623",
       "feed": "0xc90658b795c1ccfeab8ee9d87fac489cf5802822",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x5256c1281fb565a8cdef04b8ddb8566f59debc51",
       "feed": "0x2390c83f1bb3be9bfcfde1de3fa1e736bc2e502a",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "AERO-USDT": {
@@ -147,12 +147,12 @@
     "mainnet": {
       "proxy": "0xd6718a6f974c46fc5b5aab901cbef6f47f691603",
       "feed": "0x6223f899792da77c593a54596437e199dd2fbd98",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x4d81f24324b892eff7ce5ad5eb255a2c76301f44",
       "feed": "0xded2d4e608b1714b6427d49d653db693fc342ec5",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "APT-KRW": {
@@ -238,12 +238,12 @@
     "mainnet": {
       "proxy": "0xa827234224826f3e1f5fd235ca99d845113e4ae3",
       "feed": "0xdbe6193b5ca0d2cd561da5a28791b87b8643ed7e",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x8ac03f4876caa645d9c2ff0e45c8a2aedb4f4c92",
       "feed": "0xa9b691f8028278cad132971ad689bfcece398d8c",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "AUCTION-KRW": {
@@ -277,12 +277,12 @@
     "mainnet": {
       "proxy": "0x48802c3ab12a7f8859e1d9bbd6fa7b0b23b7a9b7",
       "feed": "0xf89c790169d4b0a0bf1f3bf529c0a3abb3c68e72",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0xf7df62ad50f12177c1781a285544bab4af5aa05b",
       "feed": "0x33df6c4c6e2c667e5333f58fcc2a7312c37d57ae",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "AVL-USDT": {
@@ -459,12 +459,12 @@
     "mainnet": {
       "proxy": "0x2fd4255c0a84623fcd78cceb94b81c18b74c1f79",
       "feed": "0x2c06cf572374f1bc73f924949c18a9f3a6504f2f",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x3b69e44aa3b85b6e34c182229371458b5fbdd79e",
       "feed": "0x48cc97f2d086c22686e0fc6a5c88fa6878fe3136",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "BRETT-USDT": {
@@ -680,12 +680,12 @@
     "mainnet": {
       "proxy": "0x7104dc056e45efcfbdff9e24d2aae76fa4dab6a3",
       "feed": "0x7565719e067bd4efdbcb4389c17ac04c0d7b9e65",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x1d83aedcf6414e0db1fab0070427657202138445",
       "feed": "0x6d3498921f9c87e8a190c09cb88f5aa169a29838",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "DASH-USDT": {
@@ -745,12 +745,12 @@
     "mainnet": {
       "proxy": "0xd24e57982b62e13834d504817c15c92977e13fa1",
       "feed": "0xefb69ddb3d045be86474d63cafc3ed74c6ff653a",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0xa9b27bb0637eaed113cc1233242ceee44a33ae6c",
       "feed": "0xa97f5c2a3c892c1d3cd4df6bcd5338c8b444d1d0",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "DOT-KRW": {
@@ -771,12 +771,12 @@
     "mainnet": {
       "proxy": "0xd4ce8ccd0da36e2ad29f94dda28eee8eb6cfaf22",
       "feed": "0x592e3f6f7bcb2272c1ef572f9b12a44c591fb457",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x66be0ac3c8b4683e23b706166e2079479c77d880",
       "feed": "0x29b5d8c4f299a7ca5f0ff293bd4bff4171fa64b8",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "DYDX-USDT": {
@@ -1083,12 +1083,12 @@
     "mainnet": {
       "proxy": "0x69e5debb20606d596785e7fd03f7b2bc5fd48dc5",
       "feed": "0x9a2bc42700843b1bfc3f7dd4d928e70b9a1b5df5",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x564282cda4451cf5ca60ab4ea5c682edf8bca551",
       "feed": "0x0a8354be902cd3a98d1fbbab59a57815b03e8225",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "GRASS-USDT": {
@@ -1538,12 +1538,12 @@
     "mainnet": {
       "proxy": "0x16047900cf569e63441f0be392ada15ccd9e8b15",
       "feed": "0x605a57dd4fcf6b3cb12aee26b84f982b9c182700",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x40ffd1a4422f1fcd1683a98767c959cdc0b1b9b2",
       "feed": "0xa7333364d913d6a58092fd7d2aa57765ffdaab43",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "LUNC-USDT": {
@@ -1603,12 +1603,12 @@
     "mainnet": {
       "proxy": "0x4d700eab8d99614370108886fe38f5f875b036c9",
       "feed": "0xdcc8cee678733758c3f65fe630cb9bfb4291b6cb",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x8b9a9bbcd10ba3e514cd899dab59f20ca9be623f",
       "feed": "0xc852fc6975f6c1fa228dd4f1b77e7f870677d736",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "MED-KRW": {
@@ -1642,12 +1642,12 @@
     "mainnet": {
       "proxy": "0x1cb272ef03b77c6696031e118ac514e519946c4b",
       "feed": "0x578b86159cc4f073ef80b685259b849ab80aa6ac",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0xe5ac1fe8fb0442384f4ac9862aecc566dd8ad093",
       "feed": "0x94e0ccdfd7c1084fe66fb577dbe42bef621ef861",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "MINA-KRW": {
@@ -1733,12 +1733,12 @@
     "mainnet": {
       "proxy": "0x331656097626db9ebf5ae97afb40d188e6a63dc6",
       "feed": "0x5009e3bdbded9e994e22bfd6c8923b15bc446b6f",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x597080ffe9ed1bd04e51b7aa8b3c7ef6a1fbd891",
       "feed": "0xa082da3612683b4c2abb4f15d4f68ff50f5029c7",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "MTL-KRW": {
@@ -1850,12 +1850,12 @@
     "mainnet": {
       "proxy": "0x155269bddff9172f80570e0fd6b1a2e18d79399d",
       "feed": "0xa7872dad293f7e4210126081ba16ff2b1d080c5f",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x893a3a028180873d166fe8de7e297eb3dfa871d2",
       "feed": "0x04909b60606df18d1a2662da940dbf532488a6d5",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "OKB-USDT": {
@@ -1928,12 +1928,12 @@
     "mainnet": {
       "proxy": "0x357405f2d669b13c43a6887e9a34288d1bf2131e",
       "feed": "0xce0fa2b930b0b4384edad8ab6fb19e961d9da068",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x5b2d6d46099c876f99d2fd35fd461b0836ba26c7",
       "feed": "0x97fb85225c4f21c271eedd1fd96306f81eb60604",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "PENDLE-USDT": {
@@ -1980,12 +1980,12 @@
     "mainnet": {
       "proxy": "0xcb7be2ae50c627158b5e45684d67cabb5df2de79",
       "feed": "0x63ac6512e96c532976918e201659f68e6b0c4923",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0xeae46423cdb9e2856e3a91e0f1570fe7d4bd6053",
       "feed": "0x016994852f783248548ffa15be5ff9661dff6ac9",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "PER-KLAY": {
@@ -1993,12 +1993,12 @@
     "mainnet": {
       "proxy": "0x4028ecf422b5a6ddb75e68fc98b079bc41e63630",
       "feed": "0x73fd23f8e20294429f850d3b4700f373f7dd68e8",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x3221b09f568235c2ef487523931d993ca544c630",
       "feed": "0x6633bab27d6c4a7beab2f3b6c1cab5d1aa922734",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "PI-USDT": {
@@ -2318,12 +2318,12 @@
     "mainnet": {
       "proxy": "0xd5097734aa03c8a2c07c21b7b0a84f11adc5a8b8",
       "feed": "0x5e8d5f0031e8a440032f7603d7559341d12e9ae5",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x4cfc3d88809d3c17857796e5cb4361bfde99d741",
       "feed": "0x8f8e0fd574e407f529ebde1af04ea3613650aad1",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "SKY-USDT": {
@@ -2578,12 +2578,12 @@
     "mainnet": {
       "proxy": "0x4090a4ea2f626463b71afefdbd5d602df0fb43cd",
       "feed": "0x9cc98bdda2e707826c0dfeb6ae74d14acc404436",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x4139770329359f3aed32f27362a30963939ca99b",
       "feed": "0xbd3ebcbc927957be2b97a73c068c06986ed92511",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "TSLA-USD": {
@@ -2591,12 +2591,12 @@
     "mainnet": {
       "proxy": "0x80ae7af81e37a612a6e019f146154351db508e63",
       "feed": "0xa41afaf321029e2a8e495886218e299fec87cbbd",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x2cbd90750ec309fdd1eab9c0816ecb69683beb4b",
       "feed": "0xfa2bc93cd944f9403e0c7e3bccfb8ab397738bd3",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "TUSD-USDT": {
@@ -2630,12 +2630,12 @@
     "mainnet": {
       "proxy": "0x0c523429a32e8597c3bff73923d24f4c0b566afe",
       "feed": "0x23539a33a12b63faf45e63755ca54380e1e71c06",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0xe4b4c779738ebf52523e6f0f21f977af34085842",
       "feed": "0xcbb74476ee780c4a889cafa65217c267d651ef83",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "USDC-USDT": {
@@ -2773,12 +2773,12 @@
     "mainnet": {
       "proxy": "0xcdf1dbc6d4a7a983b06d61efb4d125b97eff9258",
       "feed": "0xf849f54f18ef9900d844e935f40dc03149462fc9",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0x659ae627c7b7a612af5e8cf2c8591aea753362fe",
       "feed": "0xb71148adcb9c1c31bb5b5d4c23843ccb694108a5",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "WIF-USDT": {
@@ -3007,12 +3007,12 @@
     "mainnet": {
       "proxy": "0x77cd7ff0deb9c976d4e795ce851318e87db64b1e",
       "feed": "0xd4c5b10b6e8adcbdfe945b4f5a122ef278b51cd0",
-      "heartbeat": 15
+      "heartbeat": 60
     },
     "kairos": {
       "proxy": "0xb103a037488e114730a6bce98e6e45755bcc702b",
       "feed": "0x64acb0e9e16fb4a31f3a04fefc808699507be75b",
-      "heartbeat": 15
+      "heartbeat": 60
     }
   },
   "ZRO-KRW": {
