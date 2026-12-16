@@ -9,6 +9,8 @@ on:
   push:
     branches-ignore:
       - "master"
+      # Bot branch, address JSON only; may be deleted before `changes` fetches it.
+      - "chore/collect-addresses"
   workflow_dispatch:
     inputs:
       all:
