@@ -2,8 +2,11 @@ package helper
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -72,22 +75,44 @@ func TestCheckTimedOut(t *testing.T) {
 }
 
 // A node that holds a tx the others never got must not block resets forever.
-func TestCheckTimedOutResetsWhenNothingIsMined(t *testing.T) {
+func TestCheckTimedOutResetsWhenTxStaysUnmined(t *testing.T) {
 	client := &slowFakeClient{next: 101}
 	h, tx := newTimedOutTest(t, client)
-	ctx := context.Background()
-	check := func() error { return h.checkTimedOut(ctx, tx, errTimedOut) }
-	age := func() { h.unconfirmedSince.Add(-int64(unconfirmedMax + time.Second)) }
+	check := func() error { return h.checkTimedOut(context.Background(), tx, errTimedOut) }
+	age := func() { h.unconfirmedSince = h.unconfirmedSince.Add(-unconfirmedMax - time.Second) }
 
 	require.Equal(t, errorSentinel.ErrChainTransactionUnconfirmed, check())
 	require.Equal(t, errorSentinel.ErrChainTransactionUnconfirmed, check())
-	age()
-	assert.Equal(t, errTimedOut, check(), "reset after unconfirmedMax")
-	assert.Equal(t, errorSentinel.ErrChainTransactionUnconfirmed, check(), "only one reset per unconfirmedMax")
 
 	age()
-	require.NoError(t, h.checkTimedOut(ctx, tx, nil))
-	assert.Equal(t, errorSentinel.ErrChainTransactionUnconfirmed, check(), "a mined tx starts over")
+	var resets atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if errors.Is(check(), errorSentinel.ErrChainMineTimeout) {
+				resets.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	assert.Equal(t, int32(1), resets.Load(), "one reset per unconfirmedMax")
+}
+
+// Two slow txs far apart are not one long stall: the first was mined.
+func TestUnconfirmedTooLongIgnoresMinedTx(t *testing.T) {
+	client := &slowFakeClient{next: 101}
+	h, _ := newTimedOutTest(t, client)
+	ctx, now := context.Background(), time.Now()
+
+	require.False(t, h.unconfirmedTooLong(ctx, common.Hash{1}, now))
+	client.receipt = &types.Receipt{Status: 1}
+	now = now.Add(2 * unconfirmedMax)
+	assert.False(t, h.unconfirmedTooLong(ctx, common.Hash{2}, now))
+
+	client.receipt = nil
+	assert.True(t, h.unconfirmedTooLong(ctx, common.Hash{3}, now.Add(2*unconfirmedMax)))
 }
 
 // The whole path, with the real wait for mining.

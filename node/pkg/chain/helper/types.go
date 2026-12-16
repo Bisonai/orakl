@@ -5,7 +5,6 @@ import (
 	"crypto/ecdsa"
 	"math/big"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"bisonai.com/orakl/node/pkg/chain/eth_client"
@@ -28,8 +27,10 @@ type ChainHelper struct {
 	// sends the signed tx (signer rotation uses it to tell "not sent" errors apart)
 	beforeSend func()
 
-	// when txs started to stay unconfirmed (unix ns); 0: the last one was mined
-	unconfirmedSince atomic.Int64
+	// tx not mined in time that is watched, and since when (unconfirmedTooLong)
+	unconfirmedMu    sync.Mutex
+	unconfirmedTx    common.Hash
+	unconfirmedSince time.Time
 }
 
 type ChainHelperConfig struct {
@@ -135,10 +136,10 @@ const (
 	EthReporterPk   = "ETH_REPORTER_PK"
 
 	DelegatorTimeout = 10 * time.Second
-	// timedOutCheckTimeout bounds the lookups after a tx was not mined in time
-	timedOutCheckTimeout = 3 * time.Second
-	// unconfirmedMax is how long txs may stay unconfirmed, with none mined,
-	// before the nonce pool is reset anyway
+	// timedOutLookupTimeout bounds each lookup after a tx was not mined in time
+	timedOutLookupTimeout = 3 * time.Second
+	// unconfirmedMax is how long a tx may stay unmined before the nonce pool
+	// is reset although its nonce is used
 	unconfirmedMax = 30 * time.Second
 
 	DefaultSignerRenewInterval  = 12 * time.Hour

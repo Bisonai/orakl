@@ -298,20 +298,14 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 // answer from the node would hand out used nonces.
 //
 // Otherwise err stays, which makes the reporter reset the pool: tx may be lost,
-// with every later one waiting behind the gap. So it does once no tx was mined
-// for unconfirmedMax: the node asked may hold a tx that the others never got.
+// with every later one waiting behind the gap. So it does when a tx stays
+// unmined for unconfirmedMax: the node asked may hold one the others never got.
 func (t *ChainHelper) checkTimedOut(ctx context.Context, tx *types.Transaction, err error) error {
 	if !errors.Is(err, errorSentinel.ErrChainMineTimeout) {
-		if err == nil || errors.Is(err, errorSentinel.ErrChainTransactionFail) {
-			t.unconfirmedSince.Store(0)
-		}
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, timedOutCheckTimeout)
-	defer cancel()
-	if receipt, rErr := t.client.TransactionReceipt(ctx, tx.Hash()); rErr == nil && receipt != nil {
-		t.unconfirmedSince.Store(0)
+	if receipt := t.minedReceipt(ctx, tx.Hash()); receipt != nil {
 		if receipt.Status != types.ReceiptStatusSuccessful {
 			log.Error().Str("Player", "ChainHelper").Str("tx", tx.Hash().String()).Msg("tx failed")
 			return errorSentinel.ErrChainTransactionFail
@@ -319,23 +313,43 @@ func (t *ChainHelper) checkTimedOut(ctx context.Context, tx *types.Transaction, 
 		return nil
 	}
 
-	next, nErr := utils.GetNonceFromPk(ctx, t.wallet, t.client)
+	nonceCtx, cancel := context.WithTimeout(ctx, timedOutLookupTimeout)
+	defer cancel()
+	next, nErr := utils.GetNonceFromPk(nonceCtx, t.wallet, t.client)
 	if nErr != nil {
 		log.Warn().Str("Player", "ChainHelper").Err(nErr).Msg("failed to look up nonce of timed out tx")
 		return err
 	}
-	if next <= tx.Nonce() {
+	if next <= tx.Nonce() || t.unconfirmedTooLong(ctx, tx.Hash(), time.Now()) {
 		return err
 	}
-	now := time.Now().UnixNano()
-	if !t.unconfirmedSince.CompareAndSwap(0, now) {
-		since := t.unconfirmedSince.Load()
-		if since != 0 && now-since > int64(unconfirmedMax) {
-			t.unconfirmedSince.Store(now) // next reset after another unconfirmedMax
-			return err
-		}
-	}
 	return errorSentinel.ErrChainTransactionUnconfirmed
+}
+
+// minedReceipt returns the receipt of a tx, nil if not mined or not known.
+func (t *ChainHelper) minedReceipt(ctx context.Context, hash common.Hash) *types.Receipt {
+	ctx, cancel := context.WithTimeout(ctx, timedOutLookupTimeout)
+	defer cancel()
+	receipt, err := t.client.TransactionReceipt(ctx, hash)
+	if err != nil {
+		return nil
+	}
+	return receipt
+}
+
+// unconfirmedTooLong records that hash is unconfirmed at now, and reports
+// whether the tx watched since an earlier call is still not mined after
+// unconfirmedMax. Then hash is watched next, so concurrent callers get true
+// only once.
+func (t *ChainHelper) unconfirmedTooLong(ctx context.Context, hash common.Hash, now time.Time) bool {
+	t.unconfirmedMu.Lock()
+	defer t.unconfirmedMu.Unlock()
+	if !t.unconfirmedSince.IsZero() && now.Sub(t.unconfirmedSince) <= unconfirmedMax {
+		return false
+	}
+	tooLong := !t.unconfirmedSince.IsZero() && t.minedReceipt(ctx, t.unconfirmedTx) == nil
+	t.unconfirmedTx, t.unconfirmedSince = hash, now
+	return tooLong
 }
 
 // signOrFallback asks the delegator to sign tx. It returns the signed tx and
