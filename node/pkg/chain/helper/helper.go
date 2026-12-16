@@ -287,7 +287,27 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 	if t.beforeSend != nil {
 		t.beforeSend()
 	}
-	return utils.SubmitRawTx(ctx, t.client, signed)
+	err = utils.SubmitRawTx(ctx, t.client, signed)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && t.nonceUsed(ctx, nonce) {
+		return errorSentinel.ErrChainTransactionUnconfirmed
+	}
+	return err
+}
+
+// nonceUsed reports whether the chain has a tx with nonce, mined or pending
+// with no gap before it. Then a timed out tx is only slow, or its receipt is:
+// resetting the nonce pool can't help, and an outdated answer from the node
+// would hand out used nonces. If not, the tx may never have arrived; every
+// later one waits behind the gap until a reset. False if the lookup fails.
+func (t *ChainHelper) nonceUsed(ctx context.Context, nonce uint64) bool {
+	ctx, cancel := context.WithTimeout(ctx, nonceLookupTimeout)
+	defer cancel()
+	next, err := utils.GetNonceFromPk(ctx, t.wallet, t.client)
+	if err != nil {
+		log.Warn().Str("Player", "ChainHelper").Err(err).Msg("failed to look up nonce of timed out tx")
+		return false
+	}
+	return next > nonce
 }
 
 // signOrFallback asks the delegator to sign tx. It returns the signed tx and

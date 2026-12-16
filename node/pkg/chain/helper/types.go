@@ -131,6 +131,8 @@ const (
 	EthReporterPk   = "ETH_REPORTER_PK"
 
 	DelegatorTimeout            = 10 * time.Second
+	// nonceLookupTimeout bounds the nonce check after a tx timed out
+	nonceLookupTimeout          = 3 * time.Second
 	DefaultSignerRenewInterval  = 12 * time.Hour
 	DefaultSignerRenewThreshold = 7 * 24 * time.Hour
 	SignerDetailFuncSignature   = "whitelist(address) returns ((uint256, uint256))"
