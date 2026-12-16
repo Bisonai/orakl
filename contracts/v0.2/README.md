@@ -60,7 +60,7 @@ GH_TOKEN=$(gh auth token) node ./script/generate-migration-from-config.cjs --cha
 
 ### Generated Collected Addresses
 
-Following command collects deployed addresses (`./addresses/{mainnet,kairos}/*.json`) into `feeds.json` (data feeds) and `core.json` (FeedRouter, SubmissionProxy). Stores in ./addresses path. Only pairs listed in the live config (orakl-config `<chain>_feeds.json`, read via the GitHub API; needs `GH_TOKEN`) are included. Output is keyed by `mainnet`/`kairos`; each chain entry has `proxy`, `feed` and `heartbeat` (max seconds between onchain updates, from the config `submitInterval`).
+Following command collects deployed addresses (`./addresses/{mainnet,kairos}/*.json`) into `feeds.json` (data feeds) and `core.json` (FeedRouter, SubmissionProxy). Stores in ./addresses path. Only pairs listed in the live config (orakl-config `<chain>_feeds.json`, read via the GitHub API; needs `GH_TOKEN`) are included. Output is keyed by `mainnet`/`kairos`; each chain entry has `proxy` and `feed`.
 
 ```shell
 GH_TOKEN=$(gh auth token) node ./script/collect-addresses.cjs
