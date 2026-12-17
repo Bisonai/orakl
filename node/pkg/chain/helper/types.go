@@ -31,6 +31,11 @@ type ChainHelper struct {
 	unconfirmedMu    sync.Mutex
 	unconfirmedTx    common.Hash
 	unconfirmedSince time.Time
+
+	// gas price tracking and replacement of outbid txs (#3122)
+	prices       *gasPricer
+	mineWait     time.Duration // how long a sent tx may take to be mined
+	pollInterval time.Duration // how often a sent tx is checked
 }
 
 type ChainHelperConfig struct {
@@ -116,7 +121,7 @@ var dialFuncs = map[BlockchainType]func(url string) (utils.ClientInterface, erro
 		if err != nil {
 			return nil, err
 		}
-		return client.NewClient(c), nil
+		return &kaiaClient{Client: client.NewClient(c), rpc: c}, nil
 	},
 	Ethereum: func(rawurl string) (utils.ClientInterface, error) {
 		return eth_client.Dial(rawurl)

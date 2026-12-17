@@ -1,0 +1,374 @@
+package helper
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/big"
+	"os"
+	"strconv"
+	"sync"
+	"time"
+
+	"bisonai.com/orakl/node/pkg/chain/utils"
+	errorSentinel "bisonai.com/orakl/node/pkg/error"
+	"bisonai.com/orakl/node/pkg/metrics/submission"
+	"github.com/kaiachain/kaia"
+	"github.com/kaiachain/kaia/blockchain/types"
+	"github.com/kaiachain/kaia/client"
+	"github.com/kaiachain/kaia/common"
+	"github.com/kaiachain/kaia/common/hexutil"
+	"github.com/kaiachain/kaia/networks/rpc"
+	"github.com/rs/zerolog/log"
+)
+
+// Gas price tracking (issue #3122). Kaia charges the full offered gas price
+// and includes txs by price, so a tx priced just before a burst waits until
+// the burst is over, and so does every later tx of the same account. The node
+// therefore:
+//   - prices a tx at least at what recent busy blocks accepted, when Kaia's
+//     suggested price shows the network is busy, and
+//   - replaces a tx that is outbid while it waits, with the same nonce and a
+//     higher price.
+//
+// When calm (suggested price at the lower bound plus Kaia's 10 % buffer) it
+// adds no RPC call: prices come from eth_gasPrice as before.
+
+const (
+	// EnvGasPriceCap caps the price this node raises a tx to, in gkei.
+	// It never lowers the price Kaia suggests.
+	EnvGasPriceCap = "SUBMISSION_GAS_PRICE_CAP_GKEI"
+	// defaultGasPriceCapGkei bounds what a burst can cost: at 250 gkei a
+	// 4M gas batch costs 1 KAIA, against 0.11 at the 27.5 gkei calm price.
+	defaultGasPriceCapGkei = 250
+	// defaultLowerBoundGkei is Kaia's base fee lower bound, used when
+	// kaia_lowerBoundGasPrice can't be read.
+	defaultLowerBoundGkei = 25
+
+	// marketBlocks is how many recent blocks set the market price.
+	marketBlocks = 3
+	// marketPercentile is the price percentile of a block that counts as
+	// accepted: a tx at its median got in, one at its 10th percentile not
+	// always (replay of 2026-12-16).
+	marketPercentile = 50
+	// busyGasUsedRatio: a block at least this full counts as busy.
+	busyGasUsedRatio = 0.5
+	// marketCacheTTL lets concurrent txs share one fee history per block.
+	marketCacheTTL = 500 * time.Millisecond
+	// priceLookupTimeout bounds each fee history or lower bound lookup.
+	priceLookupTimeout = 2 * time.Second
+	// lowerBoundRetry: after a failed lower bound lookup the default is used
+	// this long, so a provider without the call costs no call per send.
+	lowerBoundRetry = 10 * time.Minute
+
+	// minePollInterval is how often a sent tx is checked, as bind.WaitMined.
+	minePollInterval = time.Second
+	// replaceAfterPolls: a tx is replaced at the earliest after this many
+	// polls without a receipt, so a tx that only needs one block isn't.
+	replaceAfterPolls = 2
+)
+
+var gkei = big.NewInt(1_000_000_000)
+
+// priceSource is the part of a client the gas price tracking needs. Only the
+// Kaia client has it; without it a tx is priced and sent as before.
+type priceSource interface {
+	FeeHistory(ctx context.Context, blocks int, percentiles []float64) (*feeHistory, error)
+	LowerBoundGasPrice(ctx context.Context) (*big.Int, error)
+}
+
+type feeHistory struct {
+	OldestBlock  *hexutil.Big     `json:"oldestBlock"`
+	Reward       [][]*hexutil.Big `json:"reward"`
+	BaseFee      []*hexutil.Big   `json:"baseFeePerGas"`
+	GasUsedRatio []float64        `json:"gasUsedRatio"`
+}
+
+// kaiaClient is the Kaia client plus the RPC calls it has no method for.
+type kaiaClient struct {
+	*client.Client
+	rpc *rpc.Client
+}
+
+func (c *kaiaClient) FeeHistory(ctx context.Context, blocks int, percentiles []float64) (*feeHistory, error) {
+	var h feeHistory
+	if err := c.rpc.CallContext(ctx, &h, "kaia_feeHistory", hexutil.Uint(blocks), "latest", percentiles); err != nil {
+		return nil, err
+	}
+	return &h, nil
+}
+
+func (c *kaiaClient) LowerBoundGasPrice(ctx context.Context) (*big.Int, error) {
+	var p hexutil.Big
+	if err := c.rpc.CallContext(ctx, &p, "kaia_lowerBoundGasPrice"); err != nil {
+		return nil, err
+	}
+	return (*big.Int)(&p), nil
+}
+
+// market is what recent blocks tell about the price a tx needs.
+type market struct {
+	// price recent busy blocks accepted (their median), nil if they were calm
+	price *big.Int
+	// base fee of the next block
+	nextBaseFee *big.Int
+}
+
+type gasPricer struct {
+	source priceSource // nil: no tracking
+	cap    *big.Int
+
+	mu                sync.Mutex
+	lowerBound        *big.Int
+	lowerBoundRetryAt time.Time
+	marketAt          time.Time
+	last              *market
+	now               func() time.Time
+}
+
+func newGasPricer(c utils.ClientInterface) *gasPricer {
+	p := &gasPricer{cap: gasPriceCap(), now: time.Now}
+	if s, ok := c.(priceSource); ok {
+		p.source = s
+	}
+	return p
+}
+
+func gasPriceCap() *big.Int {
+	capGkei := int64(defaultGasPriceCapGkei)
+	if raw := os.Getenv(EnvGasPriceCap); raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err == nil && v > 0 {
+			capGkei = v
+		} else {
+			log.Warn().Str("value", raw).Msgf("invalid %s, using %d", EnvGasPriceCap, defaultGasPriceCapGkei)
+		}
+	}
+	return new(big.Int).Mul(big.NewInt(capGkei), gkei)
+}
+
+// calmPrice is what Kaia suggests when the next base fee is at its lower
+// bound: lower bound + 10 %. Any higher suggestion means the network is busy.
+func (p *gasPricer) calmPrice(ctx context.Context) *big.Int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lowerBound != nil {
+		return mulPercent(p.lowerBound, 110)
+	}
+	fallback := mulPercent(new(big.Int).Mul(big.NewInt(defaultLowerBoundGkei), gkei), 110)
+	if p.now().Before(p.lowerBoundRetryAt) {
+		return fallback
+	}
+	ctx, cancel := context.WithTimeout(ctx, priceLookupTimeout)
+	defer cancel()
+	lb, err := p.source.LowerBoundGasPrice(ctx)
+	if err != nil || lb == nil || lb.Sign() <= 0 {
+		p.lowerBoundRetryAt = p.now().Add(lowerBoundRetry)
+		log.Warn().Err(err).Str("Player", "ChainHelper").Msgf("failed to read gas price lower bound, using %d gkei for %s", defaultLowerBoundGkei, lowerBoundRetry)
+		return fallback
+	}
+	p.lowerBound = lb
+	return mulPercent(lb, 110)
+}
+
+// initialPrice is the price of a new tx, given Kaia's suggestion: the
+// suggestion, raised to 110 % of the market price (at most the cap) when busy.
+func (p *gasPricer) initialPrice(ctx context.Context, suggested *big.Int) *big.Int {
+	if p == nil || p.source == nil || suggested.Cmp(p.calmPrice(ctx)) <= 0 {
+		return suggested
+	}
+	m, err := p.market(ctx)
+	if err != nil || m.price == nil {
+		return suggested
+	}
+	return bigMax(suggested, bigMin(p.cap, mulPercent(m.price, 110)))
+}
+
+// replacementPrice returns the price to replace a waiting tx priced at
+// current with, or nil to keep waiting: only when outbid, and only by at
+// least 10 % (no replacing for a few wei; Kaia takes any higher price).
+func (p *gasPricer) replacementPrice(ctx context.Context, current *big.Int) *big.Int {
+	if p == nil || p.source == nil {
+		return nil
+	}
+	m, err := p.market(ctx)
+	if err != nil {
+		return nil
+	}
+	need := m.nextBaseFee
+	if m.price != nil {
+		need = bigMax(need, m.price)
+	}
+	if need.Cmp(current) <= 0 {
+		return nil
+	}
+	target := bigMin(p.cap, mulPercent(need, 110))
+	if target.Cmp(mulPercent(current, 110)) < 0 {
+		return nil
+	}
+	return target
+}
+
+// market reads the last blocks' fee history, shared by concurrent callers
+// for marketCacheTTL.
+func (p *gasPricer) market(ctx context.Context) (*market, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.last != nil && p.now().Sub(p.marketAt) < marketCacheTTL {
+		return p.last, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, priceLookupTimeout)
+	defer cancel()
+	h, err := p.source.FeeHistory(ctx, marketBlocks, []float64{marketPercentile})
+	if err != nil {
+		log.Warn().Err(err).Str("Player", "ChainHelper").Msg("failed to read fee history")
+		return nil, err
+	}
+	m, err := marketFrom(h, p.lowerBound)
+	if err != nil {
+		return nil, err
+	}
+	p.last, p.marketAt = m, p.now()
+	return m, nil
+}
+
+var errBadFeeHistory = errors.New("malformed fee history")
+
+// marketFrom takes the highest median price of the recent non-empty blocks,
+// unless all of them were less than half full and the next base fee is at
+// its lower bound: then a high median is a few txs overpaying, not a market.
+func marketFrom(h *feeHistory, lowerBound *big.Int) (*market, error) {
+	n := len(h.GasUsedRatio)
+	if n == 0 || len(h.BaseFee) != n+1 || len(h.Reward) != n {
+		return nil, errBadFeeHistory
+	}
+	m := &market{nextBaseFee: (*big.Int)(h.BaseFee[n])}
+	busy := lowerBound == nil || m.nextBaseFee.Cmp(lowerBound) > 0
+	for i, ratio := range h.GasUsedRatio {
+		if ratio >= busyGasUsedRatio {
+			busy = true
+		}
+		if ratio == 0 || len(h.Reward[i]) == 0 || h.BaseFee[i] == nil || h.Reward[i][0] == nil {
+			continue
+		}
+		price := new(big.Int).Add((*big.Int)(h.BaseFee[i]), (*big.Int)(h.Reward[i][0]))
+		if m.price == nil || price.Cmp(m.price) > 0 {
+			m.price = price
+		}
+	}
+	if !busy {
+		m.price = nil
+	}
+	return m, nil
+}
+
+// sendAndWait sends tx and waits up to utils.DEFAULT_MINE_WAIT_TIME for it,
+// or a replacement, to be mined. reprice builds the same tx at another gas
+// price. The result is as utils.SubmitRawTx's, refined by checkTimedOut.
+func (t *ChainHelper) sendAndWait(ctx context.Context, purpose string, tx *types.Transaction, reprice func(*big.Int) (*types.Transaction, error)) error {
+	if err := t.client.SendTransaction(ctx, tx); err != nil {
+		log.Error().Str("Player", "ChainHelper").Err(err).Msg("failed to send tx")
+		return err
+	}
+	sent := []*types.Transaction{tx}
+
+	mineWait, pollInterval := t.mineWait, t.pollInterval
+	if mineWait <= 0 {
+		mineWait = utils.DEFAULT_MINE_WAIT_TIME
+	}
+	if pollInterval <= 0 {
+		pollInterval = minePollInterval
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, mineWait)
+	defer cancel()
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+
+	polls := 0
+	for {
+		select {
+		case <-waitCtx.Done():
+			err := waitCtx.Err()
+			log.Error().Str("Player", "ChainHelper").Err(err).Msg("failed to wait for tx to be mined")
+			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				return t.checkTimedOut(ctx, sent[len(sent)-1], fmt.Errorf("%w: %w", errorSentinel.ErrChainMineTimeout, err), hashes(sent[:len(sent)-1])...)
+			}
+			return err
+		case <-ticker.C:
+		}
+
+		polls++
+		if receipt := t.anyReceipt(waitCtx, sent); receipt != nil {
+			if receipt.Status != types.ReceiptStatusSuccessful {
+				log.Error().Str("tx", receipt.TxHash.String()).Msg("tx failed")
+				return errorSentinel.ErrChainTransactionFail
+			}
+			return nil
+		}
+		if polls < replaceAfterPolls {
+			continue
+		}
+
+		current := sent[len(sent)-1]
+		price := t.prices.replacementPrice(waitCtx, current.GasPrice())
+		if price == nil {
+			continue
+		}
+		replacement, err := reprice(price)
+		if err != nil {
+			log.Warn().Str("Player", "ChainHelper").Err(err).Msg("failed to build replacement tx")
+			continue
+		}
+		if err := t.client.SendTransaction(waitCtx, replacement); err != nil {
+			// e.g. nonce too low: an earlier version was mined, found on the next poll
+			log.Warn().Str("Player", "ChainHelper").Err(err).Msg("failed to send replacement tx")
+			continue
+		}
+		log.Info().Str("Player", "ChainHelper").Uint64("nonce", current.Nonce()).
+			Str("from", current.GasPrice().String()).Str("to", price.String()).Msg("outbid, replaced tx at a higher gas price")
+		submission.RecordReplacement(purpose)
+		sent = append(sent, replacement)
+		polls = 0
+	}
+}
+
+// anyReceipt returns the receipt of whichever version of a tx was mined.
+func (t *ChainHelper) anyReceipt(ctx context.Context, txs []*types.Transaction) *types.Receipt {
+	for i := len(txs) - 1; i >= 0; i-- {
+		receipt, err := t.client.TransactionReceipt(ctx, txs[i].Hash())
+		if err == nil && receipt != nil {
+			return receipt
+		}
+		if err != nil && !errors.Is(err, kaia.NotFound) {
+			log.Debug().Err(err).Msg("receipt lookup failed")
+		}
+	}
+	return nil
+}
+
+func hashes(txs []*types.Transaction) []common.Hash {
+	h := make([]common.Hash, len(txs))
+	for i, tx := range txs {
+		h[i] = tx.Hash()
+	}
+	return h
+}
+
+func mulPercent(x *big.Int, pct int64) *big.Int {
+	r := new(big.Int).Mul(x, big.NewInt(pct))
+	return r.Div(r, big.NewInt(100))
+}
+
+func bigMax(a, b *big.Int) *big.Int {
+	if a.Cmp(b) >= 0 {
+		return a
+	}
+	return b
+}
+
+func bigMin(a, b *big.Int) *big.Int {
+	if a.Cmp(b) <= 0 {
+		return a
+	}
+	return b
+}

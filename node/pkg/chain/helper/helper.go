@@ -114,6 +114,9 @@ func NewChainHelper(ctx context.Context, opts ...ChainHelperOption) (*ChainHelpe
 		delegatorUrl:   delegatorUrl,
 		delegatorToken: delegatorToken,
 		noncemanager:   nonceManager,
+		prices:         newGasPricer(primaryClient),
+		mineWait:       utils.DEFAULT_MINE_WAIT_TIME,
+		pollInterval:   minePollInterval,
 	}, nil
 }
 
@@ -275,20 +278,51 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 		return err
 	}
 
-	signed, path := t.signOrFallback(tx, purpose)
-	submission.RecordSubmission(path, purpose)
-	if signed == nil {
-		signed, err = utils.MakeDirectTx(ctx, t.client, contractAddress, t.wallet, functionString, t.chainID, nonce, args...)
+	// when busy, price at least at what recent blocks accepted (#3122)
+	if price := t.prices.initialPrice(ctx, tx.GasPrice()); price.Cmp(tx.GasPrice()) != 0 {
+		tx, err = utils.WithGasPrice(tx, price, t.wallet, t.chainID)
 		if err != nil {
 			t.noncemanager.Release(lease)
 			return err
 		}
 	}
 
+	var direct *types.Transaction // direct version, built on the first delegator failure
+	signed, path := t.signOrFallback(tx, purpose)
+	submission.RecordSubmission(path, purpose)
+	if signed == nil {
+		direct, err = utils.MakeDirectTx(ctx, t.client, contractAddress, t.wallet, functionString, t.chainID, nonce, args...)
+		if err == nil && direct.GasPrice().Cmp(tx.GasPrice()) < 0 {
+			direct, err = utils.WithGasPrice(direct, tx.GasPrice(), t.wallet, t.chainID)
+		}
+		if err != nil {
+			t.noncemanager.Release(lease)
+			return err
+		}
+		signed = direct
+	}
+
+	// the same tx at another gas price: fee delegated if the delegator signs
+	reprice := func(price *big.Int) (*types.Transaction, error) {
+		fd, err := utils.WithGasPrice(tx, price, t.wallet, t.chainID)
+		if err != nil {
+			return nil, err
+		}
+		if s, _ := t.signOrFallback(fd, purpose); s != nil {
+			return s, nil
+		}
+		if direct == nil {
+			if direct, err = utils.MakeDirectTx(ctx, t.client, contractAddress, t.wallet, functionString, t.chainID, nonce, args...); err != nil {
+				return nil, err
+			}
+		}
+		return utils.WithGasPrice(direct, price, t.wallet, t.chainID)
+	}
+
 	if t.beforeSend != nil {
 		t.beforeSend()
 	}
-	return t.checkTimedOut(ctx, signed, utils.SubmitRawTx(ctx, t.client, signed))
+	return t.sendAndWait(ctx, purpose, signed, reprice)
 }
 
 // checkTimedOut refines err, the result of sending tx, if tx was accepted but
@@ -300,12 +334,15 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 // Otherwise err stays, which makes the reporter reset the pool: tx may be lost,
 // with every later one waiting behind the gap. So it does when a tx stays
 // unmined for unconfirmedMax: the node asked may hold one the others never got.
-func (t *ChainHelper) checkTimedOut(ctx context.Context, tx *types.Transaction, err error) error {
+//
+// replaced are earlier versions of tx (same nonce, lower gas price): any of
+// them may have been mined instead.
+func (t *ChainHelper) checkTimedOut(ctx context.Context, tx *types.Transaction, err error, replaced ...common.Hash) error {
 	if !errors.Is(err, errorSentinel.ErrChainMineTimeout) {
 		return err
 	}
 
-	if receipt := t.minedReceipt(ctx, tx.Hash()); receipt != nil {
+	if receipt := t.minedReceipt(ctx, append([]common.Hash{tx.Hash()}, replaced...)...); receipt != nil {
 		if receipt.Status != types.ReceiptStatusSuccessful {
 			log.Error().Str("Player", "ChainHelper").Str("tx", tx.Hash().String()).Msg("tx failed")
 			return errorSentinel.ErrChainTransactionFail
@@ -326,15 +363,18 @@ func (t *ChainHelper) checkTimedOut(ctx context.Context, tx *types.Transaction, 
 	return errorSentinel.ErrChainTransactionUnconfirmed
 }
 
-// minedReceipt returns the receipt of a tx, nil if not mined or not known.
-func (t *ChainHelper) minedReceipt(ctx context.Context, hash common.Hash) *types.Receipt {
+// minedReceipt returns the receipt of the first of hashes mined, nil if none
+// is mined or known.
+func (t *ChainHelper) minedReceipt(ctx context.Context, hashes ...common.Hash) *types.Receipt {
 	ctx, cancel := context.WithTimeout(ctx, timedOutLookupTimeout)
 	defer cancel()
-	receipt, err := t.client.TransactionReceipt(ctx, hash)
-	if err != nil {
-		return nil
+	for _, hash := range hashes {
+		receipt, err := t.client.TransactionReceipt(ctx, hash)
+		if err == nil && receipt != nil {
+			return receipt
+		}
 	}
-	return receipt
+	return nil
 }
 
 // unconfirmedTooLong records that hash is unconfirmed at now, and reports
