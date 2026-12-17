@@ -1693,6 +1693,13 @@
       "feed": "0x6633bab27d6c4a7beab2f3b6c1cab5d1aa922734"
     }
   },
+  "PHP-USD": {
+    "tag": "premium",
+    "kairos": {
+      "proxy": "0x99c442cc406370b18bc92237bea8d7b54b1ae7fc",
+      "feed": "0xb8b570b7fb250cf0effe9f3bf74d0f6a2145da73"
+    }
+  },
   "PI-USDT": {
     "tag": "standard",
     "mainnet": {
@@ -2296,6 +2303,13 @@
     "kairos": {
       "proxy": "0x014fffa9a854cf4786700e300e36b33444a71d78",
       "feed": "0x4b05adcf5aa271bddf8e0b29f682b56d45057c58"
+    }
+  },
+  "VND-USD": {
+    "tag": "standard",
+    "kairos": {
+      "proxy": "0x29b1b9038a29a37ee7a1475850761f97165a9fe7",
+      "feed": "0x6bdbf15f306ad0d505f525f4aac41a57ae14ed54"
     }
   },
   "VTHO-USDT": {
