@@ -283,34 +283,34 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 		return err
 	}
 
-	// when busy, price at least at what recent blocks accepted (#3122)
-	if price := t.prices.initialPrice(ctx, tx.GasPrice()); price.Cmp(tx.GasPrice()) != 0 {
-		tx, err = utils.WithGasPrice(tx, price, t.wallet, t.chainID)
-		if err != nil {
-			t.noncemanager.Release(lease)
-			return err
+	// Gas price tracking (#3122) is for fee-delegated txs only: the fee
+	// payer pays. A direct tx, paid by the sending key (funded for occasional
+	// fallbacks), keeps the suggested price and is not replaced.
+	if t.delegatorUrl != "" {
+		if price := t.prices.initialPrice(ctx, tx.GasPrice()); price.Cmp(tx.GasPrice()) != 0 {
+			tx, err = utils.WithGasPrice(tx, price, t.wallet, t.chainID)
+			if err != nil {
+				t.noncemanager.Release(lease)
+				return err
+			}
 		}
 	}
 
-	var direct *types.Transaction // direct version, built on the first delegator failure
 	signed, path := t.signOrFallback(tx, purpose)
 	submission.RecordSubmission(path, purpose)
 	if signed == nil {
-		direct, err = utils.MakeDirectTx(ctx, t.client, contractAddress, t.wallet, functionString, t.chainID, nonce, args...)
-		if err == nil && direct.GasPrice().Cmp(tx.GasPrice()) < 0 {
-			direct, err = utils.WithGasPrice(direct, tx.GasPrice(), t.wallet, t.chainID)
-		}
+		signed, err = utils.MakeDirectTx(ctx, t.client, contractAddress, t.wallet, functionString, t.chainID, nonce, args...)
 		if err != nil {
 			t.noncemanager.Release(lease)
 			return err
 		}
-		signed = direct
 	}
 
-	// the same tx at another gas price: fee delegated if the delegator
-	// signed the first version and signs this one within the time left
-	reprice := func(waitCtx context.Context, price *big.Int) (*types.Transaction, error) {
-		if path == submission.PathDelegated {
+	// the same fee-delegated tx at another gas price, if the delegator signs
+	// it within the time left; else errNoReplacement ends replacing
+	var reprice func(context.Context, *big.Int) (*types.Transaction, error)
+	if path == submission.PathDelegated {
+		reprice = func(waitCtx context.Context, price *big.Int) (*types.Transaction, error) {
 			fd, err := utils.WithGasPrice(tx, price, t.wallet, t.chainID)
 			if err != nil {
 				return nil, err
@@ -320,19 +320,16 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 				timeout = min(timeout, time.Until(deadline))
 			}
 			if timeout <= 0 {
-				return nil, waitCtx.Err()
+				return nil, errNoReplacement
 			}
-			if s, _ := t.signOrFallbackWithin(fd, purpose, timeout); s != nil {
-				return s, nil
+			signed, reason, err := t.signFromDelegatorWithin(fd, timeout)
+			if err != nil {
+				submission.RecordDelegatorError(reason, purpose)
+				log.Warn().Err(err).Str("Player", "ChainHelper").Str("reason", reason).Msg("delegator failed to sign replacement tx, not replacing")
+				return nil, errNoReplacement
 			}
+			return signed, nil
 		}
-		if direct == nil {
-			var err error
-			if direct, err = utils.MakeDirectTx(waitCtx, t.client, contractAddress, t.wallet, functionString, t.chainID, nonce, args...); err != nil {
-				return nil, err
-			}
-		}
-		return utils.WithGasPrice(direct, price, t.wallet, t.chainID)
 	}
 
 	if t.beforeSend != nil {
@@ -381,14 +378,9 @@ func (t *ChainHelper) checkTimedOut(ctx context.Context, tx *types.Transaction, 
 
 // minedReceipt returns the receipt of the first of hashes mined, nil if none
 // is mined or known.
-// Each lookup has its own timeout, so a slow one doesn't skip the rest.
+// The lookups run at once, so a slow one doesn't skip or delay the rest.
 func (t *ChainHelper) minedReceipt(ctx context.Context, hashes ...common.Hash) *types.Receipt {
-	for _, hash := range hashes {
-		if receipt := t.receiptWithin(ctx, hash, timedOutLookupTimeout); receipt != nil {
-			return receipt
-		}
-	}
-	return nil
+	return t.anyReceipt(ctx, hashes)
 }
 
 func (t *ChainHelper) receiptWithin(ctx context.Context, hash common.Hash, timeout time.Duration) *types.Receipt {
@@ -422,16 +414,10 @@ func (t *ChainHelper) unconfirmedTooLong(ctx context.Context, hash common.Hash, 
 // delegator is configured, else PathDirectFallback after counting and warning
 // about the delegator error.
 func (t *ChainHelper) signOrFallback(tx *types.Transaction, purpose string) (*types.Transaction, string) {
-	return t.signOrFallbackWithin(tx, purpose, DelegatorTimeout)
-}
-
-// signOrFallbackWithin is signOrFallback with the delegator request bounded
-// by timeout.
-func (t *ChainHelper) signOrFallbackWithin(tx *types.Transaction, purpose string, timeout time.Duration) (*types.Transaction, string) {
 	if t.delegatorUrl == "" {
 		return nil, submission.PathDirect
 	}
-	signed, reason, err := t.signFromDelegatorWithin(tx, timeout)
+	signed, reason, err := t.signFromDelegator(tx)
 	if err == nil {
 		return signed, submission.PathDelegated
 	}

@@ -57,15 +57,21 @@ type fakePrices struct {
 	lowers     int
 }
 
-func (f *fakePrices) FeeHistory(context.Context, int, []float64) (*feeHistory, error) {
+func (f *fakePrices) FeeHistory(ctx context.Context, _ int, _ []float64) (*feeHistory, error) {
 	time.Sleep(f.delay)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fees++
 	return f.history, f.historyErr
 }
 
-func (f *fakePrices) LowerBoundGasPrice(context.Context) (*big.Int, error) {
+func (f *fakePrices) LowerBoundGasPrice(ctx context.Context) (*big.Int, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lowers++
@@ -384,7 +390,28 @@ func newReplaceTest(t *testing.T, suggested *big.Int, h *feeHistory) (*ChainHelp
 	base.prices = &gasPricer{source: c, cap: g(250), now: time.Now}
 	base.pollInterval = 10 * time.Millisecond
 	base.mineWait = 2 * time.Second
+	base.delegatorUrl = echoDelegator(t, nil)
 	return base, c
+}
+
+// echoDelegator returns the url of a delegator that returns the tx it gets
+// (no fee payer signature: the fake client doesn't check it). fail, if set,
+// decides per call (1-based) whether to answer 500.
+func echoDelegator(t *testing.T, fail func(call int32) bool) string {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail != nil && fail(calls.Add(1)) {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		var p struct {
+			RawTx string `json:"rawTx"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		_ = json.NewEncoder(w).Encode(map[string]string{"signedRawTx": p.RawTx})
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
 }
 
 func replacementCount(t *testing.T) float64 {
@@ -536,29 +563,41 @@ func TestSubmitFailedReplacementNotRetriedEveryPoll(t *testing.T) {
 	assert.Greater(t, c.attempts, 2)
 }
 
-// After a delegator failure the replacement goes direct, without asking the
-// delegator again.
-func TestSubmitReplacementSkipsFailedDelegator(t *testing.T) {
-	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer server.Close()
+// A direct tx (no delegator, or delegator failed) is paid by the sending key:
+// not raised, not replaced.
+func TestSubmitDirectNotTracked(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		delegator func(t *testing.T) string
+	}{
+		{"no delegator", func(*testing.T) string { return "" }},
+		{"delegator fails", func(t *testing.T) string { return echoDelegator(t, func(int32) bool { return true }) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, c := newReplaceTest(t, g(60), outbidMarket)
+			h.delegatorUrl = tc.delegator(t)
+			h.mineWait = 200 * time.Millisecond
 
-	h, c := newReplaceTest(t, g(27.5), outbidMarket)
-	h.delegatorUrl = server.URL
-	c.onSend = func(c *chainFakeClient, tx *types.Transaction) {
-		if tx.GasPrice().Cmp(g(200)) > 0 {
-			c.mine(tx.Hash())
-		}
+			require.ErrorIs(t, submitTest(h), errorSentinel.ErrChainMineTimeout)
+			sent := c.sent()
+			require.Len(t, sent, 1)
+			assert.Equal(t, types.TxTypeLegacyTransaction, sent[0].Type())
+			assert.Equal(t, g(60), sent[0].GasPrice())
+		})
 	}
+}
 
-	require.NoError(t, submitTest(h))
-	sent := c.sent()
-	require.Len(t, sent, 2)
-	assert.Equal(t, types.TxTypeLegacyTransaction, sent[1].Type())
-	assert.Equal(t, int32(1), calls.Load())
+// The delegator signed the first version but fails on the replacement: no
+// direct replacement, and it isn't asked again.
+func TestSubmitStopsReplacingAfterDelegatorFailure(t *testing.T) {
+	var calls atomic.Int32
+	h, c := newReplaceTest(t, g(27.5), outbidMarket)
+	h.delegatorUrl = echoDelegator(t, func(call int32) bool { calls.Store(call); return call > 1 })
+	h.mineWait = 300 * time.Millisecond
+
+	require.ErrorIs(t, submitTest(h), errorSentinel.ErrChainMineTimeout)
+	require.Len(t, c.sent(), 1)
+	assert.Equal(t, int32(2), calls.Load())
 }
 
 // A delegator that hangs on the replacement doesn't hold the wait past its
@@ -615,4 +654,17 @@ func TestMinedReceiptTimeoutPerHash(t *testing.T) {
 	h, _ := newTimedOutTest(t, &slowFakeClient{next: 101})
 	h.client = &slowReceiptClient{slowFakeClient: &slowFakeClient{}, slow: common.Hash{1}, mined: common.Hash{2}}
 	assert.NotNil(t, h.minedReceipt(context.Background(), common.Hash{1}, common.Hash{2}))
+}
+
+// The shared lookup doesn't use the asking caller's context: a cancelled
+// one doesn't fail (and cache a failure) for everyone.
+func TestMarketIgnoresCallerContext(t *testing.T) {
+	src := &fakePrices{history: outbidMarket}
+	p := newTestPricer(src, 250)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m, err := p.market(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, g(208), m.price)
+	assert.Equal(t, g(25), p.lowerBoundPrice(ctx))
 }

@@ -173,9 +173,10 @@ func (p *gasPricer) lowerBoundPrice(ctx context.Context) *big.Int {
 		return lb
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, priceLookupTimeout)
+	// shared by every caller: not bound to the context of the one asking
+	lookupCtx, cancel := context.WithTimeout(context.Background(), priceLookupTimeout)
 	defer cancel()
-	lb, err := p.source.LowerBoundGasPrice(ctx)
+	lb, err := p.source.LowerBoundGasPrice(lookupCtx)
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -259,9 +260,10 @@ func (p *gasPricer) market(ctx context.Context) (*market, error) {
 		return m, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, priceLookupTimeout)
+	// shared by every caller: not bound to the context of the one asking
+	lookupCtx, cancel := context.WithTimeout(context.Background(), priceLookupTimeout)
 	defer cancel()
-	h, err := p.source.FeeHistory(ctx, marketBlocks, []float64{marketPercentile})
+	h, err := p.source.FeeHistory(lookupCtx, marketBlocks, []float64{marketPercentile})
 	var m *market
 	if err == nil {
 		m, err = marketFrom(h)
@@ -293,7 +295,11 @@ func (p *gasPricer) cachedMarket() (*market, bool, error) {
 	return nil, false, nil
 }
 
-var errBadFeeHistory = errors.New("malformed fee history")
+var (
+	errBadFeeHistory = errors.New("malformed fee history")
+	// errNoReplacement: reprice gives up on replacing this tx
+	errNoReplacement = errors.New("no replacement")
+)
 
 // marketFrom takes the highest median price of the recent blocks at least
 // half full. A less full block's median says little: a few txs overpaying,
@@ -369,6 +375,9 @@ func (t *ChainHelper) sendAndWait(ctx context.Context, purpose string, tx *types
 			continue
 		}
 
+		if reprice == nil {
+			continue
+		}
 		current := sent[len(sent)-1]
 		price := t.prices.replacementPrice(waitCtx, current.GasPrice())
 		if price == nil {
@@ -378,6 +387,10 @@ func (t *ChainHelper) sendAndWait(ctx context.Context, purpose string, tx *types
 		// next try, as a sent replacement does
 		polls = 0
 		replacement, err := reprice(waitCtx, price)
+		if errors.Is(err, errNoReplacement) {
+			reprice = nil
+			continue
+		}
 		if err != nil {
 			log.Warn().Str("Player", "ChainHelper").Err(err).Msg("failed to build replacement tx")
 			continue
@@ -397,11 +410,25 @@ func (t *ChainHelper) sendAndWait(ctx context.Context, purpose string, tx *types
 	}
 }
 
-// anyReceipt returns the receipt of whichever version of a tx was mined.
+// anyReceipt returns the receipt of whichever version of a tx was mined,
+// looking all of them up at once so a slow lookup doesn't hold the others.
 func (t *ChainHelper) anyReceipt(ctx context.Context, versions []common.Hash) *types.Receipt {
-	for i := len(versions) - 1; i >= 0; i-- {
-		if receipt := t.receiptWithin(ctx, versions[i], timedOutLookupTimeout); receipt != nil {
-			return receipt
+	if len(versions) == 1 {
+		return t.receiptWithin(ctx, versions[0], timedOutLookupTimeout)
+	}
+	found := make([]*types.Receipt, len(versions))
+	var wg sync.WaitGroup
+	for i, h := range versions {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			found[i] = t.receiptWithin(ctx, h, timedOutLookupTimeout)
+		}()
+	}
+	wg.Wait()
+	for _, r := range found {
+		if r != nil {
+			return r
 		}
 	}
 	return nil
