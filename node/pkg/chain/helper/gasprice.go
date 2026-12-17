@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -13,7 +14,6 @@ import (
 	"bisonai.com/orakl/node/pkg/chain/utils"
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
 	"bisonai.com/orakl/node/pkg/metrics/submission"
-	"github.com/kaiachain/kaia"
 	"github.com/kaiachain/kaia/blockchain/types"
 	"github.com/kaiachain/kaia/client"
 	"github.com/kaiachain/kaia/common"
@@ -207,7 +207,9 @@ func defaultLowerBound() *big.Int {
 }
 
 // initialPrice is the price of a new tx, given Kaia's suggestion: the
-// suggestion, raised to 110 % of the market price (at most the cap) when busy.
+// suggestion, raised to the market price (at most the cap) when busy. Not
+// above it: when our own txs set a block's median, a markup would raise our
+// next price by itself, block after block.
 func (p *gasPricer) initialPrice(ctx context.Context, suggested *big.Int) *big.Int {
 	if p == nil || p.source == nil || suggested.Cmp(p.calmPrice(ctx)) <= 0 {
 		return suggested
@@ -216,7 +218,7 @@ func (p *gasPricer) initialPrice(ctx context.Context, suggested *big.Int) *big.I
 	if err != nil || m.price == nil {
 		return suggested
 	}
-	return bigMax(suggested, bigMin(p.cap, mulPercent(m.price, 110)))
+	return bigMax(suggested, bigMin(p.cap, m.price))
 }
 
 // replacementPrice returns the price to replace a waiting tx priced at
@@ -319,7 +321,7 @@ func marketFrom(h *feeHistory) (*market, error) {
 // sendAndWait sends tx and waits up to utils.DEFAULT_MINE_WAIT_TIME for it,
 // or a replacement, to be mined. reprice builds the same tx at another gas
 // price. The result is as utils.SubmitRawTx's, refined by checkTimedOut.
-func (t *ChainHelper) sendAndWait(ctx context.Context, purpose string, tx *types.Transaction, reprice func(*big.Int) (*types.Transaction, error)) error {
+func (t *ChainHelper) sendAndWait(ctx context.Context, purpose string, tx *types.Transaction, reprice func(context.Context, *big.Int) (*types.Transaction, error)) error {
 	if err := t.client.SendTransaction(ctx, tx); err != nil {
 		log.Error().Str("Player", "ChainHelper").Err(err).Msg("failed to send tx")
 		return err
@@ -372,12 +374,17 @@ func (t *ChainHelper) sendAndWait(ctx context.Context, purpose string, tx *types
 		if price == nil {
 			continue
 		}
-		replacement, err := reprice(price)
+		// a failed build or send waits replaceAfterPolls polls before the
+		// next try, as a sent replacement does
+		polls = 0
+		replacement, err := reprice(waitCtx, price)
 		if err != nil {
 			log.Warn().Str("Player", "ChainHelper").Err(err).Msg("failed to build replacement tx")
 			continue
 		}
-		tried = append(tried, replacement.Hash())
+		if !slices.Contains(tried, replacement.Hash()) {
+			tried = append(tried, replacement.Hash())
+		}
 		if err := t.client.SendTransaction(waitCtx, replacement); err != nil {
 			// e.g. nonce too low: an earlier version was mined, found on the next poll
 			log.Warn().Str("Player", "ChainHelper").Err(err).Msg("failed to send replacement tx")
@@ -387,19 +394,14 @@ func (t *ChainHelper) sendAndWait(ctx context.Context, purpose string, tx *types
 			Str("from", current.GasPrice().String()).Str("to", price.String()).Msg("outbid, replaced tx at a higher gas price")
 		submission.RecordReplacement(purpose)
 		sent = append(sent, replacement)
-		polls = 0
 	}
 }
 
 // anyReceipt returns the receipt of whichever version of a tx was mined.
 func (t *ChainHelper) anyReceipt(ctx context.Context, versions []common.Hash) *types.Receipt {
 	for i := len(versions) - 1; i >= 0; i-- {
-		receipt, err := t.client.TransactionReceipt(ctx, versions[i])
-		if err == nil && receipt != nil {
+		if receipt := t.receiptWithin(ctx, versions[i], timedOutLookupTimeout); receipt != nil {
 			return receipt
-		}
-		if err != nil && !errors.Is(err, kaia.NotFound) {
-			log.Debug().Err(err).Msg("receipt lookup failed")
 		}
 	}
 	return nil

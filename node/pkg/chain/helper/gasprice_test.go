@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -122,9 +123,9 @@ func TestInitialPrice(t *testing.T) {
 		assert.Equal(t, 0, fees)
 		assert.Equal(t, 1, lowers, "lower bound read once")
 	})
-	t.Run("busy: 110 % of market", func(t *testing.T) {
+	t.Run("busy: market price", func(t *testing.T) {
 		p := newTestPricer(&fakePrices{history: busy}, 250)
-		assert.Equal(t, mulPercent(g(208), 110), p.initialPrice(ctx, g(60)))
+		assert.Equal(t, g(208), p.initialPrice(ctx, g(60)))
 	})
 	t.Run("busy: capped", func(t *testing.T) {
 		p := newTestPricer(&fakePrices{history: busy}, 150)
@@ -318,10 +319,11 @@ type chainFakeClient struct {
 	*fakePrices
 	suggested *big.Int
 
-	mu      sync.Mutex
-	txs     []*types.Transaction
-	mined   map[common.Hash]bool
-	sendErr error
+	mu       sync.Mutex
+	attempts int
+	txs      []*types.Transaction
+	mined    map[common.Hash]bool
+	sendErr  error
 	// keepOnErr: a failed send still reaches the pool (ambiguous error)
 	keepOnErr bool
 	onSend    func(c *chainFakeClient, tx *types.Transaction)
@@ -331,6 +333,7 @@ type chainFakeClient struct {
 func (c *chainFakeClient) SuggestGasPrice(context.Context) (*big.Int, error) { return c.suggested, nil }
 func (c *chainFakeClient) SendTransaction(_ context.Context, tx *types.Transaction) error {
 	c.mu.Lock()
+	c.attempts++
 	if len(c.txs) > 0 && c.sendErr != nil {
 		if c.keepOnErr {
 			c.txs = append(c.txs, tx)
@@ -423,7 +426,7 @@ func TestSubmitPricesAtMarketWhenBusy(t *testing.T) {
 
 	sent := c.sent()
 	require.Len(t, sent, 1)
-	assert.Equal(t, mulPercent(g(208), 110), sent[0].GasPrice())
+	assert.Equal(t, g(208), sent[0].GasPrice())
 }
 
 // Calm: priced and sent as before, no fee history read.
@@ -517,4 +520,99 @@ func TestSubmitReplacementSendErrorButMined(t *testing.T) {
 
 	require.NoError(t, submitTest(h))
 	require.Len(t, c.sent(), 2)
+}
+
+// A failed replacement send is not rebuilt and resent on every poll.
+func TestSubmitFailedReplacementNotRetriedEveryPoll(t *testing.T) {
+	h, c := newReplaceTest(t, g(27.5), outbidMarket)
+	h.mineWait = 500 * time.Millisecond // 50 polls of 10 ms
+	c.sendErr = errors.New("insufficient funds")
+
+	require.Error(t, submitTest(h))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// first send + one try per replaceAfterPolls polls at most
+	assert.LessOrEqual(t, c.attempts, 1+50/replaceAfterPolls)
+	assert.Greater(t, c.attempts, 2)
+}
+
+// After a delegator failure the replacement goes direct, without asking the
+// delegator again.
+func TestSubmitReplacementSkipsFailedDelegator(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	h, c := newReplaceTest(t, g(27.5), outbidMarket)
+	h.delegatorUrl = server.URL
+	c.onSend = func(c *chainFakeClient, tx *types.Transaction) {
+		if tx.GasPrice().Cmp(g(200)) > 0 {
+			c.mine(tx.Hash())
+		}
+	}
+
+	require.NoError(t, submitTest(h))
+	sent := c.sent()
+	require.Len(t, sent, 2)
+	assert.Equal(t, types.TxTypeLegacyTransaction, sent[1].Type())
+	assert.Equal(t, int32(1), calls.Load())
+}
+
+// A delegator that hangs on the replacement doesn't hold the wait past its
+// deadline.
+func TestSubmitReplacementDelegatorBoundedByDeadline(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 1 {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		var p struct {
+			RawTx string `json:"rawTx"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		_ = json.NewEncoder(w).Encode(map[string]string{"signedRawTx": p.RawTx})
+	}))
+	defer server.Close()
+	defer close(release)
+
+	h, _ := newReplaceTest(t, g(27.5), outbidMarket)
+	h.delegatorUrl = server.URL
+	h.mineWait = 300 * time.Millisecond
+
+	start := time.Now()
+	err := submitTest(h)
+	require.ErrorIs(t, err, errorSentinel.ErrChainMineTimeout)
+	assert.Less(t, time.Since(start), 2*time.Second)
+}
+
+// slowReceiptClient hangs on one hash's receipt, has one for another.
+type slowReceiptClient struct {
+	*slowFakeClient
+	slow, mined common.Hash
+}
+
+func (c *slowReceiptClient) TransactionReceipt(ctx context.Context, h common.Hash) (*types.Receipt, error) {
+	switch h {
+	case c.slow:
+		<-ctx.Done()
+		return nil, ctx.Err()
+	case c.mined:
+		return &types.Receipt{Status: types.ReceiptStatusSuccessful}, nil
+	}
+	return nil, kaia.NotFound
+}
+
+// A slow receipt lookup doesn't skip the other versions.
+func TestMinedReceiptTimeoutPerHash(t *testing.T) {
+	h, _ := newTimedOutTest(t, &slowFakeClient{next: 101})
+	h.client = &slowReceiptClient{slowFakeClient: &slowFakeClient{}, slow: common.Hash{1}, mined: common.Hash{2}}
+	assert.NotNil(t, h.minedReceipt(context.Background(), common.Hash{1}, common.Hash{2}))
 }
