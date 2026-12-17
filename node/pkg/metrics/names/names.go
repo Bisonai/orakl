@@ -38,6 +38,7 @@ const (
 	ReporterResults         = "orakl_node_reporter_submission_results_total"
 	ReporterDelegatorErrors = "orakl_node_reporter_delegator_errors_total"
 	ReporterUp              = "orakl_node_reporter_up"
+	ReporterReplacements    = "orakl_node_reporter_replacements_total"
 
 	SignerRotationFailures = "orakl_node_signer_rotation_failures_total"
 

@@ -323,6 +323,43 @@ func MakeFeeDelegatedTx(ctx context.Context, client ClientInterface, contractAdd
 	return types.SignTx(unsigned, types.NewEIP155Signer(chainID), privateKey)
 }
 
+// WithGasPrice returns tx, a legacy or fee-delegated smart contract execution
+// tx built by MakeDirectTx or MakeFeeDelegatedTx, at gasPrice and signed by
+// reporter. Nonce, gas, recipient and data stay. A fee-delegated tx needs the
+// fee payer's signature again.
+func WithGasPrice(tx *types.Transaction, gasPrice *big.Int, reporter string, chainID *big.Int) (*types.Transaction, error) {
+	if tx.To() == nil {
+		return nil, errorSentinel.ErrChainEmptyToAddress
+	}
+	privateKey, err := crypto.HexToECDSA(reporter)
+	if err != nil {
+		return nil, err
+	}
+
+	var unsigned *types.Transaction
+	switch tx.Type() {
+	case types.TxTypeLegacyTransaction:
+		unsigned = types.NewTransaction(tx.Nonce(), *tx.To(), tx.Value(), tx.Gas(), gasPrice, tx.Data())
+	case types.TxTypeFeeDelegatedSmartContractExecution:
+		unsigned, err = types.NewTransactionWithMap(types.TxTypeFeeDelegatedSmartContractExecution, map[types.TxValueKeyType]interface{}{
+			types.TxValueKeyNonce:    tx.Nonce(),
+			types.TxValueKeyGasPrice: gasPrice,
+			types.TxValueKeyGasLimit: tx.Gas(),
+			types.TxValueKeyTo:       *tx.To(),
+			types.TxValueKeyAmount:   tx.Value(),
+			types.TxValueKeyFrom:     crypto.PubkeyToAddress(privateKey.PublicKey),
+			types.TxValueKeyData:     tx.Data(),
+			types.TxValueKeyFeePayer: common.Address{},
+		})
+		if err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("can't reprice tx type %s", tx.Type())
+	}
+	return types.SignTx(unsigned, types.NewEIP155Signer(chainID), privateKey)
+}
+
 func SignTxByFeePayer(ctx context.Context, tx *types.Transaction, chainID *big.Int) (*types.Transaction, error) {
 	feePayer := strings.TrimPrefix(os.Getenv("TEST_FEE_PAYER_PK"), "0x")
 	feePayerPrivateKey, err := crypto.HexToECDSA(feePayer)

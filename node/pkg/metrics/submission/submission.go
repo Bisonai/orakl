@@ -68,6 +68,10 @@ var (
 		Name: metricnames.ReporterDelegatorErrors,
 		Help: "Delegator sign requests that failed, by reason (request, http_status, invalid_response) and purpose (submit, rotate)",
 	}, []string{metricnames.ReasonLabel, metricnames.PurposeLabel})
+	replacements = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: metricnames.ReporterReplacements,
+		Help: "Reporter transactions sent again with the same nonce at a higher gas price because they were outbid while waiting, by purpose (submit, rotate)",
+	}, []string{metricnames.PurposeLabel})
 )
 
 // Register adds the collectors to the default registry with every series at 0,
@@ -75,8 +79,9 @@ var (
 // startup of anything that sends, before the first send.
 func Register() {
 	registerOnce.Do(func() {
-		prometheus.MustRegister(submissions, results, delegatorErrors)
+		prometheus.MustRegister(submissions, results, delegatorErrors, replacements)
 		for _, purpose := range []string{PurposeSubmit, PurposeRotate} {
+			replacements.WithLabelValues(purpose)
 			for _, path := range []string{PathDelegated, PathDirectFallback, PathDirect} {
 				submissions.WithLabelValues(path, purpose)
 			}
@@ -94,6 +99,12 @@ func Register() {
 func RecordSubmission(path, purpose string) {
 	Register()
 	submissions.WithLabelValues(path, purpose).Inc()
+}
+
+// RecordReplacement counts one tx sent again at a higher gas price.
+func RecordReplacement(purpose string) {
+	Register()
+	replacements.WithLabelValues(purpose).Inc()
 }
 
 // RecordDelegatorError counts one failed delegator sign request.

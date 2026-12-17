@@ -114,6 +114,9 @@ func NewChainHelper(ctx context.Context, opts ...ChainHelperOption) (*ChainHelpe
 		delegatorUrl:   delegatorUrl,
 		delegatorToken: delegatorToken,
 		noncemanager:   nonceManager,
+		prices:         newGasPricer(primaryClient),
+		mineWait:       utils.DEFAULT_MINE_WAIT_TIME,
+		pollInterval:   minePollInterval,
 	}, nil
 }
 
@@ -142,6 +145,11 @@ func (t *ChainHelper) GetSignedFromDelegator(tx *types.Transaction) (*types.Tran
 // (submission.Reason*) for metrics; reason is empty on success or when no
 // delegator is configured.
 func (t *ChainHelper) signFromDelegator(tx *types.Transaction) (*types.Transaction, string, error) {
+	return t.signFromDelegatorWithin(tx, DelegatorTimeout)
+}
+
+// signFromDelegatorWithin is signFromDelegator with the request bounded by timeout.
+func (t *ChainHelper) signFromDelegatorWithin(tx *types.Transaction, timeout time.Duration) (*types.Transaction, string, error) {
 	if t.delegatorUrl == "" {
 		// not a delegator failure: callers send direct (PathDirect)
 		return nil, "", errorSentinel.ErrChainDelegatorUrlNotFound
@@ -156,7 +164,7 @@ func (t *ChainHelper) signFromDelegator(tx *types.Transaction) (*types.Transacti
 		request.WithEndpoint(t.delegatorUrl + DelegatorEndpoint),
 		request.WithMethod("POST"),
 		request.WithBody(payload),
-		request.WithTimeout(DelegatorTimeout),
+		request.WithTimeout(timeout),
 	}
 	if t.delegatorToken != "" {
 		opts = append(opts, request.WithHeaders(map[string]string{"Authorization": "Bearer " + t.delegatorToken}))
@@ -275,6 +283,19 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 		return err
 	}
 
+	// Gas price tracking (#3122) is for fee-delegated txs only: the fee
+	// payer pays. A direct tx, paid by the sending key (funded for occasional
+	// fallbacks), keeps the suggested price and is not replaced.
+	if t.delegatorUrl != "" {
+		if price := t.prices.initialPrice(ctx, tx.GasPrice()); price.Cmp(tx.GasPrice()) != 0 {
+			tx, err = utils.WithGasPrice(tx, price, t.wallet, t.chainID)
+			if err != nil {
+				t.noncemanager.Release(lease)
+				return err
+			}
+		}
+	}
+
 	signed, path := t.signOrFallback(tx, purpose)
 	submission.RecordSubmission(path, purpose)
 	if signed == nil {
@@ -285,10 +306,36 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 		}
 	}
 
+	// the same fee-delegated tx at another gas price, if the delegator signs
+	// it within the time left; else errNoReplacement ends replacing
+	var reprice func(context.Context, *big.Int) (*types.Transaction, error)
+	if path == submission.PathDelegated {
+		reprice = func(waitCtx context.Context, price *big.Int) (*types.Transaction, error) {
+			fd, err := utils.WithGasPrice(tx, price, t.wallet, t.chainID)
+			if err != nil {
+				return nil, err
+			}
+			timeout := DelegatorTimeout
+			if deadline, ok := waitCtx.Deadline(); ok {
+				timeout = min(timeout, time.Until(deadline))
+			}
+			if timeout <= 0 {
+				return nil, errNoReplacement
+			}
+			signed, reason, err := t.signFromDelegatorWithin(fd, timeout)
+			if err != nil {
+				submission.RecordDelegatorError(reason, purpose)
+				log.Warn().Err(err).Str("Player", "ChainHelper").Str("reason", reason).Msg("delegator failed to sign replacement tx, not replacing")
+				return nil, errNoReplacement
+			}
+			return signed, nil
+		}
+	}
+
 	if t.beforeSend != nil {
 		t.beforeSend()
 	}
-	return t.checkTimedOut(ctx, signed, utils.SubmitRawTx(ctx, t.client, signed))
+	return t.sendAndWait(ctx, purpose, signed, reprice)
 }
 
 // checkTimedOut refines err, the result of sending tx, if tx was accepted but
@@ -300,12 +347,15 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 // Otherwise err stays, which makes the reporter reset the pool: tx may be lost,
 // with every later one waiting behind the gap. So it does when a tx stays
 // unmined for unconfirmedMax: the node asked may hold one the others never got.
-func (t *ChainHelper) checkTimedOut(ctx context.Context, tx *types.Transaction, err error) error {
+//
+// replaced are earlier versions of tx (same nonce, lower gas price): any of
+// them may have been mined instead.
+func (t *ChainHelper) checkTimedOut(ctx context.Context, tx *types.Transaction, err error, replaced ...common.Hash) error {
 	if !errors.Is(err, errorSentinel.ErrChainMineTimeout) {
 		return err
 	}
 
-	if receipt := t.minedReceipt(ctx, tx.Hash()); receipt != nil {
+	if receipt := t.minedReceipt(ctx, append([]common.Hash{tx.Hash()}, replaced...)...); receipt != nil {
 		if receipt.Status != types.ReceiptStatusSuccessful {
 			log.Error().Str("Player", "ChainHelper").Str("tx", tx.Hash().String()).Msg("tx failed")
 			return errorSentinel.ErrChainTransactionFail
@@ -320,15 +370,21 @@ func (t *ChainHelper) checkTimedOut(ctx context.Context, tx *types.Transaction, 
 		log.Warn().Str("Player", "ChainHelper").Err(nErr).Msg("failed to look up nonce of timed out tx")
 		return err
 	}
-	if next <= tx.Nonce() || t.unconfirmedTooLong(ctx, tx.Hash(), time.Now()) {
+	if next <= tx.Nonce() || t.unconfirmedTooLong(ctx, tx.Hash(), time.Now(), replaced...) {
 		return err
 	}
 	return errorSentinel.ErrChainTransactionUnconfirmed
 }
 
-// minedReceipt returns the receipt of a tx, nil if not mined or not known.
-func (t *ChainHelper) minedReceipt(ctx context.Context, hash common.Hash) *types.Receipt {
-	ctx, cancel := context.WithTimeout(ctx, timedOutLookupTimeout)
+// minedReceipt returns the receipt of the first of hashes mined, nil if none
+// is mined or known.
+// The lookups run at once, so a slow one doesn't skip or delay the rest.
+func (t *ChainHelper) minedReceipt(ctx context.Context, hashes ...common.Hash) *types.Receipt {
+	return t.anyReceipt(ctx, hashes)
+}
+
+func (t *ChainHelper) receiptWithin(ctx context.Context, hash common.Hash, timeout time.Duration) *types.Receipt {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	receipt, err := t.client.TransactionReceipt(ctx, hash)
 	if err != nil {
@@ -337,18 +393,19 @@ func (t *ChainHelper) minedReceipt(ctx context.Context, hash common.Hash) *types
 	return receipt
 }
 
-// unconfirmedTooLong records that hash is unconfirmed at now, and reports
+// unconfirmedTooLong records that hash (and replaced, earlier versions of the
+// same tx) is unconfirmed at now, and reports
 // whether the tx watched since an earlier call is still not mined after
 // unconfirmedMax. Then hash is watched next, so concurrent callers get true
 // only once.
-func (t *ChainHelper) unconfirmedTooLong(ctx context.Context, hash common.Hash, now time.Time) bool {
+func (t *ChainHelper) unconfirmedTooLong(ctx context.Context, hash common.Hash, now time.Time, replaced ...common.Hash) bool {
 	t.unconfirmedMu.Lock()
 	defer t.unconfirmedMu.Unlock()
 	if !t.unconfirmedSince.IsZero() && now.Sub(t.unconfirmedSince) <= unconfirmedMax {
 		return false
 	}
-	tooLong := !t.unconfirmedSince.IsZero() && t.minedReceipt(ctx, t.unconfirmedTx) == nil
-	t.unconfirmedTx, t.unconfirmedSince = hash, now
+	tooLong := !t.unconfirmedSince.IsZero() && t.minedReceipt(ctx, t.unconfirmedTxs...) == nil
+	t.unconfirmedTxs, t.unconfirmedSince = append([]common.Hash{hash}, replaced...), now
 	return tooLong
 }
 
