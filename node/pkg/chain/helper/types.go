@@ -29,7 +29,7 @@ type ChainHelper struct {
 
 	// tx not mined in time that is watched, and since when (unconfirmedTooLong)
 	unconfirmedMu    sync.Mutex
-	unconfirmedTx    common.Hash
+	unconfirmedTxs   []common.Hash // all versions (same nonce)
 	unconfirmedSince time.Time
 
 	// gas price tracking and replacement of outbid txs (#3122)

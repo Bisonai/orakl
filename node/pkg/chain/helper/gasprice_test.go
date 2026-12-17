@@ -48,6 +48,7 @@ func history(next float64, blocks ...block) *feeHistory {
 // fakePrices is a priceSource counting its calls.
 type fakePrices struct {
 	mu         sync.Mutex
+	delay      time.Duration
 	history    *feeHistory
 	historyErr error
 	lowerErr   error
@@ -56,6 +57,7 @@ type fakePrices struct {
 }
 
 func (f *fakePrices) FeeHistory(context.Context, int, []float64) (*feeHistory, error) {
+	time.Sleep(f.delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fees++
@@ -83,7 +85,6 @@ func newTestPricer(src *fakePrices, capGkei float64) *gasPricer {
 }
 
 func TestMarketFrom(t *testing.T) {
-	lb := g(25)
 	for _, tc := range []struct {
 		name string
 		h    *feeHistory
@@ -91,18 +92,19 @@ func TestMarketFrom(t *testing.T) {
 	}{
 		{"calm, one overpaying tx", history(25, block{25, 0.003, 41.2}, block{25, 0, 25}, block{25, 0.01, 27.5}), nil},
 		{"full block", history(25, block{25, 0.2, 27.5}, block{25, 0.96, 200}, block{25, 0.3, 45.6}), g(200)},
-		{"base fee rising", history(26.2, block{25, 0.1, 30}, block{25, 0.2, 139}, block{25, 0.4, 165}), g(165)},
-		{"empty blocks ignored", history(30, block{29, 0, 29}, block{29.5, 0.9, 140}, block{30, 0, 30}), g(140)},
+		{"base fee rising, light blocks: no median", history(26.2, block{25, 0.1, 30}, block{25, 0.2, 139}, block{25, 0.4, 165}), nil},
+		{"own batch in light block after a burst", history(90, block{95, 0.13, 228.8}, block{92, 0.14, 228.8}, block{90, 0.2, 228.8}), nil},
+		{"light blocks ignored", history(30, block{29, 0, 29}, block{29.5, 0.9, 140}, block{30, 0.3, 300}), g(140)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m, err := marketFrom(tc.h, lb)
+			m, err := marketFrom(tc.h)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, m.price)
 			assert.Equal(t, (*big.Int)(tc.h.BaseFee[len(tc.h.BaseFee)-1]), m.nextBaseFee)
 		})
 	}
 
-	_, err := marketFrom(&feeHistory{GasUsedRatio: []float64{1}}, lb)
+	_, err := marketFrom(&feeHistory{GasUsedRatio: []float64{1}})
 	assert.ErrorIs(t, err, errBadFeeHistory)
 }
 
@@ -176,6 +178,8 @@ func TestReplacementPrice(t *testing.T) {
 		{"capped", history(29, block{28, 1, 200}, block{29, 1, 208}, block{29, 0.9, 165}), 150, 27.5, g(150)},
 		{"already at cap", history(29, block{28, 1, 200}, block{29, 1, 208}, block{29, 0.9, 165}), 150, 150, nil},
 		{"below next base fee", history(60, block{50, 0.2, 55}, block{55, 0.1, 58}, block{58, 0.1, 59}), 250, 55, g(66)},
+		{"after a burst, own batches in light blocks", history(90, block{95, 0.13, 228.8}, block{92, 0.14, 228.8}, block{90, 0.2, 228.8}), 250, 228.8, nil},
+		{"after a burst, below base fee", history(90, block{95, 0.13, 228.8}, block{92, 0.14, 228.8}, block{90, 0.2, 228.8}), 250, 27.5, g(99)},
 		{"cap allows less than 10 % more", history(29, block{28, 1, 104}, block{29, 1, 104}, block{29, 1, 104}), 105, 100, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -186,20 +190,87 @@ func TestReplacementPrice(t *testing.T) {
 	}
 }
 
-func TestMarketShared(t *testing.T) {
-	src := &fakePrices{history: history(30, block{29, 1, 200}, block{30, 1, 200}, block{30, 1, 200})}
+// Without the lower bound, a calm block with one overpaying tx is still calm.
+func TestReplacementPriceLowerBoundUnknown(t *testing.T) {
+	src := &fakePrices{history: history(25, block{25, 0.003, 41.2}, block{25, 0, 25}, block{25, 0.01, 27.5}), lowerErr: errFakeRPC}
 	p := newTestPricer(src, 250)
-	var wg sync.WaitGroup
-	for range 10 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, _ = p.market(context.Background())
-		}()
+	p.calmPrice(context.Background())
+	assert.Nil(t, p.replacementPrice(context.Background(), g(27.5)))
+}
+
+// A slow lookup is made once for concurrent callers, a failed one is not
+// repeated by every caller.
+func TestMarketShared(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  *fakePrices
+	}{
+		{"slow", &fakePrices{delay: 100 * time.Millisecond, history: history(30, block{29, 1, 200}, block{30, 1, 200}, block{30, 1, 200})}},
+		{"failing", &fakePrices{delay: 100 * time.Millisecond, historyErr: errFakeRPC}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTestPricer(tc.src, 250)
+			var wg sync.WaitGroup
+			start := time.Now()
+			for range 10 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					_, _ = p.market(context.Background())
+				}()
+			}
+			wg.Wait()
+			fees, _ := tc.src.calls()
+			assert.Equal(t, 1, fees)
+			assert.Less(t, time.Since(start), 500*time.Millisecond, "callers wait for one lookup, not one each")
+		})
 	}
-	wg.Wait()
+}
+
+func TestMarketRetryAfterFailure(t *testing.T) {
+	src := &fakePrices{historyErr: errFakeRPC}
+	p := newTestPricer(src, 250)
+	now := time.Now()
+	p.now = func() time.Time { return now }
+
+	_, err := p.market(context.Background())
+	require.ErrorIs(t, err, errFakeRPC)
+	_, err = p.market(context.Background())
+	require.ErrorIs(t, err, errFakeRPC)
 	fees, _ := src.calls()
 	assert.Equal(t, 1, fees)
+
+	now = now.Add(marketRetry + time.Second)
+	src.historyErr, src.history = nil, outbidMarket
+	m, err := p.market(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, g(208), m.price)
+}
+
+// An earlier version mined after the timeout is not a tx unmined too long.
+func TestUnconfirmedTooLongSeesReplacedVersions(t *testing.T) {
+	client := &slowFakeClient{next: 101}
+	h, _ := newTimedOutTest(t, client)
+	ctx, now := context.Background(), time.Now()
+	v0, v1 := common.Hash{1}, common.Hash{2}
+
+	require.False(t, h.unconfirmedTooLong(ctx, v1, now, v0))
+	minedV0 := &hashReceiptClient{slowFakeClient: client, mined: v0}
+	h.client = minedV0
+	assert.False(t, h.unconfirmedTooLong(ctx, common.Hash{3}, now.Add(2*unconfirmedMax)))
+}
+
+// hashReceiptClient has a receipt for one hash only.
+type hashReceiptClient struct {
+	*slowFakeClient
+	mined common.Hash
+}
+
+func (c *hashReceiptClient) TransactionReceipt(_ context.Context, h common.Hash) (*types.Receipt, error) {
+	if h == c.mined {
+		return &types.Receipt{Status: types.ReceiptStatusSuccessful}, nil
+	}
+	return nil, kaia.NotFound
 }
 
 func TestWithGasPrice(t *testing.T) {
@@ -247,18 +318,24 @@ type chainFakeClient struct {
 	*fakePrices
 	suggested *big.Int
 
-	mu       sync.Mutex
-	txs      []*types.Transaction
-	mined    map[common.Hash]bool
-	sendErr  error
-	onSend   func(c *chainFakeClient, tx *types.Transaction)
-	receipts int
+	mu      sync.Mutex
+	txs     []*types.Transaction
+	mined   map[common.Hash]bool
+	sendErr error
+	// keepOnErr: a failed send still reaches the pool (ambiguous error)
+	keepOnErr bool
+	onSend    func(c *chainFakeClient, tx *types.Transaction)
+	receipts  int
 }
 
 func (c *chainFakeClient) SuggestGasPrice(context.Context) (*big.Int, error) { return c.suggested, nil }
 func (c *chainFakeClient) SendTransaction(_ context.Context, tx *types.Transaction) error {
 	c.mu.Lock()
 	if len(c.txs) > 0 && c.sendErr != nil {
+		if c.keepOnErr {
+			c.txs = append(c.txs, tx)
+			c.mined[tx.Hash()] = true
+		}
 		c.mu.Unlock()
 		return c.sendErr
 	}
@@ -431,4 +508,13 @@ func TestSubmitReplacementIsFeeDelegated(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, []*big.Int{g(27.5), mulPercent(g(208), 110)}, signedPrices)
+}
+
+// A replacement whose send returned an ambiguous error but was mined counts.
+func TestSubmitReplacementSendErrorButMined(t *testing.T) {
+	h, c := newReplaceTest(t, g(27.5), outbidMarket)
+	c.sendErr, c.keepOnErr = context.DeadlineExceeded, true
+
+	require.NoError(t, submitTest(h))
+	require.Len(t, c.sent(), 2)
 }

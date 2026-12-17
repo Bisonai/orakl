@@ -357,7 +357,7 @@ func (t *ChainHelper) checkTimedOut(ctx context.Context, tx *types.Transaction, 
 		log.Warn().Str("Player", "ChainHelper").Err(nErr).Msg("failed to look up nonce of timed out tx")
 		return err
 	}
-	if next <= tx.Nonce() || t.unconfirmedTooLong(ctx, tx.Hash(), time.Now()) {
+	if next <= tx.Nonce() || t.unconfirmedTooLong(ctx, tx.Hash(), time.Now(), replaced...) {
 		return err
 	}
 	return errorSentinel.ErrChainTransactionUnconfirmed
@@ -377,18 +377,19 @@ func (t *ChainHelper) minedReceipt(ctx context.Context, hashes ...common.Hash) *
 	return nil
 }
 
-// unconfirmedTooLong records that hash is unconfirmed at now, and reports
+// unconfirmedTooLong records that hash (and replaced, earlier versions of the
+// same tx) is unconfirmed at now, and reports
 // whether the tx watched since an earlier call is still not mined after
 // unconfirmedMax. Then hash is watched next, so concurrent callers get true
 // only once.
-func (t *ChainHelper) unconfirmedTooLong(ctx context.Context, hash common.Hash, now time.Time) bool {
+func (t *ChainHelper) unconfirmedTooLong(ctx context.Context, hash common.Hash, now time.Time, replaced ...common.Hash) bool {
 	t.unconfirmedMu.Lock()
 	defer t.unconfirmedMu.Unlock()
 	if !t.unconfirmedSince.IsZero() && now.Sub(t.unconfirmedSince) <= unconfirmedMax {
 		return false
 	}
-	tooLong := !t.unconfirmedSince.IsZero() && t.minedReceipt(ctx, t.unconfirmedTx) == nil
-	t.unconfirmedTx, t.unconfirmedSince = hash, now
+	tooLong := !t.unconfirmedSince.IsZero() && t.minedReceipt(ctx, t.unconfirmedTxs...) == nil
+	t.unconfirmedTxs, t.unconfirmedSince = append([]common.Hash{hash}, replaced...), now
 	return tooLong
 }
 
