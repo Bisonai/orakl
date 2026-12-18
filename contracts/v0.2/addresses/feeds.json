@@ -1695,6 +1695,10 @@
   },
   "PHP-USD": {
     "tag": "premium",
+    "mainnet": {
+      "proxy": "0x9a15b23e54aa420afedbc556a29e0058ad3e4011",
+      "feed": "0xc17e86c662dc99cd022799392adca07031566e1b"
+    },
     "kairos": {
       "proxy": "0x99c442cc406370b18bc92237bea8d7b54b1ae7fc",
       "feed": "0xb8b570b7fb250cf0effe9f3bf74d0f6a2145da73"
@@ -2307,6 +2311,10 @@
   },
   "VND-USD": {
     "tag": "standard",
+    "mainnet": {
+      "proxy": "0xed179485c541b7cad333d1f3bd95d437c3ce9ccb",
+      "feed": "0x4dfc2d9e14aa0455ca99438617b74084a0349a64"
+    },
     "kairos": {
       "proxy": "0x29b1b9038a29a37ee7a1475850761f97165a9fe7",
       "feed": "0x6bdbf15f306ad0d505f525f4aac41a57ae14ed54"
@@ -2486,6 +2494,17 @@
     "kairos": {
       "proxy": "0x50b4d087535a8ab5c87584a20f37d8fa2322a9ee",
       "feed": "0x9a1e0fb734ee49be847f7c417d00e3be1e08dfc3"
+    }
+  },
+  "XSGD-USDT": {
+    "tag": "basic",
+    "mainnet": {
+      "proxy": "0x62b70f07b6506cfa7bee2ca0ee9d7aff7772f20d",
+      "feed": "0x9f5b94c9b5a63b34d81428060b23cf70bfb7ed5d"
+    },
+    "kairos": {
+      "proxy": "0xf7468096a51fe1bd9bff11965563578b8c88d6e3",
+      "feed": "0x58b499d2f01b84540ef1b053f638e65b4a65645e"
     }
   },
   "XTZ-USDT": {
