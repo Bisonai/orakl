@@ -1,5 +1,5 @@
 // Package configfetch fetches orakl-config files (e.g. mainnet_feeds.json,
-// mag7/mainnet/AAPL.json) with retries.
+// config/mainnet/AAPL-USD.json) with retries.
 //
 // Config is read through the GitHub contents API with a GitHub App token (see
 // github.go). Environment: CONFIG_GITHUB_APP_CLIENT_ID,
