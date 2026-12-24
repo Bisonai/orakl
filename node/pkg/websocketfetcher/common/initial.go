@@ -19,6 +19,11 @@ type InitialPriceBackoff struct {
 	AttemptTimeout time.Duration
 }
 
+// DexReadTimeout bounds one DEX price read, initial or heartbeat poll.  It
+// is far above normal RPC latency and independent of DEX_POLL_INTERVAL, so a
+// short interval doesn't cut off slow but working reads.
+const DexReadTimeout = 30 * time.Second
+
 var errNilInitialPrice = errors.New("fetchPrice returned nil price")
 
 // minInitialPriceBackoff guards against a zero/negative backoff turning
@@ -31,7 +36,7 @@ const minInitialPriceBackoff = 10 * time.Millisecond
 var DefaultInitialPriceBackoff = InitialPriceBackoff{
 	Initial:        1 * time.Second,
 	Max:            60 * time.Second,
-	AttemptTimeout: 30 * time.Second,
+	AttemptTimeout: DexReadTimeout,
 }
 
 // IsPermanentInitialPriceError reports whether err can never succeed on

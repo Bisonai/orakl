@@ -2,8 +2,6 @@ package capybara
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"math"
 	"math/big"
 	"strings"
@@ -78,7 +76,9 @@ func (f *CapybaraFetcher) run(ctx context.Context, feed common.Feed) {
 		Timestamp: &now,
 	}
 	log.Debug().Str("Player", "Capybara").Any("feedData", initialFeedData).Msg("initial price fetched")
-	f.FeedDataBuffer <- initialFeedData
+	if !common.SendFeedData(ctx, f.FeedDataBuffer, initialFeedData) {
+		return
+	}
 	f.Mutex.Lock()
 	f.LatestEntries[feed.ID] = initialFeedData
 	f.Mutex.Unlock()
@@ -100,7 +100,9 @@ func (f *CapybaraFetcher) run(ctx context.Context, feed common.Feed) {
 	common.HeartbeatPoll(ctx, common.GetDexPollInterval(), "Capybara", feed.ID, feed.Name,
 		f.getInitialPriceFor(feed),
 		func(fd *common.FeedData) {
-			f.FeedDataBuffer <- fd
+			if !common.SendFeedData(ctx, f.FeedDataBuffer, fd) {
+				return
+			}
 			f.Mutex.Lock()
 			f.LatestEntries[feed.ID] = fd
 			f.Mutex.Unlock()
@@ -115,11 +117,10 @@ func (f *CapybaraFetcher) getInitialPriceFor(feed common.Feed) func(context.Cont
 }
 
 func (f *CapybaraFetcher) getInitialPrice(ctx context.Context, feed common.Feed) (*float64, error) {
-	definition := new(common.DexFeedDefinitionCapybara)
-	err := json.Unmarshal(feed.Definition, &definition)
+	definition, err := common.UnmarshalDexDefinition[common.DexFeedDefinitionCapybara](feed.Definition)
 	if err != nil {
 		log.Error().Str("Player", "Capybara").Err(err).Msg("error in capybara.getInitialPrice, failed to unmarshal definition")
-		return nil, fmt.Errorf("%w: %w", errorSentinel.ErrFetcherInvalidDexFetcherDefinition, err)
+		return nil, err
 	}
 
 	return f.getPriceThroughQuotePotentialSwap(ctx, definition)
@@ -173,8 +174,7 @@ func (f *CapybaraFetcher) getPriceThroughQuotePotentialSwap(ctx context.Context,
 }
 
 func (f *CapybaraFetcher) subscribeEvent(ctx context.Context, feed common.Feed) error {
-	definition := new(common.DexFeedDefinitionCapybara)
-	err := json.Unmarshal(feed.Definition, &definition)
+	definition, err := common.UnmarshalDexDefinition[common.DexFeedDefinitionCapybara](feed.Definition)
 	if err != nil {
 		log.Error().Str("Player", "Capybara").Err(err).Msg("error in capybara.subscribeEvent, failed to unmarshal definition")
 		return err
@@ -216,56 +216,66 @@ func (f *CapybaraFetcher) readSwapEvent(ctx context.Context, feed common.Feed, d
 	}
 	decimalsFactor := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(definition.Token0Decimals)), nil)
 
-	for eventLog := range logChannel {
-		res, err := swapEventABI.Unpack(eventName, eventLog.Data)
-		if err != nil {
-			continue
-		}
+	// Subscribe never closes logChannel, so ranging over it would leak this
+	// goroutine after ctx is cancelled.
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case eventLog, ok := <-logChannel:
+			if !ok {
+				return nil
+			}
+			res, err := swapEventABI.Unpack(eventName, eventLog.Data)
+			if err != nil {
+				continue
+			}
 
-		fromToken := res[0].(kaiacommon.Address)
-		toToken := res[1].(kaiacommon.Address)
+			fromToken := res[0].(kaiacommon.Address)
+			toToken := res[1].(kaiacommon.Address)
 
-		if !(strings.EqualFold(fromToken.Hex(), definition.Token0Address) &&
-			strings.EqualFold(toToken.Hex(), definition.Token1Address)) &&
-			!(strings.EqualFold(fromToken.Hex(), definition.Token1Address) &&
-				strings.EqualFold(toToken.Hex(), definition.Token0Address)) {
-			continue
-		}
+			if !(strings.EqualFold(fromToken.Hex(), definition.Token0Address) &&
+				strings.EqualFold(toToken.Hex(), definition.Token1Address)) &&
+				!(strings.EqualFold(fromToken.Hex(), definition.Token1Address) &&
+					strings.EqualFold(toToken.Hex(), definition.Token0Address)) {
+				continue
+			}
 
-		fromAmount := res[2].(*big.Int)
-		toAmount := res[3].(*big.Int)
+			fromAmount := res[2].(*big.Int)
+			toAmount := res[3].(*big.Int)
 
-		if fromAmount == nil || toAmount == nil {
-			continue
-		}
+			if fromAmount == nil || toAmount == nil {
+				continue
+			}
 
-		var rawPrice *big.Int
-		if strings.EqualFold(fromToken.String(), definition.Token0Address) {
-			rawPrice = toAmount.Mul(toAmount, decimalsFactor)
-			rawPrice = rawPrice.Div(rawPrice, fromAmount)
-		} else {
-			rawPrice = fromAmount.Mul(fromAmount, decimalsFactor)
-			rawPrice = rawPrice.Div(rawPrice, toAmount)
-		}
+			var rawPrice *big.Int
+			if strings.EqualFold(fromToken.String(), definition.Token0Address) {
+				rawPrice = toAmount.Mul(toAmount, decimalsFactor)
+				rawPrice = rawPrice.Div(rawPrice, fromAmount)
+			} else {
+				rawPrice = fromAmount.Mul(fromAmount, decimalsFactor)
+				rawPrice = rawPrice.Div(rawPrice, toAmount)
+			}
 
-		price, err := rawPriceToFloat64(rawPrice, definition.Token1Decimals)
-		if err != nil {
-			continue
+			price, err := rawPriceToFloat64(rawPrice, definition.Token1Decimals)
+			if err != nil {
+				continue
+			}
+			now := time.Now()
+			feedData := &common.FeedData{
+				FeedID:    feed.ID,
+				Value:     *price,
+				Timestamp: &now,
+			}
+			log.Debug().Str("Player", "Capybara").Any("feedData", feedData).Msg("price fetched")
+			if !common.SendFeedData(ctx, f.FeedDataBuffer, feedData) {
+				return ctx.Err()
+			}
+			f.Mutex.Lock()
+			f.LatestEntries[feed.ID] = feedData
+			f.Mutex.Unlock()
 		}
-		now := time.Now()
-		feedData := &common.FeedData{
-			FeedID:    feed.ID,
-			Value:     *price,
-			Timestamp: &now,
-		}
-		log.Debug().Str("Player", "Capybara").Any("feedData", feedData).Msg("price fetched")
-		f.FeedDataBuffer <- feedData
-		f.Mutex.Lock()
-		f.LatestEntries[feed.ID] = feedData
-		f.Mutex.Unlock()
 	}
-
-	return nil
 }
 
 func rawPriceToFloat64(rawPrice *big.Int, toTokenDecimals int) (*float64, error) {
