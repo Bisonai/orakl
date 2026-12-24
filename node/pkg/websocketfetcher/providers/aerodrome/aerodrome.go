@@ -9,7 +9,6 @@ package aerodrome
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
@@ -66,9 +65,9 @@ func (f *AerodromeFetcher) Run(ctx context.Context) {
 }
 
 func (f *AerodromeFetcher) run(ctx context.Context, feed common.Feed) {
-	definition := new(common.DexFeedDefinition)
-	if err := json.Unmarshal(feed.Definition, definition); err != nil {
-		log.Error().Str("Player", player).Str("feed", feed.Name).Err(fmt.Errorf("%w: %w", errorSentinel.ErrFetcherInvalidDexFetcherDefinition, err)).Msg("error in aerodrome.run, failed to unmarshal definition")
+	definition, err := common.UnmarshalDexDefinition[common.DexFeedDefinition](feed.Definition)
+	if err != nil {
+		log.Error().Str("Player", player).Str("feed", feed.Name).Err(err).Msg("error in aerodrome.run, failed to unmarshal definition")
 		return
 	}
 	getPrice := func(ctx context.Context) (*float64, error) {
@@ -84,7 +83,9 @@ func (f *AerodromeFetcher) run(ctx context.Context, feed common.Feed) {
 		return
 	}
 	now := time.Now()
-	f.emit(&common.FeedData{FeedID: feed.ID, Value: *price, Timestamp: &now})
+	if !f.emit(ctx, &common.FeedData{FeedID: feed.ID, Value: *price, Timestamp: &now}) {
+		return
+	}
 
 	// Swap subscription — background, best effort; see uniswap.run().
 	go func() {
@@ -94,14 +95,19 @@ func (f *AerodromeFetcher) run(ctx context.Context, feed common.Feed) {
 		}
 	}()
 
-	common.HeartbeatPoll(ctx, common.GetDexPollInterval(), player, feed.ID, feed.Name, getPrice, f.emit)
+	common.HeartbeatPoll(ctx, common.GetDexPollInterval(), player, feed.ID, feed.Name, getPrice,
+		func(feedData *common.FeedData) { f.emit(ctx, feedData) })
 }
 
-func (f *AerodromeFetcher) emit(feedData *common.FeedData) {
-	f.FeedDataBuffer <- feedData
+// emit reports whether feedData was sent, see common.SendFeedData.
+func (f *AerodromeFetcher) emit(ctx context.Context, feedData *common.FeedData) bool {
+	if !common.SendFeedData(ctx, f.FeedDataBuffer, feedData) {
+		return false
+	}
 	f.Lock()
 	f.LatestEntries[feedData.FeedID] = feedData
 	f.Unlock()
+	return true
 }
 
 func (f *AerodromeFetcher) chainType(definition *common.DexFeedDefinition) (websocketchainreader.BlockchainType, error) {
@@ -174,14 +180,19 @@ func (f *AerodromeFetcher) subscribeSwaps(ctx context.Context, feed common.Feed,
 		select {
 		case <-ctx.Done():
 			return nil
-		case eventLog := <-logChannel:
+		case eventLog, ok := <-logChannel:
+			if !ok {
+				return nil
+			}
 			price, err := priceFromSwap(eventABI, eventName, eventLog.Data, definition)
 			if err != nil {
 				log.Error().Str("Player", player).Str("feed", feed.Name).Err(err).Msg("error in aerodrome.subscribeSwaps, failed to read swap event")
 				continue
 			}
 			now := time.Now()
-			f.emit(&common.FeedData{FeedID: feed.ID, Value: *price, Timestamp: &now})
+			if !f.emit(ctx, &common.FeedData{FeedID: feed.ID, Value: *price, Timestamp: &now}) {
+				return nil
+			}
 		}
 	}
 }

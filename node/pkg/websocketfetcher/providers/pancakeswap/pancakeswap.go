@@ -2,8 +2,6 @@ package pancakeswap
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"math"
 	"math/big"
 	"time"
@@ -80,7 +78,9 @@ func (f *PancakeswapFetcher) run(ctx context.Context, feed common.Feed) {
 		Timestamp: &now,
 	}
 	log.Debug().Str("Player", "Pancakeswap").Any("feedData", initialFeedData).Msg("initial price fetched")
-	f.FeedDataBuffer <- initialFeedData
+	if !common.SendFeedData(ctx, f.FeedDataBuffer, initialFeedData) {
+		return
+	}
 
 	f.Mutex.Lock()
 	f.LatestEntries[feed.ID] = initialFeedData
@@ -103,7 +103,9 @@ func (f *PancakeswapFetcher) run(ctx context.Context, feed common.Feed) {
 	common.HeartbeatPoll(ctx, common.GetDexPollInterval(), "Pancakeswap", feed.ID, feed.Name,
 		f.getInitialPriceFor(feed),
 		func(fd *common.FeedData) {
-			f.FeedDataBuffer <- fd
+			if !common.SendFeedData(ctx, f.FeedDataBuffer, fd) {
+				return
+			}
 			f.Mutex.Lock()
 			f.LatestEntries[feed.ID] = fd
 			f.Mutex.Unlock()
@@ -118,11 +120,10 @@ func (f *PancakeswapFetcher) getInitialPriceFor(feed common.Feed) func(context.C
 }
 
 func (f *PancakeswapFetcher) getInitialPrice(ctx context.Context, feed common.Feed) (*float64, error) {
-	definition := new(common.DexFeedDefinition)
-	err := json.Unmarshal(feed.Definition, &definition)
+	definition, err := common.UnmarshalDexDefinition[common.DexFeedDefinition](feed.Definition)
 	if err != nil {
 		log.Error().Str("Player", "Pancakeswap").Err(err).Msg("error in pancakeswap.getInitialPrice, failed to unmarshal definition")
-		return nil, fmt.Errorf("%w: %w", errorSentinel.ErrFetcherInvalidDexFetcherDefinition, err)
+		return nil, err
 	}
 
 	return f.getPriceThroughSlotCall(ctx, definition)
@@ -186,8 +187,7 @@ func getTokenPrice(sqrtPrice *big.Int, definition *common.DexFeedDefinition) (*f
 }
 
 func (f *PancakeswapFetcher) subscribeEvent(ctx context.Context, feed common.Feed) error {
-	definition := new(common.DexFeedDefinition)
-	err := json.Unmarshal(feed.Definition, &definition)
+	definition, err := common.UnmarshalDexDefinition[common.DexFeedDefinition](feed.Definition)
 	if err != nil {
 		log.Error().Str("Player", "Pancakeswap").Err(err).Msg("error in pancakeswap.subscribeEvent, failed to unmarshal definition")
 		return err
@@ -231,28 +231,39 @@ func (f *PancakeswapFetcher) readSwapEvent(ctx context.Context, feed common.Feed
 		return err
 	}
 
-	for eventLog := range logChannel {
-		res, err := swapEventABI.Unpack(eventName, eventLog.Data)
-		if err != nil {
-			continue
+	// Subscribe never closes logChannel, so ranging over it would leak this
+	// goroutine after ctx is cancelled.
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case eventLog, ok := <-logChannel:
+			if !ok {
+				return nil
+			}
+			res, err := swapEventABI.Unpack(eventName, eventLog.Data)
+			if err != nil {
+				continue
+			}
+			sqrtPrice := res[2]
+			price, err := getTokenPrice(sqrtPrice.(*big.Int), definition)
+			if err != nil {
+				log.Error().Str("Player", "Pancakeswap").Err(err).Msg("error in pancakeswap.subscribeEvent, failed to get token price")
+				continue
+			}
+			now := time.Now()
+			feedData := &common.FeedData{
+				FeedID:    feed.ID,
+				Value:     *price,
+				Timestamp: &now,
+			}
+			log.Debug().Str("Player", "Pancakeswap").Any("feedData", feedData).Msg("price fetched")
+			if !common.SendFeedData(ctx, f.FeedDataBuffer, feedData) {
+				return ctx.Err()
+			}
+			f.Mutex.Lock()
+			f.LatestEntries[feed.ID] = feedData
+			f.Mutex.Unlock()
 		}
-		sqrtPrice := res[2]
-		price, err := getTokenPrice(sqrtPrice.(*big.Int), definition)
-		if err != nil {
-			log.Error().Str("Player", "Pancakeswap").Err(err).Msg("error in pancakeswap.subscribeEvent, failed to get token price")
-			continue
-		}
-		now := time.Now()
-		feedData := &common.FeedData{
-			FeedID:    feed.ID,
-			Value:     *price,
-			Timestamp: &now,
-		}
-		log.Debug().Str("Player", "Pancakeswap").Any("feedData", feedData).Msg("price fetched")
-		f.FeedDataBuffer <- feedData
-		f.Mutex.Lock()
-		f.LatestEntries[feed.ID] = feedData
-		f.Mutex.Unlock()
 	}
-	return nil
 }
