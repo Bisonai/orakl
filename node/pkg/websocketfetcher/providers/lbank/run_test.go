@@ -19,12 +19,16 @@ import (
 const (
 	testTick = `{"tick":{"latest":0.6895,"vol":4013573.2},"type":"tick","pair":"dot_usdt","SERVER":"V2","TS":"2026-11-24T14:07:11.301"}`
 	testPing = `{"action":"ping","ping":"1798086332465"}`
+	// the other push type
+	testDepth = `{"depth":{"asks":[["0.690","9810.9778"]],"bids":[["0.689","30391.9371"]]},"type":"depth","pair":"dot_usdt","SERVER":"V2","TS":"2026-11-24T14:07:10.695"}`
 )
 
 type fakeServer struct {
 	url   string
 	conns atomic.Int64
 	pongs atomic.Int64
+	// sent counts the repeated msg, over all connections
+	sent atomic.Int64
 }
 
 // newFakeServer is an lbank stand-in: on each connection it pushes one tick
@@ -34,6 +38,10 @@ func newFakeServer(t *testing.T, msg string, interval time.Duration) *fakeServer
 	fs := &fakeServer{}
 	var wg sync.WaitGroup
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// before the hijack: server.Close waits for the handler only up to
+		// there, so a later first Add would race wg.Wait
+		wg.Add(1)
+		defer wg.Done()
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -59,6 +67,7 @@ func newFakeServer(t *testing.T, msg string, interval time.Duration) *fakeServer
 					if conn.Write(ctx, websocket.MessageText, []byte(msg)) != nil {
 						return
 					}
+					fs.sent.Add(1)
 				}
 			}
 		}()
@@ -128,17 +137,22 @@ func TestRun_PingsDoNotKeepSilentConnOpen(t *testing.T) {
 	assert.Positive(t, fs.pongs.Load(), "pings not answered")
 }
 
+// tick and depth pushes each count as activity on their own
 func TestRun_DataKeepsConnOpen(t *testing.T) {
-	const readTimeout = 500 * time.Millisecond
-	const interval = 20 * time.Millisecond
-	fs := newFakeServer(t, testTick, interval)
-	buffer := runFetcher(t, fs, readTimeout)
+	for name, msg := range map[string]string{"tick": testTick, "depth": testDepth} {
+		t.Run(name, func(t *testing.T) {
+			const readTimeout = 500 * time.Millisecond
+			const interval = 20 * time.Millisecond
+			fs := newFakeServer(t, msg, interval)
+			buffer := runFetcher(t, fs, readTimeout)
 
-	// enough ticks to span several readTimeouts
-	want := int(4 * readTimeout / interval)
-	require.Eventually(t, func() bool { return len(buffer) >= want },
-		10*time.Second, 10*time.Millisecond, "ticks not delivered")
-	assert.Equal(t, int64(1), fs.conns.Load(), "streaming conn reconnected")
+			// enough pushes to span several readTimeouts
+			want := int64(4 * readTimeout / interval)
+			require.Eventually(t, func() bool { return fs.sent.Load() >= want && len(buffer) > 0 },
+				10*time.Second, 10*time.Millisecond, "data not pushed or delivered")
+			assert.Equal(t, int64(1), fs.conns.Load(), "streaming conn reconnected")
+		})
+	}
 }
 
 func TestNew_ReadTimeout(t *testing.T) {
