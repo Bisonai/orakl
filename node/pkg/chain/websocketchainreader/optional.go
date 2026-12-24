@@ -40,6 +40,8 @@ var dialTimeout = 10 * time.Second
 var (
 	errClientClosed = errors.New("chain client closed")
 	errUrlScheme    = errors.New("websocket url must start with ws:// or wss://")
+	errRpcUrl       = errors.New("rpc url must be a valid ws://, wss://, http:// or https:// url")
+	errUrlParse     = errors.New("websocket url: cannot be parsed")
 )
 
 type dialFunc func(ctx context.Context) (utils.ClientInterface, error)
@@ -69,7 +71,9 @@ func connectChain(name string, dial, redial dialFunc) utils.ClientInterface {
 
 // connectRequired dials a chain whose URL must be set, and returns the id to
 // register it under: the one the endpoint reports, or mainnetChainId while it
-// is unreachable. A later redial then only accepts a mainnet endpoint.
+// is unreachable. A later redial then only accepts a mainnet endpoint, so
+// feeds defined with a testnet chain id fail permanently, until a refresh, if
+// that endpoint was down at setup.
 func connectRequired(name, mainnetChainId string, dial chainDialer) (utils.ClientInterface, string) {
 	chainId := mainnetChainId
 	c := connectChain(name, func(ctx context.Context) (utils.ClientInterface, error) {
@@ -111,6 +115,9 @@ func wantChain(dial chainDialer, wantChainId string) dialFunc {
 
 func dialEvm(rawurl string) chainDialer {
 	return func(ctx context.Context) (utils.ClientInterface, string, error) {
+		if err := checkRpcUrl(rawurl); err != nil {
+			return nil, "", err
+		}
 		c, err := eth_client.DialContext(ctx, rawurl)
 		if err != nil {
 			return nil, "", hideUrl(err)
@@ -121,12 +128,28 @@ func dialEvm(rawurl string) chainDialer {
 
 func dialKaia(rawurl string) chainDialer {
 	return func(ctx context.Context) (utils.ClientInterface, string, error) {
+		if err := checkRpcUrl(rawurl); err != nil {
+			return nil, "", err
+		}
 		c, err := client.DialContext(ctx, rawurl)
 		if err != nil {
 			return nil, "", hideUrl(err)
 		}
 		return withChainId(ctx, c)
 	}
+}
+
+// checkRpcUrl rejects what the rpc libraries would dial as an IPC path (no
+// scheme) or cannot dial: their errors quote the URL, which may hold an API key.
+func checkRpcUrl(rawurl string) error {
+	// url.Parse lowercases the scheme, as the rpc libraries see it
+	if u, err := url.Parse(rawurl); err == nil {
+		switch u.Scheme {
+		case "ws", "wss", "http", "https":
+			return nil
+		}
+	}
+	return errRpcUrl
 }
 
 type chainIdClient interface {
@@ -148,6 +171,10 @@ func withChainId(ctx context.Context, c chainIdClient) (utils.ClientInterface, s
 func hideUrl(err error) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
+		// a parse error quotes parts of the URL in its cause too
+		if urlErr.Op == "parse" {
+			return errUrlParse
+		}
 		return fmt.Errorf("websocket url: %w", urlErr.Err)
 	}
 	return err
