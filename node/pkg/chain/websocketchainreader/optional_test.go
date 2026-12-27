@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bisonai.com/orakl/node/pkg/chain/utils"
+	errorSentinel "bisonai.com/orakl/node/pkg/error"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"nhooyr.io/websocket"
@@ -35,20 +36,22 @@ func dialer(n *int, results ...dialResult) dialFunc {
 	}
 }
 
+func connectAll(dial dialFunc) utils.ClientInterface { return connectChain("base", dial, dial) }
+
 // allowRedial moves the last dial out of the redial interval.
 func allowRedial(c utils.ClientInterface) {
-	c.(*redialClient).lastDial = time.Now().Add(-optionalRedialInterval)
+	c.(*redialClient).lastDial = time.Now().Add(-redialInterval)
 }
 
-func TestConnectOptionalReachable(t *testing.T) {
+func TestConnectChainReachable(t *testing.T) {
 	n, want := 0, &blockClient{}
-	assert.Same(t, want, connectOptional("base", dialer(&n, dialResult{want, nil})))
+	assert.Same(t, want, connectAll(dialer(&n, dialResult{want, nil})))
 }
 
-func TestConnectOptionalRecovers(t *testing.T) {
+func TestConnectChainRecovers(t *testing.T) {
 	ctx := context.Background()
 	n, connected, down := 0, &blockClient{}, errors.New("down")
-	c := connectOptional("base", dialer(&n, dialResult{err: down}, dialResult{err: down}, dialResult{connected, nil}))
+	c := connectAll(dialer(&n, dialResult{err: down}, dialResult{err: down}, dialResult{connected, nil}))
 
 	_, err := c.BlockNumber(ctx)
 	assert.ErrorIs(t, err, down)
@@ -70,16 +73,16 @@ func TestConnectOptionalRecovers(t *testing.T) {
 	c.Close()
 	assert.True(t, connected.closed)
 	_, err = c.BlockNumber(ctx)
-	assert.ErrorIs(t, err, errOptionalClientClosed)
+	assert.ErrorIs(t, err, errClientClosed)
 }
 
 func TestRedialClosedNeverDials(t *testing.T) {
 	n := 0
-	c := connectOptional("base", dialer(&n, dialResult{err: errors.New("down")}))
+	c := connectAll(dialer(&n, dialResult{err: errors.New("down")}))
 	allowRedial(c)
 	c.Close()
 	_, err := c.BlockNumber(context.Background())
-	assert.ErrorIs(t, err, errOptionalClientClosed)
+	assert.ErrorIs(t, err, errClientClosed)
 	assert.Equal(t, 1, n)
 }
 
@@ -89,7 +92,7 @@ func TestRedialClosedNeverDials(t *testing.T) {
 func TestRedialStalledDial(t *testing.T) {
 	started, release, late := make(chan struct{}), make(chan struct{}), &blockClient{}
 	first := true
-	c := connectOptional("base", func(context.Context) (utils.ClientInterface, error) {
+	c := connectAll(func(context.Context) (utils.ClientInterface, error) {
 		if first {
 			first = false
 			return nil, errors.New("down")
@@ -120,7 +123,7 @@ func TestRedialStalledDial(t *testing.T) {
 	}
 
 	close(release)
-	assert.ErrorIs(t, <-dialErr, errOptionalClientClosed)
+	assert.ErrorIs(t, <-dialErr, errClientClosed)
 	assert.True(t, late.closed)
 }
 
@@ -188,7 +191,7 @@ func TestNewSurvivesUnreachableOptionalChains(t *testing.T) {
 	assert.NotContains(t, c.ChainIdToChainType, baseChainId)
 	c.Close()
 
-	// a required chain still fails New
-	_, err = New(append(required, WithPolygonWebsocketUrl(dead))...)
-	assert.Error(t, err)
+	// an unset required URL still fails New
+	_, err = New(append(required, WithPolygonWebsocketUrl(""))...)
+	assert.ErrorIs(t, err, errorSentinel.ErrChainWebsocketUrlNotProvided)
 }

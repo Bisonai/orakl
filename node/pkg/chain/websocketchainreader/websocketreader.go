@@ -3,6 +3,7 @@ package websocketchainreader
 import (
 	"context"
 	"math/big"
+	"sync"
 	"time"
 
 	"bisonai.com/orakl/node/pkg/chain/eth_client"
@@ -15,6 +16,8 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// New dials the chain endpoints. A URL that is not set is an error for Ethereum,
+// Kaia, BSC and Polygon; an unreachable endpoint never is, see connectChain.
 func New(opts ...ChainReaderOption) (*ChainReader, error) {
 	config := &ChainReaderConfig{
 		RetryInterval: 1 * time.Second,
@@ -28,88 +31,62 @@ func New(opts ...ChainReaderOption) (*ChainReader, error) {
 		return nil, errorSentinel.ErrChainWebsocketUrlNotProvided
 	}
 
-	chainIdToChainType := make(map[string]BlockchainType)
-
-	var err error
-
-	var ethClient *eth_client.EthClient
-	var ethChainId *big.Int
-	if config.EthWebsocketUrl != "" {
-		ethClient, err = eth_client.Dial(config.EthWebsocketUrl)
-		if err != nil {
-			return nil, err
-		}
-
-		ethChainId, err = ethClient.ChainID(context.Background())
-		if err != nil {
-			return nil, err
-		}
-
-		chainIdToChainType[ethChainId.String()] = Ethereum
-	}
-
-	var kaiaClient *client.Client
-	var kaiaChainId *big.Int
-	if config.KaiaWebsocketUrl != "" {
-		kaiaClient, err = client.Dial(config.KaiaWebsocketUrl)
-		if err != nil {
-			return nil, err
-		}
-
-		kaiaChainId, err = kaiaClient.ChainID(context.Background())
-		if err != nil {
-			return nil, err
-		}
-
-		chainIdToChainType[kaiaChainId.String()] = Kaia
-	}
-
+	// Dialed concurrently, so that several hanging endpoints delay New by one
+	// dialTimeout, not by their sum.
 	var (
-		bscClient  *eth_client.EthClient
-		bscChainId *big.Int
+		wg                                              sync.WaitGroup
+		ethClient, kaiaClient, bscClient, polygonClient utils.ClientInterface
+		baseClient, arbitrumClient                      utils.ClientInterface
+		ethId, kaiaId, bscId, polygonId                 string
 	)
-	if config.BSCWebsocketUrl != "" {
-		bscClient, err = eth_client.Dial(config.BSCWebsocketUrl)
-		if err != nil {
-			return nil, err
-		}
-
-		bscChainId, err = bscClient.ChainID(context.Background())
-		if err != nil {
-			return nil, err
-		}
-
-		chainIdToChainType[bscChainId.String()] = BSC
-	}
-
-	var (
-		polygonClient  *eth_client.EthClient
-		polygonChainId *big.Int
-	)
-	if config.PolygonWebsocketUrl != "" {
-		polygonClient, err = eth_client.Dial(config.PolygonWebsocketUrl)
-		if err != nil {
-			return nil, err
-		}
-
-		polygonChainId, err = polygonClient.ChainID(context.Background())
-		if err != nil {
-			return nil, err
-		}
-
-		chainIdToChainType[polygonChainId.String()] = Polygon
-	}
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		ethClient, ethId = connectRequired("ethereum", ethereumChainId, dialEvm(config.EthWebsocketUrl))
+	}()
+	go func() {
+		defer wg.Done()
+		kaiaClient, kaiaId = connectRequired("kaia", kaiaChainId, dialKaia(config.KaiaWebsocketUrl))
+	}()
+	go func() {
+		defer wg.Done()
+		bscClient, bscId = connectRequired("bsc", bscChainId, dialEvm(config.BSCWebsocketUrl))
+	}()
+	go func() {
+		defer wg.Done()
+		polygonClient, polygonId = connectRequired("polygon", polygonChainId, dialEvm(config.PolygonWebsocketUrl))
+	}()
 
 	// Base and Arbitrum are optional: without a URL the chain is not registered
-	// and its DEX feeds are skipped at chain-type lookup time; with an
-	// unreachable one see connectOptional.
-	var baseClient, arbitrumClient utils.ClientInterface
+	// and its DEX feeds are skipped at chain-type lookup time.
 	if config.BaseWebsocketUrl != "" {
-		baseClient = connectOptional("base", dialEth(config.BaseWebsocketUrl, baseChainId))
-		chainIdToChainType[baseChainId] = Base
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dial := dialEth(config.BaseWebsocketUrl, baseChainId)
+			baseClient = connectChain("base", dial, dial)
+		}()
 	}
 	if config.ArbitrumWebsocketUrl != "" {
-		arbitrumClient = connectOptional("arbitrum", dialEth(config.ArbitrumWebsocketUrl, arbitrumChainId))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dial := dialEth(config.ArbitrumWebsocketUrl, arbitrumChainId)
+			arbitrumClient = connectChain("arbitrum", dial, dial)
+		}()
+	}
+	wg.Wait()
+
+	chainIdToChainType := map[string]BlockchainType{
+		ethId:     Ethereum,
+		kaiaId:    Kaia,
+		bscId:     BSC,
+		polygonId: Polygon,
+	}
+	if baseClient != nil {
+		chainIdToChainType[baseChainId] = Base
+	}
+	if arbitrumClient != nil {
 		chainIdToChainType[arbitrumChainId] = Arbitrum
 	}
 

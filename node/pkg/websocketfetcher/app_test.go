@@ -135,3 +135,19 @@ func TestAppStartIdempotentAndStoppable(t *testing.T) {
 	assert.Equal(t, int32(1), fetcher.runs.Load(), "second Start launched another run")
 	assert.Len(t, fetcher.exits, 0, "orphaned run")
 }
+
+// One dead RPC endpoint must not fail the DEX setup, and with it a node's boot
+// or config refresh.
+func TestInitializeDexSurvivesUnreachableEndpoints(t *testing.T) {
+	for _, k := range []string{"KAIA_WEBSOCKET_URL", "ETH_WEBSOCKET_URL", "BSC_WEBSOCKET_URL", "POLYGON_WEBSOCKET_URL"} {
+		t.Setenv(k, "ws://127.0.0.1:1")
+	}
+	for _, k := range []string{"BASE_WEBSOCKET_URL", "ARBITRUM_WEBSOCKET_URL"} {
+		t.Setenv(k, "")
+	}
+
+	a := New()
+	require.NoError(t, a.initializeDex(context.Background(), AppConfig{}))
+	require.NotNil(t, a.chainReader)
+	a.Close()
+}
