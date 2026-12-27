@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -19,6 +20,9 @@ type RegisteredSigner struct {
 var signerCheckInterval time.Duration
 var jsonRpcUrl string
 var submissionProxyContractAddr string
+
+// lastSigners is the signer list of the last successful read; only check() uses it.
+var lastSigners []string
 
 // defaultSignerCheckInterval keeps the exported signer list fresh after a key
 // rotation; each check is one list read plus one read per signer.
@@ -106,8 +110,14 @@ func check(ctx context.Context) {
 		log.Warn().Msg("No signer addresses returned")
 	}
 
-	// drop signers no longer registered
-	expiryGauge.Reset()
+	// Drop only signers no longer registered. The others keep their last good
+	// expiry until re-read, so a failed read or a scrape mid-check can't hide them.
+	for _, signerAddress := range lastSigners {
+		if !slices.Contains(signerAddresses, signerAddress) {
+			expiryGauge.DeleteLabelValues(signerAddress)
+		}
+	}
+	lastSigners = signerAddresses
 	countGauge.Set(float64(len(signerAddresses)))
 
 	failed := false

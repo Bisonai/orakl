@@ -24,6 +24,7 @@ func stubSeams(
 	getSignerAddresses = addrs
 	extractExpirationFromContract = exp
 	expiryGauge.Reset()
+	lastSigners = nil
 	countGauge.Set(0)
 	lastSuccessGauge.Set(0)
 }
@@ -237,5 +238,107 @@ func TestParseSignerCheckInterval(t *testing.T) {
 		if got := parseSignerCheckInterval(c.raw); got != c.want {
 			t.Errorf("parseSignerCheckInterval(%q) = %s, want %s", c.raw, got, c.want)
 		}
+	}
+}
+
+func TestCheckFailedReadKeepsLastGoodExpiry(t *testing.T) {
+	exp := time.Now().Add(2 * 24 * time.Hour)
+	var readErr error
+	stubSeams(t,
+		func(context.Context, string, string) ([]string, error) {
+			return []string{"0xa"}, nil
+		},
+		func(context.Context, string, string, string) (*time.Time, error) {
+			return &exp, readErr
+		},
+	)
+
+	check(context.Background())
+	lastSuccessGauge.Set(1)
+	readErr = errors.New("contract read failed")
+	check(context.Background())
+
+	if n := testutil.CollectAndCount(expiryGauge); n != 1 {
+		t.Fatalf("expected 1 expiry series after failed read, got %d", n)
+	}
+	if v := testutil.ToFloat64(expiryGauge.WithLabelValues("0xa")); v != float64(exp.Unix()) {
+		t.Fatalf("expiry: got %v, want %d", v, exp.Unix())
+	}
+	if v := testutil.ToFloat64(lastSuccessGauge); v != 1 {
+		t.Fatalf("last success must not move on failure, got %v", v)
+	}
+}
+
+// A scrape may land between any two reads, so observe the gauge from inside them.
+func TestCheckSeriesDuringReads(t *testing.T) {
+	exp := time.Now().Add(30 * 24 * time.Hour)
+	signers := []string{"0xa", "0xb"}
+	var seen []int
+	stubSeams(t,
+		func(context.Context, string, string) ([]string, error) {
+			return signers, nil
+		},
+		func(context.Context, string, string, string) (*time.Time, error) {
+			seen = append(seen, testutil.CollectAndCount(expiryGauge))
+			return &exp, nil
+		},
+	)
+
+	check(context.Background())
+	seen = nil
+	check(context.Background())
+	if len(seen) != 2 || seen[0] != 2 || seen[1] != 2 {
+		t.Fatalf("registered signers must stay exported mid-check, saw %v", seen)
+	}
+
+	// rotated out signer is gone before the replacement is read
+	signers = []string{"0xa", "0xc"}
+	seen = nil
+	check(context.Background())
+	if len(seen) != 2 || seen[0] != 1 || seen[1] != 1 {
+		t.Fatalf("deregistered signer must be dropped before reads, saw %v", seen)
+	}
+}
+
+func TestCheckListChangesDropOnlyDeregistered(t *testing.T) {
+	exp := time.Now().Add(30 * 24 * time.Hour)
+	signers := []string{"0xa", "0xb"}
+	var listErr, readErr error
+	stubSeams(t,
+		func(context.Context, string, string) ([]string, error) {
+			return signers, listErr
+		},
+		func(context.Context, string, string, string) (*time.Time, error) {
+			return &exp, readErr
+		},
+	)
+	check(context.Background())
+
+	// failed list read keeps everything
+	listErr = errors.New("dial failed")
+	check(context.Background())
+	if n := testutil.CollectAndCount(expiryGauge); n != 2 {
+		t.Fatalf("list error: expected 2 expiry series, got %d", n)
+	}
+	if v := testutil.ToFloat64(countGauge); v != 2 {
+		t.Fatalf("list error: expected count 2, got %v", v)
+	}
+
+	// rotation while reads fail: old one goes, new one has no value yet
+	listErr, readErr = nil, errors.New("contract read failed")
+	signers = []string{"0xa", "0xc"}
+	check(context.Background())
+	if n := testutil.CollectAndCount(expiryGauge); n != 1 {
+		t.Fatalf("rotation: expected only the retained series, got %d", n)
+	}
+
+	// successful empty list drops everything
+	signers = []string{}
+	check(context.Background())
+	if n := testutil.CollectAndCount(expiryGauge); n != 0 {
+		t.Fatalf("empty list: expected no expiry series, got %d", n)
+	}
+	if v := testutil.ToFloat64(countGauge); v != 0 {
+		t.Fatalf("empty list: expected count 0, got %v", v)
 	}
 }
