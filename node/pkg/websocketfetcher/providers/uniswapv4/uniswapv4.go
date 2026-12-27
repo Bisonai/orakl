@@ -3,7 +3,6 @@ package uniswapv4
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
@@ -100,7 +99,9 @@ func (f *V4Fetcher) run(ctx context.Context, feed common.Feed) {
 		Timestamp: &now,
 	}
 	log.Debug().Str("Player", "UniswapV4").Any("feedData", initialFeedData).Msg("initial price fetched")
-	f.FeedDataBuffer <- initialFeedData
+	if !common.SendFeedData(ctx, f.FeedDataBuffer, initialFeedData) {
+		return
+	}
 
 	f.Mutex.Lock()
 	f.LatestEntries[feed.ID] = initialFeedData
@@ -129,7 +130,9 @@ func (f *V4Fetcher) run(ctx context.Context, feed common.Feed) {
 	common.HeartbeatPoll(ctx, common.GetDexPollInterval(), "UniswapV4", feed.ID, feed.Name,
 		f.getInitialPriceFor(feed),
 		func(fd *common.FeedData) {
-			f.FeedDataBuffer <- fd
+			if !common.SendFeedData(ctx, f.FeedDataBuffer, fd) {
+				return
+			}
 			f.Mutex.Lock()
 			f.LatestEntries[feed.ID] = fd
 			f.Mutex.Unlock()
@@ -146,10 +149,10 @@ func (f *V4Fetcher) getInitialPriceFor(feed common.Feed) func(context.Context) (
 }
 
 func (f *V4Fetcher) getInitialPrice(ctx context.Context, feed common.Feed) (*float64, error) {
-	definition := new(common.DexFeedDefinition)
-	if err := json.Unmarshal(feed.Definition, &definition); err != nil {
+	definition, err := common.UnmarshalDexDefinition[common.DexFeedDefinition](feed.Definition)
+	if err != nil {
 		log.Error().Str("Player", "UniswapV4").Err(err).Msg("error in uniswapv4.getInitialPrice, failed to unmarshal definition")
-		return nil, fmt.Errorf("%w: %w", errorSentinel.ErrFetcherInvalidDexFetcherDefinition, err)
+		return nil, err
 	}
 	return f.getPriceThroughSlot0(ctx, definition)
 }
@@ -196,8 +199,8 @@ func (f *V4Fetcher) getPriceThroughSlot0(ctx context.Context, definition *common
 // swap on the chain (PoolManager handles all V4 pools), which is
 // untenable on busy chains.
 func (f *V4Fetcher) subscribeEvent(ctx context.Context, feed common.Feed) error {
-	definition := new(common.DexFeedDefinition)
-	if err := json.Unmarshal(feed.Definition, &definition); err != nil {
+	definition, err := common.UnmarshalDexDefinition[common.DexFeedDefinition](feed.Definition)
+	if err != nil {
 		log.Error().Str("Player", "UniswapV4").Err(err).Msg("error in uniswapv4.subscribeEvent, failed to unmarshal definition")
 		return err
 	}
@@ -297,7 +300,9 @@ func (f *V4Fetcher) subscribeEvent(ctx context.Context, feed common.Feed) error 
 				Timestamp: &now,
 			}
 			log.Debug().Str("Player", "UniswapV4").Any("feedData", feedData).Msg("price fetched")
-			f.FeedDataBuffer <- feedData
+			if !common.SendFeedData(ctx, f.FeedDataBuffer, feedData) {
+				return ctx.Err()
+			}
 			f.Mutex.Lock()
 			f.LatestEntries[feed.ID] = feedData
 			f.Mutex.Unlock()
