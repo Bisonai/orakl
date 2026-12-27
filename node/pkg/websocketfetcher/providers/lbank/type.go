@@ -8,6 +8,12 @@ const URL = "wss://www.lbkex.net/ws/V2/"
 // 100 ms (and bursts of 30) in live tests.
 const SubscribeDelay = 100 * time.Millisecond
 
+// ReadTimeout is the helper's inactivity timeout: a connection carrying no
+// tick or depth data for this long is replaced. lbank can stop pushing while
+// the socket stays open; with all pairs on one connection, pushes are normally
+// well under a second apart.
+const ReadTimeout = time.Minute
+
 type Subscription struct {
 	Action    string `json:"action"`
 	Subscribe string `json:"subscribe"`
