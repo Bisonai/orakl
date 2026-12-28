@@ -51,6 +51,22 @@ func refresh(c *fiber.Ctx) error {
 	return c.SendString("aggregator refreshed")
 }
 
+// update restarts only what the synced config changed, unlike refresh.
+func update(c *fiber.Ctx) error {
+	msg, err := utils.SendMessage(c, bus.AGGREGATOR, bus.UPDATE_AGGREGATOR_APP, nil)
+	if err != nil {
+		log.Error().Err(err).Str("Player", "Admin").Msg("failed to send message to aggregator")
+		return c.Status(fiber.StatusInternalServerError).SendString("failed to update aggregator: " + err.Error())
+	}
+	resp := <-msg.Response
+	if !resp.Success {
+		log.Error().Str("Player", "Admin").Msg("failed to update aggregator")
+		return c.Status(fiber.StatusInternalServerError).SendString("failed to update aggregator: " + resp.Args["error"].(string))
+	}
+	summary, _ := resp.Args["summary"].(string)
+	return c.SendString("aggregator updated: " + summary)
+}
+
 func activate(c *fiber.Ctx) error {
 	id := c.Params("id")
 

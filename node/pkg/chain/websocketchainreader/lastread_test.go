@@ -95,3 +95,45 @@ func TestBlockchainTypeString(t *testing.T) {
 		assert.Equal(t, want, chainType.String())
 	}
 }
+
+// cancellingClient cancels the read's context while the call is in flight, but
+// still answers.
+type cancellingClient struct {
+	callClient
+	cancel context.CancelFunc
+}
+
+func (c *cancellingClient) CallContract(ctx context.Context, msg kaia.CallMsg, blockNumber *big.Int) ([]byte, error) {
+	result, err := c.callClient.CallContract(ctx, msg, blockNumber)
+	c.cancel()
+	return result, err
+}
+
+// A chain whose last feed is gone loses its series, also when a read that was
+// in flight finishes after its fetcher was stopped.
+func TestRetainMetricsDropsUnusedChains(t *testing.T) {
+	c := &ChainReader{
+		BaseClient:         &callClient{},
+		ChainIdToChainType: map[string]BlockchainType{baseChainId: Base},
+		reads:              metrics.NewChainReads(),
+	}
+	c.ActivateMetrics()
+	t.Cleanup(metrics.NewChainReads().Activate)
+
+	_, err := c.ReadContractOnce(context.Background(), Base, testAddress, readFunction)
+	require.NoError(t, err)
+	c.RetainMetrics([]string{baseChainId, "unknown"})
+	_, ok := lastRead(t, "base")
+	require.True(t, ok)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c.BaseClient = &cancellingClient{cancel: func() {
+		cancel()
+		c.RetainMetrics(nil)
+	}}
+	_, err = c.ReadContractOnce(ctx, Base, testAddress, readFunction)
+	require.NoError(t, err)
+	_, ok = lastRead(t, "base")
+	assert.False(t, ok)
+}

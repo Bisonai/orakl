@@ -352,30 +352,19 @@ func (a *App) handleMessage(ctx context.Context, msg bus.Message) {
 		msg.Response <- bus.MessageResponse{Success: true}
 	case bus.REFRESH_AGGREGATOR_APP:
 		log.Debug().Str("Player", "Aggregator").Msg("refresh aggregator msg received")
-		err := a.stopAllAggregators()
-		if err != nil {
-			bus.HandleMessageError(err, msg, "failed to stop all aggregators")
+		if err := a.refresh(ctx); err != nil {
+			bus.HandleMessageError(err, msg, "failed to refresh aggregators")
 			return
 		}
-
-		configs, err := a.getConfigs(ctx)
-		if err != nil {
-			bus.HandleMessageError(err, msg, "failed to get configs")
-			return
-		}
-
-		err = a.setAggregators(ctx, a.Host, a.Pubsub, configs)
-		if err != nil {
-			bus.HandleMessageError(err, msg, "failed to set aggregators")
-			return
-		}
-		err = a.startAllAggregators(ctx)
-		if err != nil {
-			bus.HandleMessageError(err, msg, "failed to start all aggregators")
-			return
-		}
-
 		msg.Response <- bus.MessageResponse{Success: true}
+	case bus.UPDATE_AGGREGATOR_APP:
+		summary, err := a.update(ctx)
+		if err != nil {
+			bus.HandleMessageError(err, msg, "failed to update aggregators")
+			return
+		}
+		log.Info().Str("Player", "Aggregator").Str("changes", summary).Msg("aggregator updated")
+		msg.Response <- bus.MessageResponse{Success: true, Args: map[string]any{"summary": summary}}
 	case bus.STOP_AGGREGATOR_APP:
 		log.Debug().Str("Player", "Aggregator").Msg("stop aggregator msg received")
 		err := a.stopAllAggregators()

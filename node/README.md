@@ -273,7 +273,7 @@ Browser requests are blocked regardless of `ADMIN_TOKEN` (#2725): there is no CO
 
 ## Node state (SQLite)
 
-The node does not use PostgreSQL (#2695). Its only state, the signer keyring (incl. rotation) and the latest round per config, lives in a SQLite file. Configs and feeds are held in memory, loaded from orakl-config at boot and on `POST /api/v1/config/sync` (applied by `/fetcher/refresh` and `/aggregator/refresh`). Config IDs (`GET /api/v1/config`, used by `/aggregator/activate/:id`) are process-local.
+The node does not use PostgreSQL (#2695). Its only state, the signer keyring (incl. rotation) and the latest round per config, lives in a SQLite file. Configs and feeds are held in memory, loaded from orakl-config at boot and on `POST /api/v1/config/sync` (applied by `/fetcher/update` and `/aggregator/update`, which restart only what changed, or by `/fetcher/refresh` and `/aggregator/refresh`, which restart every pair). Config IDs (`GET /api/v1/config`, used by `/aggregator/activate/:id`) are process-local.
 
 | Env                | Description |
 | ------------------ | ----------- |
@@ -303,13 +303,16 @@ kubectl exec <node-pod> -- nodebin admin reload
 | Command                           | Request (`/api/v1`)                        |
 | --------------------------------- | ------------------------------------------ |
 | `config-sync`                     | `POST /config/sync`                        |
-| `fetcher-start`, `-stop`, `-refresh` | `POST /fetcher/{start,stop,refresh}`    |
-| `aggregator-start`, `-stop`, `-refresh` | `POST /aggregator/{start,stop,refresh}` |
+| `fetcher-start`, `-stop`, `-refresh`, `-update` | `POST /fetcher/{start,stop,refresh,update}` |
+| `aggregator-start`, `-stop`, `-refresh`, `-update` | `POST /aggregator/{start,stop,refresh,update}` |
 | `aggregator-activate <id>`        | `POST /aggregator/activate/<id>`           |
 | `aggregator-deactivate <id>`      | `POST /aggregator/deactivate/<id>`         |
 | `renew-signer`                    | `POST /aggregator/renew-signer`            |
 | `host-sync`                       | `POST /host/sync`                          |
-| `reload`                          | `config-sync`, then `fetcher-refresh`, then `aggregator-refresh`; stops at the first failure |
+| `reload`                          | `config-sync`, then `fetcher-update`, then `aggregator-update`; stops at the first failure |
+| `reload -full`                    | `config-sync`, then `fetcher-refresh`, then `aggregator-refresh`; stops at the first failure |
+
+`reload` compares the synced config with what is running and restarts only the difference: the fetcher and local aggregator of each changed pair, and the connection of each exchange (or the fetcher of each DEX) whose feeds changed. The new connection is opened first and the old one closed once the new one delivers every feed they share that had data in the last minute, or after 10 s (DEX: plus 1 s per feed). A pair's global aggregator (raft) restarts only if its `aggregateInterval` changed. Everything else, including the RPC connections and deactivated aggregators, stays as it is; if the fetcher or all aggregators are stopped, they are fully refreshed (started). `reload -full` restarts every pair and reconnects everything, e.g. after a change of environment.
 
 `<id>` is a config ID from `GET /api/v1/config` (process-local, positive integer). A timed-out call may still complete on the node.
 

@@ -109,6 +109,29 @@ func TestChainReadsRefresh(t *testing.T) {
 	assert.Empty(t, chainReadSeries(t))
 }
 
+func TestChainReadsRetain(t *testing.T) {
+	resetChainReads(t)
+	r := NewChainReads()
+	r.Activate()
+	r.Attempt("base")
+	r.Attempt("bsc")
+	oldBase := age("base")
+	age("bsc")
+
+	// not in use: must not touch the active reader's times
+	other := NewChainReads()
+	other.Retain(nil)
+	require.Len(t, chainReadSeries(t), 2)
+
+	r.Retain(map[string]bool{"base": true, "kaia": true})
+	assert.Equal(t, map[string]float64{"base": oldBase}, chainReadSeries(t))
+
+	// back in use: it starts afresh
+	before := unixSeconds(time.Now())
+	r.Attempt("bsc")
+	assert.GreaterOrEqual(t, chainReadSeries(t)["bsc"], before)
+}
+
 func TestChainReadsNil(t *testing.T) {
 	resetChainReads(t)
 	var r *ChainReads

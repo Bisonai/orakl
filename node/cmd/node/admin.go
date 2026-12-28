@@ -32,16 +32,21 @@ commands:
   config-sync                     POST /api/v1/config/sync
   fetcher-start                   POST /api/v1/fetcher/start
   fetcher-stop                    POST /api/v1/fetcher/stop
-  fetcher-refresh                 POST /api/v1/fetcher/refresh
+  fetcher-refresh                 POST /api/v1/fetcher/refresh (all pairs)
+  fetcher-update                  POST /api/v1/fetcher/update (changed pairs)
   aggregator-start                POST /api/v1/aggregator/start
   aggregator-stop                 POST /api/v1/aggregator/stop
-  aggregator-refresh              POST /api/v1/aggregator/refresh
+  aggregator-refresh              POST /api/v1/aggregator/refresh (all pairs)
+  aggregator-update               POST /api/v1/aggregator/update (changed pairs)
   aggregator-activate <id>        POST /api/v1/aggregator/activate/<id>
   aggregator-deactivate <id>      POST /api/v1/aggregator/deactivate/<id>
   renew-signer                    POST /api/v1/aggregator/renew-signer
   host-sync                       POST /api/v1/host/sync
-  reload                          config-sync, fetcher-refresh,
-                                  aggregator-refresh; stops at first failure
+  reload                          config-sync, fetcher-update,
+                                  aggregator-update: restarts only what the
+                                  config changed; stops at first failure
+  reload -full                    config-sync, fetcher-refresh,
+                                  aggregator-refresh: restarts every pair
   help                            print this usage
 `
 
@@ -57,9 +62,11 @@ var adminRoutes = map[string]string{
 	"fetcher-start":      "/api/v1/fetcher/start",
 	"fetcher-stop":       "/api/v1/fetcher/stop",
 	"fetcher-refresh":    "/api/v1/fetcher/refresh",
+	"fetcher-update":     "/api/v1/fetcher/update",
 	"aggregator-start":   "/api/v1/aggregator/start",
 	"aggregator-stop":    "/api/v1/aggregator/stop",
 	"aggregator-refresh": "/api/v1/aggregator/refresh",
+	"aggregator-update":  "/api/v1/aggregator/update",
 	"renew-signer":       "/api/v1/aggregator/renew-signer",
 	"host-sync":          "/api/v1/host/sync",
 }
@@ -70,7 +77,10 @@ var adminIDRoutes = map[string]string{
 	"aggregator-deactivate": "/api/v1/aggregator/deactivate/",
 }
 
-var adminReloadSteps = []string{"config-sync", "fetcher-refresh", "aggregator-refresh"}
+var (
+	adminReloadSteps     = []string{"config-sync", "fetcher-update", "aggregator-update"}
+	adminFullReloadSteps = []string{"config-sync", "fetcher-refresh", "aggregator-refresh"}
+)
 
 // errAdminUsage marks invalid invocations (exit code 2).
 var errAdminUsage = errors.New(adminUsage)
@@ -137,6 +147,7 @@ func (c *adminClient) run(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("admin", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	timeout := fs.Duration("timeout", c.timeout, "per-call timeout")
+	full := fs.Bool("full", false, "reload: restart every pair")
 	// flags are accepted before and after the command
 	var positional []string
 	for {
@@ -168,6 +179,9 @@ func (c *adminClient) run(ctx context.Context, args []string) error {
 		return errAdminUsage
 	}
 	cmd := args[0]
+	if *full && cmd != "reload" {
+		return errAdminUsage
+	}
 
 	if cmd == "help" {
 		if len(args) != 1 {
@@ -184,9 +198,13 @@ func (c *adminClient) run(ctx context.Context, args []string) error {
 		if c.tokenErr != nil {
 			return fmt.Errorf("reload: %w", c.tokenErr)
 		}
-		for i, step := range adminReloadSteps {
+		steps := adminReloadSteps
+		if *full {
+			steps = adminFullReloadSteps
+		}
+		for i, step := range steps {
 			if err := c.call(ctx, step, adminRoutes[step]); err != nil {
-				return fmt.Errorf("reload stopped, not run: %s: %w", strings.Join(adminReloadSteps[i+1:], ", "), err)
+				return fmt.Errorf("reload stopped, not run: %s: %w", strings.Join(steps[i+1:], ", "), err)
 			}
 		}
 		return nil

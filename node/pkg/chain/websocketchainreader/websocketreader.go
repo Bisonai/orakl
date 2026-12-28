@@ -111,6 +111,18 @@ func (c *ChainReader) ActivateMetrics() {
 	c.reads.Activate()
 }
 
+// RetainMetrics drops the last read of every chain that is not one of
+// chainIds, the chain IDs of the feeds still read with this reader.
+func (c *ChainReader) RetainMetrics(chainIds []string) {
+	chains := make(map[string]bool, len(chainIds))
+	for _, id := range chainIds {
+		if chain, ok := c.ChainIdToChainType[id]; ok {
+			chains[chain.String()] = true
+		}
+	}
+	c.reads.Retain(chains)
+}
+
 // Close closes all dialed clients. Unset optional chains (typed-nil) are skipped.
 func (c *ChainReader) Close() {
 	for _, cl := range []utils.ClientInterface{c.EthClient, c.KaiaClient, c.BscClient, c.PolygonClient, c.BaseClient, c.ArbitrumClient} {
@@ -245,7 +257,8 @@ func (c *ChainReader) ReadContractOnce(ctx context.Context, chain BlockchainType
 		c.reads.Attempt(chain.String())
 	}
 	result, err := utils.ReadContract(ctx, c.client(chain), functionString, contractAddressHex, args...)
-	if err == nil {
+	// nor may it bring back a chain that RetainMetrics dropped
+	if err == nil && !errors.Is(ctx.Err(), context.Canceled) {
 		c.reads.Success(chain.String())
 	}
 	return result, err

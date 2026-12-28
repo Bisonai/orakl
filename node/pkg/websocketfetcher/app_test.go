@@ -55,17 +55,20 @@ func TestInitResetsFetchersOnReinit(t *testing.T) {
 	a := New()
 
 	_ = a.Init(ctx, opts...) // dex init errors on unset URLs; cex fetchers already built
-	require.Len(t, a.fetchers, 2)
-	first := append([]common.FetcherInterface(nil), a.fetchers...)
+	require.Len(t, a.providers, 2)
+	var first []common.FetcherInterface
+	for _, p := range a.providers {
+		first = append(first, p.fetcher)
+	}
 
 	old := &stubClient{}
 	a.chainReader = &websocketchainreader.ChainReader{KaiaClient: old}
 
 	_ = a.Init(ctx, opts...)
-	require.Len(t, a.fetchers, 2)
-	for _, f := range a.fetchers {
+	require.Len(t, a.providers, 2)
+	for _, p := range a.providers {
 		for _, o := range first {
-			assert.NotSame(t, o, f, "stale fetcher kept after re-Init")
+			assert.NotSame(t, o, p.fetcher, "stale fetcher kept after re-Init")
 		}
 	}
 	assert.True(t, old.closed, "old chain reader not closed on re-Init")
@@ -100,7 +103,7 @@ func TestInitializeCexSkipsUnknownProvider(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"binance"}, created)
-	assert.Len(t, a.fetchers, 1)
+	assert.Len(t, a.providers, 1)
 	assert.Contains(t, logBuf.String(), `"provider":"coinex"`, "unknown provider not logged")
 }
 
@@ -119,7 +122,9 @@ func (f *blockingFetcher) Run(ctx context.Context) {
 // when called again (fetcher START while already running).
 func TestAppStartIdempotentAndStoppable(t *testing.T) {
 	fetcher := &blockingFetcher{exits: make(chan struct{}, 4)}
-	app := &App{storeInterval: 10 * time.Millisecond, fetchers: []common.FetcherInterface{fetcher}}
+	app := &App{storeInterval: 10 * time.Millisecond, providers: map[providerKey]*provider{
+		{name: "stub"}: {fetcher: fetcher},
+	}}
 
 	app.Start(context.Background())
 	require.NotNil(t, app.cancel)

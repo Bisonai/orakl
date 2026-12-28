@@ -1,0 +1,131 @@
+//nolint:all
+package fetcher
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	"bisonai.com/orakl/node/pkg/bus"
+	"bisonai.com/orakl/node/pkg/nodeconfig"
+	"bisonai.com/orakl/node/pkg/websocketfetcher"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func updateEntry(name string, freshness int, urls ...string) nodeconfig.Entry {
+	interval := int32(3600000)
+	e := nodeconfig.Entry{Name: name, FetchInterval: &interval, FeedDataFreshness: &freshness}
+	for i, url := range urls {
+		e.Feeds = append(e.Feeds, nodeconfig.FeedEntry{
+			Name:       fmt.Sprintf("%s-%d", name, i),
+			Definition: json.RawMessage(fmt.Sprintf(`{"url":%q}`, url)),
+		})
+	}
+	return e
+}
+
+// newUpdateApp runs an app on entries without exchange connections.
+func newUpdateApp(t *testing.T, ctx context.Context, entries ...nodeconfig.Entry) *App {
+	t.Helper()
+	app := New(bus.New(10))
+	app.Configs = nodeconfig.New()
+	require.NoError(t, app.Configs.Set(entries))
+	orig := buildFetcherState
+	buildFetcherState = func(a *App, _ context.Context) (*fetcherState, error) {
+		state := &fetcherState{fetchers: map[int32]*Fetcher{}, localAggregators: map[int32]*LocalAggregator{}, websocketFetcher: websocketfetcher.New()}
+		for _, c := range a.Configs.ConfigsWithFeeds() {
+			if len(c.HTTPFeeds) > 0 {
+				state.fetchers[c.ID] = NewFetcher(c.Config, c.HTTPFeeds, a.LatestFeedDataMap)
+			}
+			state.localAggregators[c.ID] = NewLocalAggregator(c.Config, c.Feeds, a.Bus, a.LatestFeedDataMap, a.LocalAggregateValueMap)
+		}
+		return state, nil
+	}
+	t.Cleanup(func() { buildFetcherState = orig })
+	require.NoError(t, app.initialize(ctx))
+	require.NoError(t, app.startAll(ctx))
+	t.Cleanup(func() { _ = app.stopAll(ctx) })
+	return app
+}
+
+func TestUpdateRestartsOnlyChangedPairs(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a, b, c, d := updateEntry("A", 1000, "a0"), updateEntry("B", 1000, "b0"), updateEntry("C", 1000, "c0"), updateEntry("D", 1000, "d0")
+	app := newUpdateApp(t, ctx, a, b, c, d)
+	ids := map[string]int32{}
+	for _, config := range app.Configs.Configs() {
+		ids[config.Name] = config.ID
+	}
+	fetchers, aggregators := app.Fetchers, app.LocalAggregators
+
+	// same content again: optional settings are compared by value
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{updateEntry("A", 1000, "a0"), b, c, d}))
+	summary, err := app.update(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "no changes, 4 pairs kept", summary)
+	assert.Equal(t, fetchers, app.Fetchers)
+
+	// B gets a source, C a setting, D is removed, E is new
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{a, updateEntry("B", 1000, "b0", "b1"), updateEntry("C", 2000, "c0"), updateEntry("E", 1000, "e0")}))
+	summary, err = app.update(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "added: E; changed: B, C; removed: D; kept: 1 of 4 pairs", summary)
+
+	assert.Same(t, fetchers[ids["A"]], app.Fetchers[ids["A"]])
+	assert.Same(t, aggregators[ids["A"]], app.LocalAggregators[ids["A"]])
+	assert.True(t, app.Fetchers[ids["A"]].isRunning)
+
+	assert.NotSame(t, fetchers[ids["B"]], app.Fetchers[ids["B"]])
+	assert.False(t, fetchers[ids["B"]].isRunning)
+	assert.False(t, aggregators[ids["B"]].isRunning)
+	assert.Len(t, app.LocalAggregators[ids["B"]].Feeds, 2)
+
+	assert.Same(t, fetchers[ids["C"]], app.Fetchers[ids["C"]], "the setting does not concern the fetcher")
+	assert.Equal(t, 2000, *app.LocalAggregators[ids["C"]].FeedDataFreshness)
+
+	assert.False(t, fetchers[ids["D"]].isRunning)
+	assert.False(t, aggregators[ids["D"]].isRunning)
+	assert.Len(t, app.Fetchers, 4)
+	assert.Len(t, app.LocalAggregators, 4)
+	for id := range app.LocalAggregators {
+		assert.True(t, app.Fetchers[id].isRunning)
+		assert.True(t, app.LocalAggregators[id].isRunning)
+	}
+	assert.Len(t, fetchers, 4, "a loaded map must not be modified, metrics read it")
+	assert.Contains(t, fetchers, ids["D"])
+
+	// losing the last HTTP source leaves no fetcher
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{updateEntry("A", 1000)}))
+	_, err = app.update(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, app.Fetchers)
+	assert.Len(t, app.LocalAggregators, 1)
+}
+
+func TestUpdateOfStoppedAppStartsIt(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app := newUpdateApp(t, ctx, updateEntry("A", 1000, "a0"))
+	require.NoError(t, app.stopAll(ctx))
+	summary, err := app.update(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "was stopped: full refresh", summary)
+	for id := range app.LocalAggregators {
+		assert.True(t, app.LocalAggregators[id].isRunning)
+	}
+	assert.True(t, app.WebsocketFetcher.Running())
+}
+
+func TestUpdateByAdminMessage(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app := newUpdateApp(t, ctx, updateEntry("A", 1000, "a0"))
+	msg := bus.Message{From: bus.ADMIN, To: bus.FETCHER, Content: bus.MessageContent{Command: bus.UPDATE_FETCHER_APP}, Response: make(chan bus.MessageResponse, 1)}
+	app.handleMessage(ctx, msg)
+	resp := <-msg.Response
+	assert.True(t, resp.Success)
+	assert.Equal(t, "no changes, 1 pairs kept", resp.Args["summary"])
+}

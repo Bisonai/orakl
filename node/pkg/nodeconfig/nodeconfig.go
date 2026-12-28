@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"sort"
 	"sync"
 
@@ -50,6 +51,11 @@ type Config struct {
 	// Category is the asset class of the pair (CategoryCrypto, CategoryFX,
 	// CategoryEquity); empty when the bundle doesn't set it.
 	Category string `json:"category"`
+}
+
+// Equal compares all settings, optional ones by value.
+func (c Config) Equal(other Config) bool {
+	return reflect.DeepEqual(c, other)
 }
 
 // PriceSourceMid is the Config.PriceSource value for order book mid prices.
