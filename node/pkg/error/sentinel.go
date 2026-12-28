@@ -86,6 +86,7 @@ var (
 	ErrAggregatorGlobalAggregateInsertion = &CustomError{Service: Aggregator, Code: DatabaseError, Message: "Failed to insert global aggregator"}
 	ErrAggregatorNotFound                 = &CustomError{Service: Aggregator, Code: InternalError, Message: "Aggregator not found"}
 	ErrAggregatorCancelNotFound           = &CustomError{Service: Aggregator, Code: InternalError, Message: "Aggregator cancel function not found"}
+	ErrAggregatorLifecycleInProgress      = &CustomError{Service: Aggregator, Code: InternalError, Message: "aggregator command already in progress"}
 	ErrAggregatorShuttingDown             = &CustomError{Service: Aggregator, Code: InternalError, Message: "Aggregator app is shutting down"}
 	ErrAggregatorEmptyProof               = &CustomError{Service: Aggregator, Code: InternalError, Message: "Empty proof"}
 
@@ -150,6 +151,7 @@ var (
 	ErrLocalAggregatorZeroVolume              = &CustomError{Service: Fetcher, Code: InvalidInputError, Message: "Zero volume"}
 	ErrFeedDataBulkWriterCancelNotFound       = &CustomError{Service: Fetcher, Code: InternalError, Message: "FeedDataBulkWriter cancel function not found"}
 	ErrLocalAggregateBulkWriterCancelNotFound = &CustomError{Service: Fetcher, Code: InternalError, Message: "LocalAggregateBulkWriter cancel function not found"}
+	ErrFetcherUpdateSuperseded                = &CustomError{Service: Fetcher, Code: InternalError, Message: "fetcher update ended by another command, pairs without data for their new sources were not switched"}
 	ErrFetcherLifecycleInProgress             = &CustomError{Service: Fetcher, Code: InternalError, Message: "fetcher start/stop/refresh already in progress"}
 	ErrFetcherNoMatchingChainID               = &CustomError{Service: Fetcher, Code: InvalidInputError, Message: "No matching chain ID"}
 	ErrFetcherFailedToGetDexResultSlice       = &CustomError{Service: Fetcher, Code: InternalError, Message: "Failed to get dex result slice"}

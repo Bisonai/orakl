@@ -78,6 +78,8 @@ func TestAdminCommandsRoutes(t *testing.T) {
 		"fetcher-start":      "/api/v1/fetcher/start",
 		"fetcher-stop":       "/api/v1/fetcher/stop",
 		"fetcher-refresh":    "/api/v1/fetcher/refresh",
+		"fetcher-update":     "/api/v1/fetcher/update",
+		"aggregator-update":  "/api/v1/aggregator/update",
 		"aggregator-start":   "/api/v1/aggregator/start",
 		"aggregator-stop":    "/api/v1/aggregator/stop",
 		"aggregator-refresh": "/api/v1/aggregator/refresh",
@@ -109,7 +111,7 @@ func TestAdminActivateDeactivate(t *testing.T) {
 func TestAdminUsage(t *testing.T) {
 	f := startFakeAdmin(t, testAdminToken)
 	for _, args := range [][]string{
-		{}, {"bogus"}, {"reload", "x"}, {"config-sync", "x"},
+		{}, {"bogus"}, {"reload", "x"}, {"config-sync", "x"}, {"config-sync", "-full"}, {"-full"},
 		{"aggregator-activate"}, {"aggregator-activate", "1", "2"},
 		{"aggregator-activate", "abc"}, {"aggregator-activate", "0"}, {"aggregator-activate", "-1"},
 		{"aggregator-deactivate", "../config/sync"}, {"aggregator-deactivate", "2147483648"},
@@ -217,21 +219,28 @@ func TestAdminReload(t *testing.T) {
 		f := startFakeAdmin(t, testAdminToken)
 		var out bytes.Buffer
 		require.NoError(t, runAdmin(context.Background(), []string{"reload"}, &out))
-		assert.Equal(t, []string{"/api/v1/config/sync", "/api/v1/fetcher/refresh", "/api/v1/aggregator/refresh"}, f.paths())
+		assert.Equal(t, []string{"/api/v1/config/sync", "/api/v1/fetcher/update", "/api/v1/aggregator/update"}, f.paths())
 		for _, r := range f.requests() {
 			assert.Equal(t, "Bearer "+testAdminToken, r.auth)
 		}
 		assert.NotContains(t, out.String(), testAdminToken)
 	})
+	t.Run("full", func(t *testing.T) {
+		for _, args := range [][]string{{"reload", "--full"}, {"-full", "reload"}} {
+			f := startFakeAdmin(t, testAdminToken)
+			require.NoError(t, runAdmin(context.Background(), args, &bytes.Buffer{}))
+			assert.Equal(t, []string{"/api/v1/config/sync", "/api/v1/fetcher/refresh", "/api/v1/aggregator/refresh"}, f.paths())
+		}
+	})
 	t.Run("stops at first failure", func(t *testing.T) {
-		f := startFakeAdmin(t, testAdminToken, "/api/v1/fetcher/refresh")
+		f := startFakeAdmin(t, testAdminToken, "/api/v1/fetcher/update")
 		var out bytes.Buffer
 		err := runAdmin(context.Background(), []string{"reload"}, &out)
 		require.Error(t, err)
 		assert.Equal(t, 1, adminExitCode(err))
-		assert.Contains(t, err.Error(), "fetcher-refresh")
-		assert.Contains(t, err.Error(), "not run: aggregator-refresh")
-		assert.Equal(t, []string{"/api/v1/config/sync", "/api/v1/fetcher/refresh"}, f.paths())
+		assert.Contains(t, err.Error(), "fetcher-update")
+		assert.Contains(t, err.Error(), "not run: aggregator-update")
+		assert.Equal(t, []string{"/api/v1/config/sync", "/api/v1/fetcher/update"}, f.paths())
 		assert.NotContains(t, out.String()+err.Error(), testAdminToken)
 	})
 }

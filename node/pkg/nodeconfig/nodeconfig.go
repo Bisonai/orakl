@@ -2,17 +2,20 @@
 // the orakl-config bundle (sync at boot and on POST /api/v1/config/sync).
 //
 // IDs are process-local: a config gets an ID the first time its name is seen
-// (a feed: its config + feed name) and keeps it for the process lifetime, so
-// fetcher and aggregator maps keyed by ID stay consistent across syncs and
-// refreshes. Topics, rounds and published data are keyed by name, never ID.
+// and keeps it for the process lifetime, so fetcher and aggregator maps keyed by
+// ID stay consistent across syncs and refreshes. A feed's ID stands for its config,
+// name and definition: a redefined feed gets another one, so that values of the old definition (maybe another unit) are never taken
+// for values of the new one. Topics, rounds and published data are keyed by name, never ID.
 package nodeconfig
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"sort"
 	"sync"
 
@@ -52,6 +55,11 @@ type Config struct {
 	Category string `json:"category"`
 }
 
+// Equal compares all settings, optional ones by value.
+func (c Config) Equal(other Config) bool {
+	return reflect.DeepEqual(c, other)
+}
+
 // PriceSourceMid is the Config.PriceSource value for order book mid prices.
 const PriceSourceMid = "mid"
 
@@ -84,8 +92,25 @@ type FeedEntry struct {
 }
 
 type feedKey struct {
-	config string
-	feed   string
+	config     string
+	feed       string
+	definition string // canonical
+}
+
+// canonicalDefinition drops formatting and key order, so that only a real change
+// of a definition counts as one.
+func canonicalDefinition(definition json.RawMessage) string {
+	decoder := json.NewDecoder(bytes.NewReader(definition))
+	decoder.UseNumber()
+	var v any
+	if err := decoder.Decode(&v); err != nil {
+		return string(definition)
+	}
+	canonical, err := json.Marshal(v)
+	if err != nil {
+		return string(definition)
+	}
+	return string(canonical)
 }
 
 // storedFeed caches the definition's "type", parsed once in Set.
@@ -207,7 +232,7 @@ func (s *Store) Set(entries []Entry) error {
 			Category:             e.Category,
 		})
 		for _, f := range e.Feeds {
-			key := feedKey{config: e.Name, feed: f.Name}
+			key := feedKey{config: e.Name, feed: f.Name, definition: canonicalDefinition(f.Definition)}
 			feedID, ok := s.feedIDs[key]
 			if !ok {
 				s.nextFeedID++

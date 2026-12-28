@@ -78,6 +78,13 @@ type App struct {
 
 	// running aggregator Run goroutines (WaitStopped)
 	runs runTracker
+
+	// lifecycleMu rejects overlapping admin commands that start, stop or
+	// replace aggregators: they iterate over and modify Aggregators.
+	lifecycleMu sync.Mutex
+	// deactivated pairs whose aggregator update removed to rebuild it (under
+	// lifecycleMu)
+	deactivated map[int32]bool
 }
 
 type Config = nodeconfig.Config

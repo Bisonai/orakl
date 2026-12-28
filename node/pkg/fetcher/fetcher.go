@@ -39,10 +39,19 @@ func (f *Fetcher) Run(ctx context.Context, proxies []Proxy) {
 
 	fetcherFrequency := time.Duration(f.FetchInterval) * time.Millisecond
 	ticker := time.NewTicker(fetcherFrequency)
+	job := func() {
+		err := f.fetcherJob(fetcherCtx, proxies)
+		if err != nil && !errors.Is(err, errorSentinel.ErrFetcherNoDataFetched) {
+			log.Error().Str("Player", "Fetcher").Err(err).Msg("error in fetchAndInsert")
+		}
+	}
 	// The loop must watch only its own fetcherCtx (captured here), so a quick
 	// STOP->START can't keep an old loop alive.
 	go func() {
 		defer ticker.Stop()
+		if f.fetchAtStart {
+			job()
+		}
 		for {
 			select {
 			case <-fetcherCtx.Done():
@@ -53,10 +62,7 @@ func (f *Fetcher) Run(ctx context.Context, proxies []Proxy) {
 				if fetcherCtx.Err() != nil {
 					return
 				}
-				err := f.fetcherJob(fetcherCtx, proxies)
-				if err != nil && !errors.Is(err, errorSentinel.ErrFetcherNoDataFetched) {
-					log.Error().Str("Player", "Fetcher").Err(err).Msg("error in fetchAndInsert")
-				}
+				job()
 			}
 		}
 	}()

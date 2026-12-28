@@ -273,7 +273,7 @@ Browser requests are blocked regardless of `ADMIN_TOKEN` (#2725): there is no CO
 
 ## Node state (SQLite)
 
-The node does not use PostgreSQL (#2695). Its only state, the signer keyring (incl. rotation) and the latest round per config, lives in a SQLite file. Configs and feeds are held in memory, loaded from orakl-config at boot and on `POST /api/v1/config/sync` (applied by `/fetcher/refresh` and `/aggregator/refresh`). Config IDs (`GET /api/v1/config`, used by `/aggregator/activate/:id`) are process-local.
+The node does not use PostgreSQL (#2695). Its only state, the signer keyring (incl. rotation) and the latest round per config, lives in a SQLite file. Configs and feeds are held in memory, loaded from orakl-config at boot and on `POST /api/v1/config/sync` (applied by `/fetcher/update` and `/aggregator/update`, which restart only what changed, or by `/fetcher/refresh` and `/aggregator/refresh`, which restart every pair). Config IDs (`GET /api/v1/config`, used by `/aggregator/activate/:id`) are process-local.
 
 | Env                | Description |
 | ------------------ | ----------- |
@@ -294,7 +294,7 @@ nodebin state list            # address<TAB>state<TAB>tx_hash<TAB>updated_at, th
 
 ## Admin CLI
 
-`nodebin admin <command>` calls the admin API of the node running in the same pod (`http://127.0.0.1:$APP_PORT`, `APP_PORT` defaults to `8088`). If `ADMIN_TOKEN` is set (env), it sends `Authorization: Bearer <ADMIN_TOKEN>`; otherwise no header. If the secrets env file `$ADMIN_SECRETS_ENV_FILE` (default `/secrets/env`; `export NAME='value'` lines an init container writes and the node's start command sources, which a `kubectl exec` process does not inherit) exists, its `ADMIN_TOKEN`, `ADMIN_AUTH_REQUIRED` and `APP_PORT` override the env first, as for the node process; an unreadable or unparsable file is an error. With `ADMIN_AUTH_REQUIRED=true` and no token, commands fail (exit `1`) without sending a request. The token never leaves the pod and is never printed. Each call prints the HTTP status and response body, has a per-call timeout (`-timeout`, default `2m`, e.g. `nodebin admin -timeout 5m reload`), and exits non-zero on a non-2xx response or connection error. `nodebin admin help` prints the usage; invalid usage prints it and exits `2`.
+`nodebin admin <command>` calls the admin API of the node running in the same pod (`http://127.0.0.1:$APP_PORT`, `APP_PORT` defaults to `8088`). If `ADMIN_TOKEN` is set (env), it sends `Authorization: Bearer <ADMIN_TOKEN>`; otherwise no header. If the secrets env file `$ADMIN_SECRETS_ENV_FILE` (default `/secrets/env`; `export NAME='value'` lines an init container writes and the node's start command sources, which a `kubectl exec` process does not inherit) exists, its `ADMIN_TOKEN`, `ADMIN_AUTH_REQUIRED` and `APP_PORT` override the env first, as for the node process; an unreadable or unparsable file is an error. With `ADMIN_AUTH_REQUIRED=true` and no token, commands fail (exit `1`) without sending a request. The token never leaves the pod and is never printed. Each call prints the HTTP status and response body, has a per-call timeout (`-timeout`, default `5m`, e.g. `nodebin admin -timeout 10m reload`), and exits non-zero on a non-2xx response or connection error. `nodebin admin help` prints the usage; invalid usage prints it and exits `2`.
 
 ```sh
 kubectl exec <node-pod> -- nodebin admin reload
@@ -303,13 +303,16 @@ kubectl exec <node-pod> -- nodebin admin reload
 | Command                           | Request (`/api/v1`)                        |
 | --------------------------------- | ------------------------------------------ |
 | `config-sync`                     | `POST /config/sync`                        |
-| `fetcher-start`, `-stop`, `-refresh` | `POST /fetcher/{start,stop,refresh}`    |
-| `aggregator-start`, `-stop`, `-refresh` | `POST /aggregator/{start,stop,refresh}` |
+| `fetcher-start`, `-stop`, `-refresh`, `-update` | `POST /fetcher/{start,stop,refresh,update}` |
+| `aggregator-start`, `-stop`, `-refresh`, `-update` | `POST /aggregator/{start,stop,refresh,update}` |
 | `aggregator-activate <id>`        | `POST /aggregator/activate/<id>`           |
 | `aggregator-deactivate <id>`      | `POST /aggregator/deactivate/<id>`         |
 | `renew-signer`                    | `POST /aggregator/renew-signer`            |
 | `host-sync`                       | `POST /host/sync`                          |
-| `reload`                          | `config-sync`, then `fetcher-refresh`, then `aggregator-refresh`; stops at the first failure |
+| `reload`                          | `config-sync`, then `fetcher-update`, then `aggregator-update`; stops at the first failure |
+| `reload -full`                    | `config-sync`, then `fetcher-refresh`, then `aggregator-refresh`; stops at the first failure |
+
+`reload` compares the synced config with what is running and restarts only the difference: the fetcher and local aggregator of each changed pair, and the connection of each exchange (or the fetcher of each DEX) whose feeds changed. A pair with a new source switches to it as soon as that source has data; what the pair read before runs until then. A changed exchange gets a new connection next to the old one, which is closed in the background once the new one delivers every feed they share that had a trade or order book update in the last minute, as completely as the old one did (volume, book), or after 30 s plus 1 s per feed (at most 4 min); if the new one delivers nothing, the old one stays. The command returns when all pairs switched: seconds, or a few minutes for a new source on an exchange that takes long to subscribe. Another fetcher command (e.g. a newer `reload`) ends that wait: pairs that did not switch yet stay on their old sources, and the first command fails. A pair's global aggregator (raft) restarts only if its `aggregateInterval` changed. Everything else, including the RPC connections and deactivated aggregators, stays as it is; if the fetcher or all aggregators are stopped, they are fully refreshed (started). `reload -full` restarts every pair and reconnects everything, e.g. after a change of environment.
 
 `<id>` is a config ID from `GET /api/v1/config` (process-local, positive integer). A timed-out call may still complete on the node.
 

@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bisonai.com/orakl/node/pkg/chain/websocketchainreader"
 	"bisonai.com/orakl/node/pkg/common/types"
 	"bisonai.com/orakl/node/pkg/nodeconfig"
 	"bisonai.com/orakl/node/pkg/secrets"
-	"bisonai.com/orakl/node/pkg/utils/proxyenv"
-	"bisonai.com/orakl/node/pkg/utils/proxypool"
 	"bisonai.com/orakl/node/pkg/websocketfetcher/common"
 	"bisonai.com/orakl/node/pkg/websocketfetcher/providers/aerodrome"
 	"bisonai.com/orakl/node/pkg/websocketfetcher/providers/binance"
@@ -54,8 +53,10 @@ const (
 type AppConfig struct {
 	// SetFromConfig loads CEX (wss) feeds from ConfigStore; DEX feeds always
 	// come from ConfigStore.
-	SetFromConfig     bool
-	ConfigStore       *nodeconfig.Store
+	SetFromConfig bool
+	ConfigStore   *nodeconfig.Store
+	// feedsByType, if set, is used instead of ConfigStore (WithConfigs)
+	feedsByType       map[string][]common.Feed
 	Feeds             []common.Feed
 	CexFactories      map[string]func(context.Context, ...common.FetcherOption) (common.FetcherInterface, error)
 	DexFactories      map[string]func(...common.DexFetcherOption) common.FetcherInterface
@@ -75,6 +76,14 @@ func WithSetFromConfig(fromConfig bool) AppOption {
 func WithConfigStore(store *nodeconfig.Store) AppOption {
 	return func(c *AppConfig) {
 		c.ConfigStore = store
+	}
+}
+
+// WithConfigs takes the feeds from configs instead of the config store, which a
+// config sync may change meanwhile.
+func WithConfigs(configs []nodeconfig.ConfigFeeds) AppOption {
+	return func(c *AppConfig) {
+		c.feedsByType = feedsByType(configs)
 	}
 }
 
@@ -109,12 +118,21 @@ func WithLatestFeedDataMap(latestFeedDataMap *types.LatestFeedDataMap) AppOption
 }
 
 type App struct {
-	fetchers          []common.FetcherInterface
+	// usedChains are the chain IDs of the DEX feeds in use since the last update
+	usedChains atomic.Pointer[[]string]
+
+	providers         map[providerKey]*provider
+	handovers         []handover // begun by BeginUpdate, for FinishUpdate
+	unfinished        bool       // stopped with handovers left, see Unfinished
+	config            AppConfig  // of the last Init or update
 	buffer            chan *common.FeedData
 	storeInterval     time.Duration
 	chainReader       *websocketchainreader.ChainReader
 	latestFeedDataMap *types.LatestFeedDataMap
-	cancel            context.CancelFunc
+	// runCtx is the context of the current run (Start to Stop); providers
+	// started later by BeginUpdate run on it too.
+	runCtx context.Context
+	cancel context.CancelFunc
 }
 
 func New() *App {
@@ -182,6 +200,7 @@ func (a *App) Init(ctx context.Context, opts ...AppOption) error {
 	}
 
 	a.latestFeedDataMap = appConfig.LatestFeedDataMap
+	a.config = *appConfig
 
 	if err := a.initializeCex(ctx, *appConfig); err != nil {
 		return err
@@ -195,7 +214,7 @@ func (a *App) Init(ctx context.Context, opts ...AppOption) error {
 }
 
 func (a *App) reset() {
-	a.fetchers = nil
+	a.providers = nil
 	if a.chainReader != nil {
 		a.chainReader.Close()
 		a.chainReader = nil
@@ -203,50 +222,21 @@ func (a *App) reset() {
 }
 
 func (a *App) initializeCex(ctx context.Context, appConfig AppConfig) error {
-	var feeds []common.Feed
-	if appConfig.SetFromConfig {
-		feeds = appConfig.ConfigStore.FeedsOfType(common.WssFeedType)
-	}
-
-	if len(appConfig.Feeds) > 0 {
-		feeds = appConfig.Feeds
-	}
-	feedMap := common.GetWssFeedMap(feeds)
-
 	a.buffer = make(chan *common.FeedData, appConfig.BufferSize)
 	a.storeInterval = appConfig.StoreInterval
 
-	// proxyenv: PROXIES; none = connect directly. Each provider sticks to one
-	// proxy and fails over to the next on dial errors (proxypool).
-	wsProxies, err := proxyenv.Websocket()
-	if err != nil {
-		return err
-	}
-
-	// Feeds for providers without a factory (e.g. removed exchanges still
-	// listed in config) are skipped, not fatal.
-	for name := range feedMap {
-		if _, ok := appConfig.CexFactories[name]; !ok {
-			log.Warn().Str("provider", name).Msg("no websocket fetcher for provider, skipping its feeds")
-		}
-	}
-
-	for name, factory := range appConfig.CexFactories {
-		if _, ok := feedMap[name]; !ok {
+	feeds := appConfig.cexFeeds()
+	for name := range appConfig.CexFactories {
+		if _, ok := feeds[name]; !ok {
 			log.Warn().Msgf("no feeds for %s", name)
-			continue
 		}
-		fetcher, err := factory(
-			ctx,
-			common.WithFeedDataBuffer(a.buffer),
-			common.WithFeedMaps(feedMap[name]),
-			common.WithProxyPool(proxypool.Get("ws/"+name, wsProxies)),
-		)
+	}
+	for name, providerFeeds := range feeds {
+		p, err := a.newCexProvider(ctx, appConfig, name, providerFeeds, a.buffer)
 		if err != nil {
-			log.Error().Err(err).Msgf("error in creating %s fetcher", name)
 			return err
 		}
-		a.fetchers = append(a.fetchers, fetcher)
+		a.setProvider(p)
 	}
 	return nil
 }
@@ -282,15 +272,8 @@ func (a *App) initializeDex(ctx context.Context, appConfig AppConfig) error {
 	}
 	a.chainReader = chainReader
 
-	for name, factory := range appConfig.DexFactories {
-		feeds := appConfig.ConfigStore.FeedsOfType(common.DexFeedType(name))
-		fetcher := factory(
-			common.WithFeeds(feeds),
-			common.WithDexFeedDataBuffer(a.buffer),
-			common.WithWebsocketChainReader(a.chainReader),
-		)
-
-		a.fetchers = append(a.fetchers, fetcher)
+	for name, feeds := range appConfig.dexFeeds() {
+		a.setProvider(a.newDexProvider(appConfig, name, feeds, a.buffer))
 	}
 
 	return nil
@@ -304,6 +287,7 @@ func (a *App) Start(ctx context.Context) {
 		return
 	}
 	ctxWithCancel, cancel := context.WithCancel(ctx)
+	a.runCtx = ctxWithCancel
 	a.cancel = cancel
 
 	// only now, not in Init: a built App may be discarded (failed refresh)
@@ -311,8 +295,11 @@ func (a *App) Start(ctx context.Context) {
 		a.chainReader.ActivateMetrics()
 	}
 
-	for _, fetcher := range a.fetchers {
-		go fetcher.Run(ctxWithCancel)
+	for _, p := range a.providers {
+		if p.tap != nil {
+			p.tap = p.tap.forwardOnly()
+		}
+		p.start(ctxWithCancel)
 	}
 
 	ticker := time.NewTicker(a.storeInterval)
@@ -333,7 +320,22 @@ func (a *App) Stop() {
 	if a.cancel != nil {
 		a.cancel()
 		a.cancel = nil
+		a.runCtx = nil
+		a.unfinished = a.unfinished || len(a.handovers) > 0
+		a.handovers = nil // all stopped
 	}
+}
+
+// Unfinished reports whether the App was stopped between BeginUpdate and
+// FinishUpdate. Starting it again would not start the previous connections, which
+// may still be read: rebuild it instead.
+func (a *App) Unfinished() bool {
+	return a.unfinished
+}
+
+// Running reports whether the App is started.
+func (a *App) Running() bool {
+	return a.cancel != nil
 }
 
 // Close stops the App and releases its chain reader; for discarding an App

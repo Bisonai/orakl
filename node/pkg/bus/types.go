@@ -16,6 +16,7 @@ const (
 	START_FETCHER_APP   = "start_fetcher_app"
 	STOP_FETCHER_APP    = "stop_fetcher_app"
 	REFRESH_FETCHER_APP = "refresh_fetcher_app"
+	UPDATE_FETCHER_APP  = "update_fetcher_app" // restarts only what the config changed
 
 	ACTIVATE_FETCHER   = "activate_fetcher"
 	DEACTIVATE_FETCHER = "deactivate_fetcher"
@@ -23,6 +24,7 @@ const (
 	START_AGGREGATOR_APP   = "start_aggregator_app"
 	STOP_AGGREGATOR_APP    = "stop_aggregator_app"
 	REFRESH_AGGREGATOR_APP = "refresh_aggregator_app"
+	UPDATE_AGGREGATOR_APP  = "update_aggregator_app" // restarts only what the config changed
 
 	ACTIVATE_AGGREGATOR   = "activate_aggregator"
 	DEACTIVATE_AGGREGATOR = "deactivate_aggregator"

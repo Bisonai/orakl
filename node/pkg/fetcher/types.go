@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/big"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bisonai.com/orakl/node/pkg/bus"
@@ -67,10 +68,21 @@ func NewLocalAggregateValueMap() *LocalAggregateValueMap {
 	}
 }
 
-func (m *LocalAggregateValueMap) Set(name string, value float64) {
+// Set stores value unless ctx, that of the aggregator it is from, is done: after
+// a stop and a Delete, no late value of the stopped aggregator appears.
+func (m *LocalAggregateValueMap) Set(ctx context.Context, name string, value float64) {
 	m.Mu.Lock()
 	defer m.Mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	m.Data[name] = LocalAggregateValueEntry{Value: value, Timestamp: time.Now()}
+}
+
+func (m *LocalAggregateValueMap) Delete(name string) {
+	m.Mu.Lock()
+	defer m.Mu.Unlock()
+	delete(m.Data, name)
 }
 
 func (m *LocalAggregateValueMap) Get(name string) (LocalAggregateValueEntry, bool) {
@@ -88,6 +100,8 @@ type Fetcher struct {
 	isRunning         bool
 	latestFeedDataMap *LatestFeedDataMap
 	circuitBreakers   *circuitBreakerMap
+	// fetchAtStart: Run fetches at once, not only after one interval
+	fetchAtStart bool
 }
 
 type LocalAggregator struct {
@@ -119,6 +133,12 @@ type App struct {
 	// lifecycleMu rejects overlapping start/stop/refresh commands, which race
 	// on Fetchers/LocalAggregators and can orphan running workers.
 	lifecycleMu sync.Mutex
+
+	// interrupt ends the wait of a running update (nil: none waits)
+	interruptMu sync.Mutex
+	interrupt   context.CancelFunc
+	// waiting: a command interrupted an update and is next; others are rejected
+	waiting atomic.Bool
 }
 
 type Definition struct {

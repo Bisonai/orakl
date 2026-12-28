@@ -82,8 +82,8 @@ func (a *App) handleMessage(ctx context.Context, msg bus.Message) {
 	}
 
 	switch msg.Content.Command {
-	case bus.STOP_FETCHER_APP, bus.START_FETCHER_APP, bus.REFRESH_FETCHER_APP:
-		if !a.lifecycleMu.TryLock() {
+	case bus.STOP_FETCHER_APP, bus.START_FETCHER_APP, bus.REFRESH_FETCHER_APP, bus.UPDATE_FETCHER_APP:
+		if !a.lockLifecycle() {
 			bus.HandleMessageError(errorSentinel.ErrFetcherLifecycleInProgress, msg, "rejected fetcher command: "+msg.Content.Command)
 			return
 		}
@@ -114,7 +114,11 @@ func (a *App) handleMessage(ctx context.Context, msg bus.Message) {
 		msg.Response <- bus.MessageResponse{Success: true}
 	case bus.START_FETCHER_APP:
 		log.Debug().Str("Player", "Fetcher").Msg("starting all fetchers")
-		err := a.startAll(ctx)
+		start := a.startAll
+		if a.WebsocketFetcher.Unfinished() {
+			start = a.refresh
+		}
+		err := start(ctx)
 		if err != nil {
 			log.Error().Err(err).Str("Player", "Fetcher").Msg("failed to start all fetchers")
 			bus.HandleMessageError(err, msg, "failed to start all fetchers")
@@ -122,33 +126,39 @@ func (a *App) handleMessage(ctx context.Context, msg bus.Message) {
 		}
 		msg.Response <- bus.MessageResponse{Success: true}
 	case bus.REFRESH_FETCHER_APP:
-		// build the new set before stopping the running one, so a failed build
-		// (e.g. bad proxy env, websocket init error) leaves the previous set
-		// assigned and running
-		state, err := buildFetcherState(a, ctx)
-		if err != nil {
-			log.Error().Err(err).Str("Player", "Fetcher").Msg("failed to initialize fetchers")
-			bus.HandleMessageError(err, msg, "failed to initialize fetchers")
+		if err := a.refresh(ctx); err != nil {
+			log.Error().Err(err).Str("Player", "Fetcher").Msg("failed to refresh fetchers")
+			bus.HandleMessageError(err, msg, "failed to refresh fetchers")
 			return
 		}
-		err = a.stopAll(ctx)
-		if err != nil {
-			state.websocketFetcher.Close()
-			log.Error().Err(err).Str("Player", "Fetcher").Msg("failed to stop all fetchers")
-			bus.HandleMessageError(err, msg, "failed to stop all fetchers")
-			return
-		}
-		a.applyState(state)
-		err = a.startAll(ctx)
-		if err != nil {
-			log.Error().Err(err).Str("Player", "Fetcher").Msg("failed to start all fetchers")
-			bus.HandleMessageError(err, msg, "failed to start all fetchers")
-			return
-		}
-
-		log.Debug().Str("Player", "Fetcher").Msg("refreshing fetcher")
 		msg.Response <- bus.MessageResponse{Success: true}
+	case bus.UPDATE_FETCHER_APP:
+		summary, err := a.update(ctx)
+		if err != nil {
+			log.Error().Err(err).Str("Player", "Fetcher").Msg("failed to update fetchers")
+			bus.HandleMessageError(err, msg, "failed to update fetchers")
+			return
+		}
+		log.Info().Str("Player", "Fetcher").Str("changes", summary).Msg("fetcher updated")
+		msg.Response <- bus.MessageResponse{Success: true, Args: map[string]any{"summary": summary}}
 	}
+}
+
+// refresh rebuilds and restarts everything.
+func (a *App) refresh(ctx context.Context) error {
+	// build the new set before stopping the running one, so a failed build
+	// (e.g. bad proxy env, websocket init error) leaves the previous set
+	// assigned and running
+	state, err := buildFetcherState(a, ctx)
+	if err != nil {
+		return err
+	}
+	if err = a.stopAll(ctx); err != nil {
+		state.websocketFetcher.Close()
+		return err
+	}
+	a.applyState(state)
+	return a.startAll(ctx)
 }
 
 func (a *App) startAll(ctx context.Context) error {
@@ -305,27 +315,34 @@ func (a *App) applyState(state *fetcherState) {
 		a.WebsocketFetcher.Close()
 	}
 
+	a.dropUnreadData()
 	a.Fetchers = state.fetchers
 	a.LocalAggregators = state.localAggregators
 	a.Proxies = state.proxies
 	a.WebsocketFetcher = state.websocketFetcher
 
-	names := make([]string, 0, len(state.localAggregators))
+	a.syncMetrics()
+}
+
+// syncMetrics makes the metrics follow the loaded local aggregators.
+func (a *App) syncMetrics() {
+	names := make([]string, 0, len(a.LocalAggregators))
 	feedNames := make(map[int32]metrics.FeedLabels)
-	for _, localAggregator := range state.localAggregators {
+	for _, localAggregator := range a.LocalAggregators {
 		names = append(names, localAggregator.Name)
 		for _, feed := range localAggregator.Feeds {
 			feedNames[feed.ID] = metrics.FeedLabels{Config: localAggregator.Name, Feed: feed.Name}
 		}
 	}
 	metrics.SetLocalAggregateConfigs(names)
-	categories := make(map[string]string, len(state.localAggregators))
-	for _, localAggregator := range state.localAggregators {
+	categories := make(map[string]string, len(a.LocalAggregators))
+	for _, localAggregator := range a.LocalAggregators {
 		categories[localAggregator.Name] = localAggregator.Category
 	}
 	metrics.SetConfigCategories(categories)
 	metrics.SetFeeds(a.LatestFeedDataMap, feedNames)
-	aggregators := state.localAggregators
+	// read on scrape: a loaded map is replaced, never modified
+	aggregators := a.LocalAggregators
 	metrics.SetFeedExclusions(func() []metrics.FeedExclusion {
 		var out []metrics.FeedExclusion
 		for _, localAggregator := range aggregators {
@@ -357,7 +374,7 @@ func (a *App) buildState(ctx context.Context) (*fetcherState, error) {
 
 	// fresh instance so Init doesn't touch the running one
 	websocketFetcher := websocketfetcher.New()
-	err = websocketFetcher.Init(ctx, websocketfetcher.WithLatestFeedDataMap(a.LatestFeedDataMap), websocketfetcher.WithConfigStore(a.Configs))
+	err = websocketFetcher.Init(ctx, websocketfetcher.WithLatestFeedDataMap(a.LatestFeedDataMap), websocketfetcher.WithConfigs(configs))
 	if err != nil {
 		websocketFetcher.Close()
 		return nil, err

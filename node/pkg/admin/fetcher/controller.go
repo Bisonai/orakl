@@ -54,6 +54,22 @@ func refresh(c *fiber.Ctx) error {
 	return c.SendString("fetcher refreshed: " + strconv.FormatBool(resp.Success))
 }
 
+// update restarts only what the synced config changed, unlike refresh.
+func update(c *fiber.Ctx) error {
+	msg, err := utils.SendMessage(c, bus.FETCHER, bus.UPDATE_FETCHER_APP, nil)
+	if err != nil {
+		log.Error().Err(err).Str("Player", "Admin").Msg("failed to send message to fetcher")
+		return c.Status(fiber.StatusInternalServerError).SendString("failed to update fetcher: " + err.Error())
+	}
+	resp := <-msg.Response
+	if !resp.Success {
+		log.Error().Str("Player", "Admin").Msg("failed to update fetcher")
+		return c.Status(responseErrorStatus(resp)).SendString("failed to update fetcher: " + resp.Args["error"].(string))
+	}
+	summary, _ := resp.Args["summary"].(string)
+	return c.SendString("fetcher updated: " + summary)
+}
+
 // responseErrorStatus maps a failed fetcher lifecycle response to an HTTP status:
 // 409 when another start/stop/refresh is still running, else 500.
 func responseErrorStatus(resp bus.MessageResponse) int {

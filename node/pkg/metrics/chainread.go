@@ -66,6 +66,26 @@ func (r *ChainReads) Activate() {
 	c.active = r
 }
 
+// Retain forgets the chains not in chains, e.g. once no feed uses them any
+// more, so that their last read does not keep ageing.
+func (r *ChainReads) Retain(chains map[string]bool) {
+	if r == nil {
+		return
+	}
+	c := chainReadMetrics
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for chain := range r.tried {
+		if chains[chain] {
+			continue
+		}
+		delete(r.tried, chain)
+		if c.active == r {
+			delete(c.times, chain)
+		}
+	}
+}
+
 // Attempt records that a read of chain starts: a chain without a time gets
 // this one, so that it ages even if no read ever succeeds.
 func (r *ChainReads) Attempt(chain string) {

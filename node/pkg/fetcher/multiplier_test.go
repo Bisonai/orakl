@@ -16,7 +16,7 @@ func TestLocalAggregateValueMap_SetGet(t *testing.T) {
 	_, ok := m.Get("missing")
 	assert.False(t, ok, "missing key should report not present")
 
-	m.Set("KRW-USD", 1474.4)
+	m.Set(context.Background(), "KRW-USD", 1474.4)
 	entry, ok := m.Get("KRW-USD")
 	assert.True(t, ok)
 	assert.Equal(t, 1474.4, entry.Value)
@@ -73,7 +73,7 @@ func TestStreamLocalAggregate_NoMultiplyBy_PassesThrough(t *testing.T) {
 func TestStreamLocalAggregate_MultiplyBy_AppliesMultiplier(t *testing.T) {
 	mb := "KRW-USD"
 	la, ch := newLocalAggregatorForMultiply(t, &mb, intPtr(60_000))
-	la.localAggregateValueMap.Set("KRW-USD", 1474.4)
+	la.localAggregateValueMap.Set(context.Background(), "KRW-USD", 1474.4)
 
 	err := la.streamLocalAggregate(context.Background(), 0.218)
 	assert.NoError(t, err)
@@ -142,7 +142,7 @@ func TestStreamLocalAggregate_MultiplyByReciprocal_DividesBySource(t *testing.T)
 	// KRW-USD's raw value intentionally stores USD-per-KRW (the reciprocal
 	// of the natural KRW-per-USD rate); the synthetic config divides by it
 	// to get back to KRW-per-USD scale.
-	la.localAggregateValueMap.Set("KRW-USD", 0.000678)
+	la.localAggregateValueMap.Set(context.Background(), "KRW-USD", 0.000678)
 
 	err := la.streamLocalAggregate(context.Background(), 0.218)
 	assert.NoError(t, err)
@@ -207,7 +207,7 @@ func TestApplyPerFeedMultipliers_AppliesMultiplier(t *testing.T) {
 		feedWithMultiplyBy(1, "PancakeSwap-IDRX-USDC", "USDC-USDT", false),
 		feedNoMultiplier(2, "DragonSwap-IDRX-USDT"),
 	})
-	la.localAggregateValueMap.Set("USDC-USDT", 1.0001) // raw USDC-USDT
+	la.localAggregateValueMap.Set(context.Background(), "USDC-USDT", 1.0001) // raw USDC-USDT
 
 	now := time.Now()
 	feeds := []*FeedData{
@@ -229,7 +229,7 @@ func TestApplyPerFeedMultipliers_Reciprocal(t *testing.T) {
 	la := newPerFeedMultiplierAggregator(t, []Feed{
 		feedWithMultiplyBy(1, "PancakeSwap-IDRX-USDC", "USDT-USDC", true),
 	})
-	la.localAggregateValueMap.Set("USDT-USDC", 0.9999)
+	la.localAggregateValueMap.Set(context.Background(), "USDT-USDC", 0.9999)
 
 	now := time.Now()
 	feeds := []*FeedData{{FeedID: 1, Value: 0.0000625, Timestamp: &now}}
