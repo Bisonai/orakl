@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -333,26 +336,109 @@ func TestHasPrice(t *testing.T) {
 	assert.False(t, hasPrice(&FeedData{Timestamp: &old}, Config{}, now), "left from an earlier time")
 }
 
-func TestNewMultipliers(t *testing.T) {
+func TestMultiplierChanges(t *testing.T) {
 	m, n := "M", "N"
 	feed := func(id int32, by string) Feed {
 		return Feed{ID: id, Definition: json.RawMessage(`{"multiplyBy":"` + by + `"}`)}
 	}
 	old := &LocalAggregator{Config: Config{MultiplyBy: &m}, Feeds: []Feed{feed(1, "A")}}
-	with := func(c Config, feeds ...Feed) nodeconfig.ConfigFeeds {
-		return nodeconfig.ConfigFeeds{Config: c, Feeds: feeds}
+	check := func(old *LocalAggregator, c Config, feeds []Feed, wantGained, wantDropped []string) {
+		t.Helper()
+		gained, dropped := multiplierChanges(old, nodeconfig.ConfigFeeds{Config: c, Feeds: feeds})
+		assert.ElementsMatch(t, wantGained, gained)
+		assert.ElementsMatch(t, wantDropped, dropped)
 	}
-	assert.Empty(t, newMultipliers(old, with(Config{MultiplyBy: &m})), "a dropped source waits for nothing")
-	assert.Equal(t, []string{"N"}, newMultipliers(old, with(Config{MultiplyBy: &n}, feed(1, "A"))))
-	assert.Equal(t, []string{"M"}, newMultipliers(old, with(Config{MultiplyBy: &m, MultiplyByReciprocal: true})))
-	assert.Equal(t, []string{"B"}, newMultipliers(old, with(Config{MultiplyBy: &m}, feed(1, "A"), feed(2, "B"))))
-	assert.Equal(t, []string{"M"}, newMultipliers(nil, with(Config{MultiplyBy: &m})))
+	check(old, Config{MultiplyBy: &m}, nil, nil, []string{"A"})
+	check(old, Config{MultiplyBy: &n}, old.Feeds, []string{"N"}, []string{"M"})
+	check(old, Config{MultiplyBy: &m, MultiplyByReciprocal: true}, old.Feeds, []string{"M"}, []string{"M"})
+	check(old, Config{MultiplyBy: &m}, []Feed{feed(1, "A"), feed(2, "B")}, []string{"B"}, nil)
+	check(nil, Config{MultiplyBy: &m}, nil, []string{"M"}, nil)
+}
+
+func TestGroupPairs(t *testing.T) {
+	app := New(nil)
+	pair := func(id int32, name string, newFeed bool, gained, dropped []string) *pendingPair {
+		p := &pendingPair{config: nodeconfig.ConfigFeeds{Config: Config{ID: id, Name: name}}, gained: gained, dropped: dropped}
+		if newFeed {
+			p.config.Feeds = []Feed{{ID: 100 + id}}
+		}
+		return p
+	}
+	app.LocalAggregators = map[int32]*LocalAggregator{}
+	for id, name := range map[int32]string{1: "A", 2: "B", 3: "C", 4: "D"} {
+		app.LocalAggregators[id] = &LocalAggregator{Config: Config{ID: id, Name: name}}
+	}
+	groups := func(pairs ...*pendingPair) []string {
+		var names []string
+		for _, group := range app.groupPairs(pairs) {
+			var members []string
+			for _, p := range group.pairs {
+				members = append(members, p.config.Name)
+			}
+			slices.Sort(members)
+			names = append(names, strings.Join(members, "+"))
+		}
+		return names
+	}
+	a := pair(1, "A", true, nil, nil)
+	assert.Equal(t, []string{"A", "B"}, groups(a, pair(2, "B", true, nil, nil)))
+	assert.Equal(t, []string{"A+B+C"}, groups(a, pair(2, "B", false, []string{"A"}, nil), pair(3, "C", false, []string{"B"}, nil)))
+	assert.Equal(t, []string{"A+B"}, groups(a, pair(2, "B", true, nil, []string{"A"})))
+	assert.Equal(t, []string{"A", "B"}, groups(a, pair(2, "B", false, nil, []string{"A"})), "a dropped source waits for nothing")
+	assert.Equal(t, []string{"B"}, groups(pair(2, "B", false, []string{"A"}, nil)), "unchanged multiplier")
+	assert.Equal(t, []string{"NEW", "B"}, groups(pair(9, "NEW", true, nil, nil), pair(2, "B", false, []string{"NEW"}, nil)), "no old value to mix up")
+}
+
+// A new setting of a pair must not take its value from the pairs that use it.
+func TestUpdateKeepsValueForUnchangedDependents(t *testing.T) {
+	srv := valueServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app := newUpdateApp(t, ctx, fastEntry("RATE", srv.URL))
+	has := func() bool { _, ok := app.LocalAggregateValueMap.Get("RATE"); return ok }
+	require.Eventually(t, has, 5*time.Second, 10*time.Millisecond)
+	entry := fastEntry("RATE", srv.URL)
+	freshness := 30000
+	entry.FeedDataFreshness = &freshness
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{entry}))
+	summary, err := app.update(ctx)
+	require.NoError(t, err)
+	assert.True(t, has())
+	assert.Equal(t, "changed: RATE; kept: 0 of 1 pairs", summary)
+}
+
+func TestSetAfterStopIsIgnored(t *testing.T) {
+	m := NewLocalAggregateValueMap()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.Set(ctx, "X", 1)
+	cancel()
+	m.Delete("X")
+	m.Set(ctx, "X", 1)
+	_, ok := m.Get("X")
+	assert.False(t, ok)
+}
+
+// Only one command waits for its turn, so a stop can't be undone by an update
+// sent before it.
+func TestOneCommandWaits(t *testing.T) {
+	app := New(nil)
+	app.lifecycleMu.Lock()
+	assert.False(t, app.lockLifecycle(), "nothing to interrupt")
+	interrupted := make(chan struct{})
+	app.setInterrupt(sync.OnceFunc(func() { close(interrupted) }))
+	got := make(chan bool, 1)
+	go func() { got <- app.lockLifecycle() }()
+	<-interrupted
+	assert.False(t, app.lockLifecycle(), "another command waits")
+	app.setInterrupt(nil)
+	app.lifecycleMu.Unlock()
+	assert.True(t, <-got)
 }
 
 // A rate and the pair that uses it change direction together: no value may mix
 // the old and the new.
 func TestUpdateSwitchesPairWithItsMultiplier(t *testing.T) {
-	answer := make(chan struct{})
+	answer, slowAnswer := make(chan struct{}), make(chan struct{})
 	serve := func(value string, wait <-chan struct{}) string {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if wait != nil {
@@ -372,6 +458,10 @@ func TestUpdateSwitchesPairWithItsMultiplier(t *testing.T) {
 	aggregates := app.Bus.Subscribe(bus.AGGREGATOR)
 	newHTTPFeedTimeout = 5 * time.Second
 	price.MultiplyByReciprocal = false
+	// and a source slower than the rate's
+	slow := fastEntry("PRICE", serve("8", slowAnswer)).Feeds[0]
+	slow.Name = "slow"
+	price.Feeds = append(price.Feeds, slow)
 	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{price, fastEntry("RATE", serve("100", answer))}))
 	id := app.Configs.Configs()[0].ID
 
@@ -381,8 +471,9 @@ func TestUpdateSwitchesPairWithItsMultiplier(t *testing.T) {
 		done <- err
 	}()
 	time.AfterFunc(500*time.Millisecond, func() { close(answer) })
+	time.AfterFunc(1500*time.Millisecond, func() { close(slowAnswer) })
 	seen := 0
-	for end := time.After(2 * time.Second); ; {
+	for end := time.After(3 * time.Second); ; {
 		select {
 		case msg := <-aggregates:
 			if aggregate, ok := msg.Content.Args["value"].(*LocalAggregate); ok && aggregate.ConfigID == id {

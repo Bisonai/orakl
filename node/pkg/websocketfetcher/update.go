@@ -3,6 +3,7 @@ package websocketfetcher
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -183,6 +184,21 @@ func (a *App) previousOf(p *provider) []*provider {
 		}
 	}
 	return []*provider{p}
+}
+
+// Supplied returns the IDs of the feeds that running connections deliver.
+func (a *App) Supplied() map[int32]bool {
+	running := slices.Collect(maps.Values(a.providers))
+	for _, h := range a.handovers {
+		running = append(running, h.old...)
+	}
+	ids := make(map[int32]bool)
+	for _, p := range running {
+		for _, feed := range p.feeds {
+			ids[feed.ID] = true
+		}
+	}
+	return ids
 }
 
 // handOver begins the hand-over from p, and from all p has not taken over from

@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/big"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bisonai.com/orakl/node/pkg/bus"
@@ -67,9 +68,14 @@ func NewLocalAggregateValueMap() *LocalAggregateValueMap {
 	}
 }
 
-func (m *LocalAggregateValueMap) Set(name string, value float64) {
+// Set stores value unless ctx, that of the aggregator it is from, is done: after
+// a stop and a Delete, no late value of the stopped aggregator appears.
+func (m *LocalAggregateValueMap) Set(ctx context.Context, name string, value float64) {
 	m.Mu.Lock()
 	defer m.Mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	m.Data[name] = LocalAggregateValueEntry{Value: value, Timestamp: time.Now()}
 }
 
@@ -131,6 +137,8 @@ type App struct {
 	// interrupt ends the wait of a running update (nil: none waits)
 	interruptMu sync.Mutex
 	interrupt   context.CancelFunc
+	// waiting: a command interrupted an update and is next; others are rejected
+	waiting atomic.Bool
 }
 
 type Definition struct {

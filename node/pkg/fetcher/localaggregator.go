@@ -273,7 +273,7 @@ func (c *LocalAggregator) streamLocalAggregate(ctx context.Context, aggregated f
 
 	// Cache our own raw value so other configs can multiply against us.
 	if c.localAggregateValueMap != nil {
-		c.localAggregateValueMap.Set(c.Name, aggregated)
+		c.localAggregateValueMap.Set(ctx, c.Name, aggregated)
 	}
 
 	localAggregate := &LocalAggregate{
