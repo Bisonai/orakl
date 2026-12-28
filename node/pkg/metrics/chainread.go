@@ -19,7 +19,7 @@ import (
 var (
 	chainLastReadDesc = prometheus.NewDesc(metricnames.ChainLastReadTimestamp,
 		"Unix time of the last successful contract read per chain (time of the first attempt if none succeeded yet)",
-		[]string{metricnames.ChainLabel}, nil)
+		[]string{metricnames.RPCChainLabel}, nil)
 
 	chainReadMetrics = &chainReadCollector{times: map[string]time.Time{}}
 )

@@ -33,6 +33,7 @@ func chainReadSeries(t *testing.T) map[string]float64 {
 			continue
 		}
 		for _, m := range f.GetMetric() {
+			require.Equal(t, "rpc_chain", m.GetLabel()[0].GetName())
 			series[m.GetLabel()[0].GetValue()] = m.GetGauge().GetValue()
 		}
 	}

@@ -64,5 +64,7 @@ const (
 	ResultLabel   = "result"
 	PoolLabel     = "pool"
 	ProxyLabel    = "proxy"
-	ChainLabel    = "chain"
+	// not "chain": that is commonly the network's external label in
+	// Prometheus, which a metric label of the same name would override
+	RPCChainLabel = "rpc_chain"
 )
