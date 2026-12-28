@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
 	metricnames "bisonai.com/orakl/node/pkg/metrics/names"
@@ -54,6 +55,28 @@ const (
 	ReasonInvalidResponse = "invalid_response"
 )
 
+// Steps of one submission, in order. Failed ones are observed too.
+const (
+	// waiting for a nonce (held up while the nonce pool is reset)
+	StepNonce = "nonce"
+	// asking the RPC node for the gas price; once more for a direct fallback
+	StepGasPrice = "gas_price"
+	// building the tx without that; once more for a direct fallback
+	StepBuild = "build"
+	// raising the price to the market's when busy (lower bound and fee history
+	// lookups, mostly cached), with a delegator only
+	StepMarketPrice = "market_price"
+	// the delegator signing it
+	StepSign = "sign"
+	// the RPC node accepting it
+	StepSend = "send"
+	// from accepted to the end of the wait for its receipt, incl. replacements
+	StepMine = "mine"
+)
+
+// stepBuckets are fine up to 10 s: the contract skips prices older than that.
+var stepBuckets = []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15}
+
 var (
 	registerOnce sync.Once
 	submissions  = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -72,6 +95,16 @@ var (
 		Name: metricnames.ReporterReplacements,
 		Help: "Reporter transactions sent again with the same nonce at a higher gas price because they were outbid while waiting, by purpose (submit, rotate)",
 	}, []string{metricnames.PurposeLabel})
+	stepDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    metricnames.ReporterStepDuration,
+		Help:    "Duration of each step of a feed value submission (nonce, gas_price = asking the RPC node, build = without that, market_price = raising the price when busy, sign = by the delegator, send, mine = waiting for the receipt); signer rotations are not counted",
+		Buckets: stepBuckets,
+	}, []string{metricnames.StepLabel})
+	priceAge = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name:    metricnames.ReporterPriceAge,
+		Help:    "Age of the oldest price in a submission right before its transaction is sent; the contract skips prices that are too old when mined, without failing the transaction",
+		Buckets: stepBuckets,
+	})
 )
 
 // Register adds the collectors to the default registry with every series at 0,
@@ -79,7 +112,10 @@ var (
 // startup of anything that sends, before the first send.
 func Register() {
 	registerOnce.Do(func() {
-		prometheus.MustRegister(submissions, results, delegatorErrors, replacements)
+		prometheus.MustRegister(submissions, results, delegatorErrors, replacements, stepDuration, priceAge)
+		for _, step := range []string{StepNonce, StepGasPrice, StepBuild, StepMarketPrice, StepSign, StepSend, StepMine} {
+			stepDuration.WithLabelValues(step)
+		}
 		for _, purpose := range []string{PurposeSubmit, PurposeRotate} {
 			replacements.WithLabelValues(purpose)
 			for _, path := range []string{PathDelegated, PathDirectFallback, PathDirect} {
@@ -105,6 +141,23 @@ func RecordSubmission(path, purpose string) {
 func RecordReplacement(purpose string) {
 	Register()
 	replacements.WithLabelValues(purpose).Inc()
+}
+
+// ObserveStep records how long step of a transaction took. Only feed value
+// submissions are observed.
+func ObserveStep(purpose, step string, took time.Duration) {
+	if purpose != PurposeSubmit {
+		return
+	}
+	Register()
+	stepDuration.WithLabelValues(step).Observe(took.Seconds())
+}
+
+// ObservePriceAge records the age of the oldest price of a submission about
+// to be sent.
+func ObservePriceAge(age time.Duration) {
+	Register()
+	priceAge.Observe(age.Seconds())
 }
 
 // RecordDelegatorError counts one failed delegator sign request.

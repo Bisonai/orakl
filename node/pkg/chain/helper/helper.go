@@ -18,6 +18,7 @@ import (
 	"bisonai.com/orakl/node/pkg/metrics/submission"
 	"bisonai.com/orakl/node/pkg/secrets"
 	"bisonai.com/orakl/node/pkg/utils/request"
+	"github.com/kaiachain/kaia"
 	"github.com/kaiachain/kaia/blockchain/types"
 	"github.com/kaiachain/kaia/common"
 	"github.com/kaiachain/kaia/crypto"
@@ -263,6 +264,44 @@ func (t *ChainHelper) SubmitDelegatedFallbackDirect(ctx context.Context, contrac
 	return t.submitDelegatedFallbackDirect(ctx, submission.PurposeSubmit, contractAddress, functionString, args...)
 }
 
+// buildClient is the client one tx is built with: it times the gas price
+// lookup, and skips the gas estimate for submissions. That is an RPC call while
+// the prices age, and DEFAULT_GAS_LIMIT, which fits a full batch
+// (TestFullBatchFitsGasLimit in pkg/reporter), was used anyway.
+type buildClient struct {
+	utils.ClientInterface
+	purpose      string
+	gasPriceTook time.Duration
+}
+
+func (c *buildClient) SuggestGasPrice(ctx context.Context) (*big.Int, error) {
+	start := time.Now()
+	price, err := c.ClientInterface.SuggestGasPrice(ctx)
+	c.gasPriceTook = time.Since(start)
+	submission.ObserveStep(c.purpose, submission.StepGasPrice, c.gasPriceTook)
+	return price, err
+}
+
+func (c *buildClient) EstimateGas(ctx context.Context, msg kaia.CallMsg) (uint64, error) {
+	if c.purpose == submission.PurposeSubmit {
+		return utils.DEFAULT_GAS_LIMIT, nil
+	}
+	return c.ClientInterface.EstimateGas(ctx, msg)
+}
+
+// observeBuild records the build begun at start, without its gas price lookup.
+func (c *buildClient) observeBuild(start time.Time) {
+	submission.ObserveStep(c.purpose, submission.StepBuild, time.Since(start)-c.gasPriceTook)
+}
+
+type oldestPriceKey struct{}
+
+// WithOldestPrice attaches the time of the oldest price in a submission to
+// ctx, so its age when the tx is sent is measured.
+func WithOldestPrice(ctx context.Context, at time.Time) context.Context {
+	return context.WithValue(ctx, oldestPriceKey{}, at)
+}
+
 // submitDelegatedFallbackDirect sends a fee-delegated tx, or a direct tx paid
 // by t's key when the delegator is unset or fails. Each attempt is counted by
 // path and purpose once the path is known (before build/broadcast), and by
@@ -270,14 +309,19 @@ func (t *ChainHelper) SubmitDelegatedFallbackDirect(ctx context.Context, contrac
 func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose, contractAddress, functionString string, args ...interface{}) (err error) {
 	defer func() { submission.RecordResult(purpose, err) }()
 
+	start := time.Now()
 	lease := t.noncemanager.Acquire()
+	submission.ObserveStep(purpose, submission.StepNonce, time.Since(start))
 	nonce := lease.Nonce
 	log.Debug().Uint64("nonce", nonce).Msg("nonce")
 
 	// Release the nonce only on errors before SubmitRawTx (nothing sent; the
 	// delegator only signs). Send errors are ambiguous (the tx may be in the
 	// txpool, or the node rejected the nonce as too low), so keep them as is.
-	tx, err := utils.MakeFeeDelegatedTx(ctx, t.client, contractAddress, t.wallet, functionString, t.chainID, nonce, args...)
+	build := &buildClient{ClientInterface: t.client, purpose: purpose}
+	start = time.Now()
+	tx, err := utils.MakeFeeDelegatedTx(ctx, build, contractAddress, t.wallet, functionString, t.chainID, nonce, args...)
+	build.observeBuild(start)
 	if err != nil {
 		t.noncemanager.Release(lease)
 		return err
@@ -287,7 +331,10 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 	// payer pays. A direct tx, paid by the sending key (funded for occasional
 	// fallbacks), keeps the suggested price and is not replaced.
 	if t.delegatorUrl != "" {
-		if price := t.prices.initialPrice(ctx, tx.GasPrice()); price.Cmp(tx.GasPrice()) != 0 {
+		start = time.Now()
+		price := t.prices.initialPrice(ctx, tx.GasPrice())
+		submission.ObserveStep(purpose, submission.StepMarketPrice, time.Since(start))
+		if price.Cmp(tx.GasPrice()) != 0 {
 			tx, err = utils.WithGasPrice(tx, price, t.wallet, t.chainID)
 			if err != nil {
 				t.noncemanager.Release(lease)
@@ -296,10 +343,16 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 		}
 	}
 
+	start = time.Now()
 	signed, path := t.signOrFallback(tx, purpose)
+	if path != submission.PathDirect { // no delegator asked
+		submission.ObserveStep(purpose, submission.StepSign, time.Since(start))
+	}
 	submission.RecordSubmission(path, purpose)
 	if signed == nil {
-		signed, err = utils.MakeDirectTx(ctx, t.client, contractAddress, t.wallet, functionString, t.chainID, nonce, args...)
+		start = time.Now()
+		signed, err = utils.MakeDirectTx(ctx, build, contractAddress, t.wallet, functionString, t.chainID, nonce, args...)
+		build.observeBuild(start)
 		if err != nil {
 			t.noncemanager.Release(lease)
 			return err
@@ -334,6 +387,9 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 
 	if t.beforeSend != nil {
 		t.beforeSend()
+	}
+	if at, ok := ctx.Value(oldestPriceKey{}).(time.Time); ok {
+		submission.ObservePriceAge(time.Since(at))
 	}
 	return t.sendAndWait(ctx, purpose, signed, reprice)
 }

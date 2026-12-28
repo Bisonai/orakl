@@ -328,10 +328,15 @@ func marketFrom(h *feeHistory) (*market, error) {
 // or a replacement, to be mined. reprice builds the same tx at another gas
 // price. The result is as utils.SubmitRawTx's, refined by checkTimedOut.
 func (t *ChainHelper) sendAndWait(ctx context.Context, purpose string, tx *types.Transaction, reprice func(context.Context, *big.Int) (*types.Transaction, error)) error {
-	if err := t.client.SendTransaction(ctx, tx); err != nil {
+	start := time.Now()
+	err := t.client.SendTransaction(ctx, tx)
+	submission.ObserveStep(purpose, submission.StepSend, time.Since(start))
+	if err != nil {
 		log.Error().Str("Player", "ChainHelper").Err(err).Msg("failed to send tx")
 		return err
 	}
+	start = time.Now()
+	defer func() { submission.ObserveStep(purpose, submission.StepMine, time.Since(start)) }()
 	sent := []*types.Transaction{tx} // accepted versions, by gas price
 	// every version, also replacements whose send failed: an ambiguous error
 	// (e.g. a timeout) may still have put it in the pool
