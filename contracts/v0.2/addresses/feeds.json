@@ -1,6 +1,5 @@
 {
   "1INCH-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x6cccf4a477d8ed5b8ffa8d7dee0967c4d380dd99",
       "feed": "0xd1617016dc011c956e3e69387d4532fec9c12afb"
@@ -11,7 +10,6 @@
     }
   },
   "A-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xa6cb3a1d2d03283736f0cbbc13b8f8ff1b7056b9",
       "feed": "0xeb1ece244de84e466050da44762a8e5d7e62d155"
@@ -22,7 +20,6 @@
     }
   },
   "AAPL-USD": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0x0898d73897c001fad7d6425db941dadb614432a9",
       "feed": "0xd50746b9e3975a383167943658a0f42f0e4b5a13"
@@ -33,7 +30,6 @@
     }
   },
   "AAVE-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xb096debb2d002fb6504e845a96594d10d222466e",
       "feed": "0xc2adb77c92ad9442a93b04b331e99dd97e951399"
@@ -44,7 +40,6 @@
     }
   },
   "ACH-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xc7055cc39731a9d93909b8d39d285c52a9966d28",
       "feed": "0xe76e5988b5218dc4518aff80ce72dc87196774c4"
@@ -55,7 +50,6 @@
     }
   },
   "ADA-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xaab3b9fc6c2867cf938d4db9c6573767daab6af8",
       "feed": "0x5d322b77409e6e1512bbbfd37c8e50ec8a075da2"
@@ -66,7 +60,6 @@
     }
   },
   "ADA-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x22740d5af8ee07a8cfc717d076e6f83b08553623",
       "feed": "0xc90658b795c1ccfeab8ee9d87fac489cf5802822"
@@ -77,7 +70,6 @@
     }
   },
   "AERO-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xc2abe6125546f7c7691fd7c63f2ffe865cd0abee",
       "feed": "0x2a675a92c7d60c8596467059f675f70e9d2a2e7c"
@@ -88,7 +80,6 @@
     }
   },
   "AIOZ-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0xa2af127a178ed7440473351a1d456743248917ae",
       "feed": "0xc3541ae6cd79b766cd4935168c14db27217a6103"
@@ -99,7 +90,6 @@
     }
   },
   "AKT-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xba4e99bd26b60ba85d641803a0204d37970c9667",
       "feed": "0xdb47db53de5b92cfb28f0e7cc918bad68b08f40a"
@@ -110,7 +100,6 @@
     }
   },
   "ALGO-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x2095c6991f27e82218578db314217f87053e3084",
       "feed": "0xefda9615329884a939a863183fd9072db1c0c29e"
@@ -121,7 +110,6 @@
     }
   },
   "AMZN-USD": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0xd6718a6f974c46fc5b5aab901cbef6f47f691603",
       "feed": "0x6223f899792da77c593a54596437e199dd2fbd98"
@@ -132,7 +120,6 @@
     }
   },
   "APT-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x2ca0e126c5d00f3e4752bc60a5b4ef22df8b53a6",
       "feed": "0x510c9897184cd1d40d2e8237cfdcbef0fc9fc835"
@@ -143,7 +130,6 @@
     }
   },
   "APT-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x429b304604e1d49212916d1ab3279a57bd0f47a0",
       "feed": "0xc1ef0efd8a8738500c7918747e99896800dac9da"
@@ -154,7 +140,6 @@
     }
   },
   "AR-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x0c1bc3c408f3934ff7adc0d27fa1f641acb8376d",
       "feed": "0xb131c8f286458fdfc15fb4dde8d2a8463b8efe2d"
@@ -165,7 +150,6 @@
     }
   },
   "ARB-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xa9c87714633826dcc3e152a044460bd0f6be9ebe",
       "feed": "0xa106964d9f16639233f70e9a8acfe782b5e82603"
@@ -176,7 +160,6 @@
     }
   },
   "ASTR-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x1b82cb4ac12fd521f84e5dab3189a0b69f7e5f0d",
       "feed": "0x20d94cee6d029eae212e38bfd80a668897daec40"
@@ -187,7 +170,6 @@
     }
   },
   "ATH-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x1e3ef5d0823cc7aaa74df8714fe31244d40259ad",
       "feed": "0x049b922dd39703d224c20e5628afcfc108880b38"
@@ -198,7 +180,6 @@
     }
   },
   "ATOM-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xa827234224826f3e1f5fd235ca99d845113e4ae3",
       "feed": "0xdbe6193b5ca0d2cd561da5a28791b87b8643ed7e"
@@ -209,7 +190,6 @@
     }
   },
   "AUCTION-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x6f22df9a216e61ef8ec996292d1ebef8907bdeaa",
       "feed": "0x446bf3b9dfd79d7b9a1f0c0ff51afcec7d7b455d"
@@ -220,7 +200,6 @@
     }
   },
   "AVAX-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x3eb6a05b79d483ed9ada5a8cd4d1426433b7193a",
       "feed": "0xa90b490c005ea4f5a0e6b615e867b300e606668d"
@@ -231,7 +210,6 @@
     }
   },
   "AVAX-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x48802c3ab12a7f8859e1d9bbd6fa7b0b23b7a9b7",
       "feed": "0xf89c790169d4b0a0bf1f3bf529c0a3abb3c68e72"
@@ -242,7 +220,6 @@
     }
   },
   "AVL-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x2f3d5bea7c5e496519a967c37777cb6591c9168b",
       "feed": "0xe86f4361fdaf200090cc746ffe5be8c6de6353db"
@@ -253,7 +230,6 @@
     }
   },
   "AWE-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x9bf8372c6637ad9b0122f225293926d46f8618d6",
       "feed": "0x6fe0aefa9036c561f2af08ad7cc92a564da8b027"
@@ -264,7 +240,6 @@
     }
   },
   "AXL-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0x6e6405153ef07540947fa987ceeb45e80f9ba930",
       "feed": "0xd74895ea5a6f7376fac33c3ae09577525964b185"
@@ -275,7 +250,6 @@
     }
   },
   "AXS-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x54cb704a0b8205292217a2d3df4b6577e08c3e4c",
       "feed": "0x2362ae964317954d1a6cec4e8e1753f8b1c8e374"
@@ -286,7 +260,6 @@
     }
   },
   "BABYDOGE-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xa98738bb133001598ffbd3df309afba3caf9de2d",
       "feed": "0x83ccee7764b64d8f71a127ef00abcc23cacd7630"
@@ -297,7 +270,6 @@
     }
   },
   "BAT-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x1b3ca67ca4a747d2283bd181b89c59812395c55e",
       "feed": "0x6b573939d0f1e8d3f142230714e6ab36cf22c80d"
@@ -308,7 +280,6 @@
     }
   },
   "BCH-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x24baa563203b20aa1fdf472682428c48782c1859",
       "feed": "0xf70c88966fae70e3d7c8aefe25fa6bf5edc5c5f5"
@@ -319,7 +290,6 @@
     }
   },
   "BEAM-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x173f754e8b7b06b6f28e92ee146c32cea424dde6",
       "feed": "0x9c1bb76a63406f7952318a26ba114c44e2d20371"
@@ -330,7 +300,6 @@
     }
   },
   "BERA-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x8cea67401158b0663ab5c9f59b40daf249a280ad",
       "feed": "0x326eb5ec87099d76210110c50aaad5015950e86a"
@@ -341,7 +310,6 @@
     }
   },
   "BGB-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xc004101f4e8402b6a0f4dac412290194dcb30996",
       "feed": "0xafbebafe5bb8300bd45a4f541f7eaa34a8632319"
@@ -352,7 +320,6 @@
     }
   },
   "BNB-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x36801b1601293b5ea6aeb377b23291dcee368c40",
       "feed": "0xa6f7d434001282600865755bc39e68462a334d15"
@@ -363,7 +330,6 @@
     }
   },
   "BONK-KRW": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0x6481162ffc2d39552d11cf1571707dbdd0953f8b",
       "feed": "0x5cb0515a63f8d37efd6e25c093358e163823aa96"
@@ -374,7 +340,6 @@
     }
   },
   "BONK-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xdcdf74f45047430db4cb441127a7de04b9b44779",
       "feed": "0x68569e5ef03415ee2d5b2b95684996676c1185a5"
@@ -385,7 +350,6 @@
     }
   },
   "BORA-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x2fd4255c0a84623fcd78cceb94b81c18b74c1f79",
       "feed": "0x2c06cf572374f1bc73f924949c18a9f3a6504f2f"
@@ -396,7 +360,6 @@
     }
   },
   "BRETT-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x0d354e41ca20b9a44dc21589a420925329da6ef3",
       "feed": "0xbdc7ecdce604fb692f0f31783f7e0eb6ffcdf45d"
@@ -407,7 +370,6 @@
     }
   },
   "BSV-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x3d28ef28d0e64450cdc1ee1bd1decacdd627abf2",
       "feed": "0x4fae72f667dbb96ecbc67590deed4195c97fe2bb"
@@ -418,7 +380,6 @@
     }
   },
   "BTC-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x340c4672ec1084700b73788bd8dc7b020b66bf20",
       "feed": "0x1774bd586f54feceb9cdf50d9e21bc295578bef8"
@@ -429,7 +390,6 @@
     }
   },
   "BTC-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x60893bbd0fea7d6dbd94a85a4f1897ad68d93394",
       "feed": "0x624c060ea3fe93321e40530f3f7e587545d594aa"
@@ -440,7 +400,6 @@
     }
   },
   "CAKE-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x924b5295f983c46d51ce5fc4a6d0ad9c7dca78df",
       "feed": "0xbe1fd3fae6f125959228b946861ae923ba398da7"
@@ -451,7 +410,6 @@
     }
   },
   "CELO-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x4dba11bdbbf7514ae4e7c9f75b450401518c76c7",
       "feed": "0xc9c263c5202603dc55d2684b6fb809efbc26ca78"
@@ -462,7 +420,6 @@
     }
   },
   "CFX-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x3182ccfc0181e02a99262244482d5e7bb3e7b8b2",
       "feed": "0xf8991dfb660c65e609fb21b0047744abdaff080c"
@@ -473,7 +430,6 @@
     }
   },
   "CHF-USD": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x1c8754c75ce2affcfcbe10ab6463bf2cc8d01506",
       "feed": "0xfc6eb8834fa837b0a325d07ef6271478d20d601b"
@@ -484,7 +440,6 @@
     }
   },
   "CHZ-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x1ba563a1b3a9f82ff579f2665e20487f0a78df4c",
       "feed": "0xc0b4283746ee671cc62d00922fe05d1a5ba6220e"
@@ -495,7 +450,6 @@
     }
   },
   "CKB-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x25f577f800873c938232e9415b4013a522f916e8",
       "feed": "0xcdff026936f76a39cc0b39816249354cffe3ac4e"
@@ -506,7 +460,6 @@
     }
   },
   "COMP-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x3dc34dfef454ac011e98f29bff50d8b9e6477efe",
       "feed": "0xe586989dcf5ddf9511377d5ecb409464814eb09e"
@@ -517,7 +470,6 @@
     }
   },
   "CORE-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0x38910e6fa44cef4896ad34d01399b21ecdf88193",
       "feed": "0xd20406542de036c9e0fb9b61c4693b9bca12eb1e"
@@ -528,7 +480,6 @@
     }
   },
   "CRO-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x2335def7e43eb066dcfd8b77d4187afe6977427d",
       "feed": "0xd9382810791c82af85e653454c8b7e3d91c8f214"
@@ -539,7 +490,6 @@
     }
   },
   "CRV-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xccce9f499ee8e6e4f130d3d98e8c32514866d69a",
       "feed": "0xfd40e68da3fe3ff447953b2b204b55d1ff49bdd4"
@@ -550,7 +500,6 @@
     }
   },
   "CTC-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x0e1351c9003409a618b85c0da80f2b47e71c3ca6",
       "feed": "0x92460a89318b61de046119926295d9ec65449edd"
@@ -561,7 +510,6 @@
     }
   },
   "CVX-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x5a86d287e653a82b1aaae4de9935316644eada5b",
       "feed": "0xdd5b33f50d79af860f351cc6adcdd2fe5417a146"
@@ -572,7 +520,6 @@
     }
   },
   "DAI-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x7104dc056e45efcfbdff9e24d2aae76fa4dab6a3",
       "feed": "0x7565719e067bd4efdbcb4389c17ac04c0d7b9e65"
@@ -583,7 +530,6 @@
     }
   },
   "DASH-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x47b402f9448cba7297f99746668a4fde8b285b53",
       "feed": "0xb1fe641fb9ef8f84e8834b9d06a957a656b2b3b0"
@@ -594,7 +540,6 @@
     }
   },
   "DEEP-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x884cd25820805da762e9e86457121ed88bac0ea4",
       "feed": "0x8b687d93add5a6f0775e92ceae281fd66a4079fa"
@@ -605,7 +550,6 @@
     }
   },
   "DEXE-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0xeeebccf49f51fab14c8b28636f156189fbd73aca",
       "feed": "0xbb346ec2dfb789fccb2140bec88630a293f2a31d"
@@ -616,7 +560,6 @@
     }
   },
   "DOGE-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xc4573f2336ce1839a33eb4a495940647970d73e0",
       "feed": "0x02b53d8cd24e65fb29e31b5664220483a04c0707"
@@ -627,7 +570,6 @@
     }
   },
   "DOGE-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xd24e57982b62e13834d504817c15c92977e13fa1",
       "feed": "0xefb69ddb3d045be86474d63cafc3ed74c6ff653a"
@@ -638,7 +580,6 @@
     }
   },
   "DOT-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x340c4f1c352f0210b71850a7e872d92a5d7c880b",
       "feed": "0x3194f3ba88738a6cefb8cf59723dcd25763effb5"
@@ -649,7 +590,6 @@
     }
   },
   "DOT-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xd4ce8ccd0da36e2ad29f94dda28eee8eb6cfaf22",
       "feed": "0x592e3f6f7bcb2272c1ef572f9b12a44c591fb457"
@@ -660,7 +600,6 @@
     }
   },
   "DYDX-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xd9cfa6329231c6ec8c82f9f552a76dc0c76287bd",
       "feed": "0x82fc64c788725cd5fed004df7a3047970fc18e7a"
@@ -671,7 +610,6 @@
     }
   },
   "EARNUSDT-USDT": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0x4971154ba0cdd3a8fe444eca466399b80bf9f3d5",
       "feed": "0x2140a37b10413481cab53d87731c24859f47ce6e"
@@ -682,7 +620,6 @@
     }
   },
   "EGLD-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xd82047a2212d9e7f97984595582b9f4d3dc68aad",
       "feed": "0xf41f5965413c42f18c773ccd8fdaf6f2f969ad72"
@@ -693,7 +630,6 @@
     }
   },
   "EIGEN-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x2892ecbc5626bd1a78b756955606f2b3c1a38a29",
       "feed": "0x7bcc0cfc431a2e6fe99e49865e8022528d7f41d8"
@@ -704,7 +640,6 @@
     }
   },
   "ELIZAOS-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x450db4541ac3b19f7dfd41f40f62999d8d8f6bfa",
       "feed": "0xf7ba6c1321cc837a6b67765861b4f74af8075607"
@@ -715,7 +650,6 @@
     }
   },
   "ENA-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x18ff66029e4494ac62d1517b05d55d96fc80898e",
       "feed": "0xccc9b77aea3227ca65b9f22059c5a691b1caea04"
@@ -726,7 +660,6 @@
     }
   },
   "ENS-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x597ea2f92a4ff1241bd41635d5bde733a65a9681",
       "feed": "0xead98de06c3135aaa6cab1335c5f956a7d636ef9"
@@ -737,7 +670,6 @@
     }
   },
   "ETC-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x43aa9300ba841d8878d4749835c7a4086528e5d3",
       "feed": "0x151f54dbc55b3c52d928c5e48fd07db985359350"
@@ -748,7 +680,6 @@
     }
   },
   "ETH-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xc663b79d9abfde7a9d067568b26663b4dbdfc933",
       "feed": "0x87dff3aff2f79e95cd63c67fa4394775bc48f841"
@@ -759,7 +690,6 @@
     }
   },
   "ETH-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xbf61f1f8d45ecb33006a335e7c76f306689dcaab",
       "feed": "0x5ed3b461b58af6b27a359425ca4d798034d421e0"
@@ -770,7 +700,6 @@
     }
   },
   "EUR-USD": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x446dae2fd6dee8f091a97965cc5b24b4f4647fa5",
       "feed": "0x254a3ce8daba7f137633fd6511c29d14da3cd9fc"
@@ -781,7 +710,6 @@
     }
   },
   "FARTCOIN-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x36264ef27c796c90e2b43106603a6ea51e0a41d7",
       "feed": "0xcd78e0607341a2c31c63484927c7c3fa8be3ffb4"
@@ -792,7 +720,6 @@
     }
   },
   "FDUSD-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x7ac0b36aedca185d53157fe4140313dc3cf2fd2f",
       "feed": "0xc4da377eecb6e272059401d9886141fdf4af806f"
@@ -803,7 +730,6 @@
     }
   },
   "FIL-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x9e086b821a5f311d18ca337ea252a62c05f13525",
       "feed": "0x31997147537bbe86528bbc599aac959e9e8bc3fb"
@@ -814,7 +740,6 @@
     }
   },
   "FLOKI-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x4d139d25917a859a95eca7f71eebe79f921806d6",
       "feed": "0xbf53105dcb290b1ae442ebe2791dee3399cfd56a"
@@ -825,7 +750,6 @@
     }
   },
   "FLR-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xc122dcd75fd98caa5491f24dc250ebd6d4f15976",
       "feed": "0xbea01ab3f21f90a8fbb01c11ecea4ccff9430d56"
@@ -836,7 +760,6 @@
     }
   },
   "FORM-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0xa95623bb210709fe59313479a6e3f2b1c0afc4e6",
       "feed": "0x9ed827d39308841a53182cbd4b2eb29c4e7c77ef"
@@ -847,7 +770,6 @@
     }
   },
   "FTT-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x0f830b2969835bfd3a7733ca5be0e623f2847380",
       "feed": "0xa174f56e0ad1c1f8fb779aeabb89c7173a93e5ed"
@@ -858,7 +780,6 @@
     }
   },
   "GALA-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x031037bb8156fc4d27adde88e579e4746e2dd7d7",
       "feed": "0x5106e6a59034bc95e66849fb6fc1c66c81784034"
@@ -869,7 +790,6 @@
     }
   },
   "GAS-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x349b9f2d599b353718ed4c9d50d1b2e0607493fd",
       "feed": "0x96a3297299fe1d908a90259ed08ad5a27b0adb48"
@@ -880,7 +800,6 @@
     }
   },
   "GBP-USD": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x6a1f0e6bed3cf7abe8d08eafc04ab5db72a75a11",
       "feed": "0x95d6a9e04d97a5cb47ae7671a27ba0ac960d9e4e"
@@ -891,7 +810,6 @@
     }
   },
   "GLM-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x3f77320ed9dd1aef2dacf3cf12cd7432e6ff4315",
       "feed": "0xa717fa6acc89edecef6c31dab157877c3f334702"
@@ -902,7 +820,6 @@
     }
   },
   "GNO-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xb59d5b4878328007ed36117b84cfd6835bda4f1a",
       "feed": "0x2dfca0eddc9c55ea34c7ac61901240a94c6513e7"
@@ -913,7 +830,6 @@
     }
   },
   "GOOGL-USD": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0x69e5debb20606d596785e7fd03f7b2bc5fd48dc5",
       "feed": "0x9a2bc42700843b1bfc3f7dd4d928e70b9a1b5df5"
@@ -924,7 +840,6 @@
     }
   },
   "GRASS-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x25aa4fe43e991ea878668af4d56559927fd753e7",
       "feed": "0x08d9b229131445cbeebf30870724ee3f6fec2c3a"
@@ -935,7 +850,6 @@
     }
   },
   "GRND-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x65828dba4665447dd7c5ae5b2d7c7d2f28c15d0d",
       "feed": "0x47b849c017d66987a8dd13e717ca695d032d34dd"
@@ -946,7 +860,6 @@
     }
   },
   "GRND-USDT": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0xe5e267aab2feb900e7f22c712dba87f3acb13239",
       "feed": "0xf3578a8a88fa2cbfd7a3187328cd4f2c6ed9f61a"
@@ -957,7 +870,6 @@
     }
   },
   "GRT-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x15cac1cdcfdf9b4363e1199cfbef739a8e539fe8",
       "feed": "0xe468e85ba9eeea15a28f2720a69350b6a1ee5283"
@@ -968,7 +880,6 @@
     }
   },
   "GT-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xff27ad8c8968346bb983353f114d66aa063cc116",
       "feed": "0x99e249ffa2765c5a0cfb370f852a7d3dc43d6b34"
@@ -979,7 +890,6 @@
     }
   },
   "HBAR-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x533dc18a35c1b8a284e3ac12f5ebcec449795ed9",
       "feed": "0xf8d491a5c06c7adcdf04f01f766dd8a8da09c95f"
@@ -990,7 +900,6 @@
     }
   },
   "HNT-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0x90fda4f47d7e6c0ad0f5b671643e330283ae6f57",
       "feed": "0x7e493b69791b4670836f575b6f5a8d8c0155bcf4"
@@ -1001,7 +910,6 @@
     }
   },
   "HOT-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0xef5d5ec95ec9aa221266676a2ec897c5a3ac413f",
       "feed": "0xd967f792b6dfc6a020578cb43e3f9b2ffec81961"
@@ -1012,7 +920,6 @@
     }
   },
   "HYPE-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x79e87f197fdad9d26b5dbadb5789e8f353c421b3",
       "feed": "0xb8e792985bffb1bc11fb50f32b08ebec98ad4adc"
@@ -1023,7 +930,6 @@
     }
   },
   "IDR-USD": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xb5eadd014365cdbb62f13c0e5d431bf68d5e02d3",
       "feed": "0x11c4a24826bd81f5df5f07bf928b51636df75c2c"
@@ -1034,7 +940,6 @@
     }
   },
   "IDRP-USDT": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0x90f6059a7e874f9f41e557ff05ad66a240f2144b",
       "feed": "0x58a67caa06720b6bc5e20b8c9f25c60b3e5212d4"
@@ -1045,7 +950,6 @@
     }
   },
   "IDRX-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x631a0c9457ed937a94ab49b274fbaeacde70dc60",
       "feed": "0x86d1314895d4d93b39c73224d614914ced09d31e"
@@ -1056,7 +960,6 @@
     }
   },
   "IMX-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x4550f716f714c1146d7665242730fd7e9e2d03ba",
       "feed": "0x368be5fce54704c63cc751f3d28e65d402a58b85"
@@ -1067,7 +970,6 @@
     }
   },
   "INJ-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x653eb3369c019059f581793089b14a7f5acbf9a4",
       "feed": "0x1fc38fc9ace429b4a8a90b0f90e5aab2e5c4c526"
@@ -1078,7 +980,6 @@
     }
   },
   "IOTA-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x8942d67ec1d7836cbb1a83e3d77ce916f601f078",
       "feed": "0xcfbfc9f44791341f7adbe3797eb8ad5e57ddbf7d"
@@ -1089,7 +990,6 @@
     }
   },
   "IQ-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x359087c43d5c0cfe232395f7c6e03ce491b327c0",
       "feed": "0x54ad834c1e308897b19399593d503af6f9bb55fc"
@@ -1100,7 +1000,6 @@
     }
   },
   "JASMY-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x24b2c675d9712bccd30db6e3b9d95da0cabae47b",
       "feed": "0x333fd2c282fd3d15cb84e530bebeefb95f2f6a9e"
@@ -1111,7 +1010,6 @@
     }
   },
   "JPY-USD": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x9eed0595681448866aad64a6de1490c01faa1b6a",
       "feed": "0x5aa7b27a7f74c30333bdfdb6ec1186fc132589c5"
@@ -1122,7 +1020,6 @@
     }
   },
   "JPYC-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x285474df0aae29ff29d13237e669a3e09455a5b9",
       "feed": "0xdb5638b2e785e67a9f162414461d1aadb422dc48"
@@ -1133,7 +1030,6 @@
     }
   },
   "JST-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x0c7d92e7fd65e5db0d838b0c4ac2ede6e5062158",
       "feed": "0xf35bf1a95ee9ed8bebb831938e2abc9ceff11125"
@@ -1144,7 +1040,6 @@
     }
   },
   "JTO-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xda63ad39d8a6a4b309023383aca908e0c02e50fa",
       "feed": "0x889e1eb77674c51448bc7d882b9b6e17f216df3f"
@@ -1155,7 +1050,6 @@
     }
   },
   "JUP-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x5b3e9d07b9012e24d91be6ddef53cab5b2673a4c",
       "feed": "0x9a7f7ba061d3ff677637dc27b69161862a6a8b04"
@@ -1166,7 +1060,6 @@
     }
   },
   "KAIA-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x0d275828cd89813605414d3629476e8168bdbeb1",
       "feed": "0xf2901e497bfea50168b083b94683194081bcce4b"
@@ -1177,7 +1070,6 @@
     }
   },
   "KAIA-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x9254cd72f207cc231a2307eac5e4bfa316eb0c2e",
       "feed": "0xe5eaed32b3abc15657d703d4996d830b7a064da4"
@@ -1188,7 +1080,6 @@
     }
   },
   "KAITO-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x9ec0d73bbb6dc1e49b27f4a14739bdf1f32183f8",
       "feed": "0x009933abdb71c1b12bf01e957d0f52ecd7649fc2"
@@ -1199,7 +1090,6 @@
     }
   },
   "KAS-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x9d666dac769affe71505972fd9c6976b439cd0cd",
       "feed": "0x3f609e8ef1a83c84e080ac912f33c8b37f277aa3"
@@ -1210,7 +1100,6 @@
     }
   },
   "KAVA-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x323dfbe78fd565f7b3e2b335ad8fa40c348be2e2",
       "feed": "0xa20bd3ca9a483e96745be06a8f0cc2ebdb7f2f38"
@@ -1221,7 +1110,6 @@
     }
   },
   "KNC-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xe23098c109366da47641c4a3c34937cce6a5079b",
       "feed": "0xef567aa3556b6587d24ba617054197b723c06576"
@@ -1232,7 +1120,6 @@
     }
   },
   "KRW-USD": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0xc90431adfa8ee2bfeb97d03800a6e6f765ab117b",
       "feed": "0x1b1508dbb318fec1b42648f455910547d6393efe"
@@ -1243,7 +1130,6 @@
     }
   },
   "KRWO-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x1f1653e98384452cd40fcde329a3c038d9dbed1a",
       "feed": "0xbe5c25b8dbfd31d6f6fbea659f2a5d5c278f8173"
@@ -1254,7 +1140,6 @@
     }
   },
   "KSM-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x825dfc69dac2e84a0ccc7dd8f175fceefbd6d085",
       "feed": "0x5099fa56c38554f1b137c2cc77d3c0958119cf7c"
@@ -1265,7 +1150,6 @@
     }
   },
   "LDO-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xa11c45bc36276edec45d607419603b062b6195be",
       "feed": "0x446c8d3ef75544cea254b02017b2f7d16ae1ac71"
@@ -1276,7 +1160,6 @@
     }
   },
   "LINK-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x2f141d92351e341e3e8b3eee657f4cc888a200b9",
       "feed": "0xf61848f4f14bafe8f26ffcac639de6f50dde4ccd"
@@ -1287,7 +1170,6 @@
     }
   },
   "LPT-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x2f5921da023ecd672479cc1f74bb59e9c481f143",
       "feed": "0x9152e5b5a96cf1bc8d5af9dd422b090f910fb78f"
@@ -1298,7 +1180,6 @@
     }
   },
   "LTC-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x16047900cf569e63441f0be392ada15ccd9e8b15",
       "feed": "0x605a57dd4fcf6b3cb12aee26b84f982b9c182700"
@@ -1309,7 +1190,6 @@
     }
   },
   "LUNC-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x9c12d0e3667d4744725ecb4d918306cbe67bb089",
       "feed": "0xcffe36c8b69505fc06d7952541ea6d828561f30b"
@@ -1320,7 +1200,6 @@
     }
   },
   "MANA-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xe096cf72b1ff7516b722fc2bb6234503efedd3b4",
       "feed": "0x7edaae22793fa04e44c474070069f46d8df88988"
@@ -1331,7 +1210,6 @@
     }
   },
   "MASK-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x92c9d5d70cdd1ce48cc55d3b240b3f9b5459811a",
       "feed": "0x57eb143e425390ad5bd2362acf560a175b4c9542"
@@ -1342,7 +1220,6 @@
     }
   },
   "MBL-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x7299582b4f17b212002106d1ef7cabb904c61d0e",
       "feed": "0x6a982a3411ae63bc4720b7770e02c31190cdb8a9"
@@ -1353,7 +1230,6 @@
     }
   },
   "MBX-KRW": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0x4d700eab8d99614370108886fe38f5f875b036c9",
       "feed": "0xdcc8cee678733758c3f65fe630cb9bfb4291b6cb"
@@ -1364,7 +1240,6 @@
     }
   },
   "MED-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xc66a689b5688f791de30272cf96bc402c6b648f8",
       "feed": "0x12fca8d4505b086dcac60ff8f2974db69b1ff14d"
@@ -1375,7 +1250,6 @@
     }
   },
   "MELANIA-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0x528b7fdb73488b7a6738d65501e190ae64cc6736",
       "feed": "0xdaaecd29a231a566ac6b4b4816e10812cc1c142a"
@@ -1386,7 +1260,6 @@
     }
   },
   "META-USD": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0x1cb272ef03b77c6696031e118ac514e519946c4b",
       "feed": "0x578b86159cc4f073ef80b685259b849ab80aa6ac"
@@ -1397,7 +1270,6 @@
     }
   },
   "MINA-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x1258ea371231e59a4084dd1c56fe168bee5e4bd6",
       "feed": "0x449af2c9bf9b15746ead059d089ce5706894d275"
@@ -1408,7 +1280,6 @@
     }
   },
   "MINA-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x1ba4c4ba68192f428158f0b6a35d2d78c228a4b7",
       "feed": "0x8f3e1edbd874f1efa25e7d8bedccfccad2ebcddf"
@@ -1419,7 +1290,6 @@
     }
   },
   "MLK-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xae38873d785d6b111d6bec3aa56aa34e9a920bd4",
       "feed": "0x01b6b0be72891cd23534577cec013aa99521f36d"
@@ -1430,7 +1300,6 @@
     }
   },
   "MNT-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xfd414b04f1c640bb7771ebac2445e0b2981f0421",
       "feed": "0xddb91da40d4f5970698a109c302fea4cbcde0067"
@@ -1441,7 +1310,6 @@
     }
   },
   "MORPHO-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x3785e07210f23d547120cf6d3c61a71e85522905",
       "feed": "0x8d8b5332cdc67988b64e25af638e1bb7ede5f53d"
@@ -1452,7 +1320,6 @@
     }
   },
   "MOVE-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x966c51829cf3b1f61db0fe00cad7ed694c74d297",
       "feed": "0x87cb79b9fbd0b58d2145c6996e8f64bcd6add3c6"
@@ -1463,7 +1330,6 @@
     }
   },
   "MSFT-USD": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0x331656097626db9ebf5ae97afb40d188e6a63dc6",
       "feed": "0x5009e3bdbded9e994e22bfd6c8923b15bc446b6f"
@@ -1474,7 +1340,6 @@
     }
   },
   "MTL-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xb32615168b0b63c353c3251b5677f96f693cee6d",
       "feed": "0x8300f49fa94ce7404f72e5fca1f31cebe97c21da"
@@ -1485,7 +1350,6 @@
     }
   },
   "MYR-USD": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x4b8905bc7ab9e073d03035a3d2999163f14121ae",
       "feed": "0x95b99103cb2a978e37317ac19ecb252f08e8d77c"
@@ -1496,7 +1360,6 @@
     }
   },
   "MYRC-USDT": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0xfca30b621af14c9ac68b6fe226a18bb4a33bf4ad",
       "feed": "0xceb1fc2faee3e2565a08c35190c7cc19fd93cb06"
@@ -1507,7 +1370,6 @@
     }
   },
   "NEAR-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xc70fe1af66f0bdf291559a2a05c192ad56c5f23f",
       "feed": "0xaa8962ba75ceee7befe104830a49bd1b4ecb3be9"
@@ -1518,7 +1380,6 @@
     }
   },
   "NEO-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xf25954651a6cfee01334a49d286715748cf02275",
       "feed": "0x62723a0f4bc1bec7016e130aba7f2a555a124bfe"
@@ -1529,7 +1390,6 @@
     }
   },
   "NEXO-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0x588917055315d083d2764cb5cef72e70bdd06337",
       "feed": "0xf6a068fe07ce2d754da7e1bff3901ea0507fb02a"
@@ -1540,7 +1400,6 @@
     }
   },
   "NFT-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0x21150fc1571d7dbad181565686a0aa6dc1934ea0",
       "feed": "0x0e5a99240ed24a7fae37b6b3ebab10c04ecf6b98"
@@ -1551,7 +1410,6 @@
     }
   },
   "NOT-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x694f83282485e573396fdf8e0f69fb6c94dd2223",
       "feed": "0xb87a036acbd26d6db8a2ceaab876bc28f69cbed0"
@@ -1562,7 +1420,6 @@
     }
   },
   "NVDA-USD": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0x155269bddff9172f80570e0fd6b1a2e18d79399d",
       "feed": "0xa7872dad293f7e4210126081ba16ff2b1d080c5f"
@@ -1573,7 +1430,6 @@
     }
   },
   "OKB-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0x2db082de0a4fea8d5f65dc9622638cc97c0c8a18",
       "feed": "0x466a959ce5a0490f74e358ffd90e48f23556089c"
@@ -1584,7 +1440,6 @@
     }
   },
   "ONDO-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xcb58bcdff5c5f16955e02aec0509ced4381c88ca",
       "feed": "0x02e67a8bb242543229868a74c5a157b83741f6db"
@@ -1595,7 +1450,6 @@
     }
   },
   "ONDO-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x31b48a77fadc1d09241582d28da2a979884da561",
       "feed": "0x5274ec853ba29c4b6447db81d496f0c30f81718c"
@@ -1606,7 +1460,6 @@
     }
   },
   "ONG-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x5879060dca7f7bc0a6ef1db8d3e94299af7c82b1",
       "feed": "0x85b23d30a808c6fb19b8e969c30ebca9a9be1efd"
@@ -1617,7 +1470,6 @@
     }
   },
   "OSMO-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0x2704b9521b5068b8c6141443bde81c0bbb736ca6",
       "feed": "0xe5641cace3204f8980ae9989fb518ced6a762048"
@@ -1628,7 +1480,6 @@
     }
   },
   "PAXG-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x357405f2d669b13c43a6887e9a34288d1bf2131e",
       "feed": "0xce0fa2b930b0b4384edad8ab6fb19e961d9da068"
@@ -1639,7 +1490,6 @@
     }
   },
   "PENDLE-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xef47265e67abc46ae1f20838a3c1f00a6b2dae2b",
       "feed": "0x57776cfba122af4f36c301a3fdebfcc89a62ad0f"
@@ -1650,7 +1500,6 @@
     }
   },
   "PENGU-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x90c87786c1890546ea11b311659f42ffc8ef3656",
       "feed": "0xccab3b86cce18f171d6f4413c93312a330b59c1b"
@@ -1661,7 +1510,6 @@
     }
   },
   "PEPE-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x95d6c881d21e1e48879cf956f5cdf60e448a6550",
       "feed": "0x1ad2894dcf4739f811badf9c9cbcffd68ed3b94b"
@@ -1672,7 +1520,6 @@
     }
   },
   "PEPE-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xcb7be2ae50c627158b5e45684d67cabb5df2de79",
       "feed": "0x63ac6512e96c532976918e201659f68e6b0c4923"
@@ -1683,7 +1530,6 @@
     }
   },
   "PER-KLAY": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0x4028ecf422b5a6ddb75e68fc98b079bc41e63630",
       "feed": "0x73fd23f8e20294429f850d3b4700f373f7dd68e8"
@@ -1694,7 +1540,6 @@
     }
   },
   "PHP-USD": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x9a15b23e54aa420afedbc556a29e0058ad3e4011",
       "feed": "0xc17e86c662dc99cd022799392adca07031566e1b"
@@ -1705,7 +1550,6 @@
     }
   },
   "PI-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0x221b24114ea8e2d42b434ffe25da508a73790543",
       "feed": "0x99001596aee7a80d0828f4d46a87f3da187d056e"
@@ -1716,7 +1560,6 @@
     }
   },
   "PNUT-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x17cbb1569e20cf7a92e0071e502339f211141887",
       "feed": "0xfa9dd49815301e0c087de57514ff25116c994530"
@@ -1727,7 +1570,6 @@
     }
   },
   "POL-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x24d26be38eec14274c38665aa525e321a60a33fe",
       "feed": "0x1bda11561370b7c5cf2e47a2230d6e41eb172d3e"
@@ -1738,7 +1580,6 @@
     }
   },
   "POL-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x5b7d890b74da610f140e84f65f1d88d4338bb785",
       "feed": "0xa9d432efff6009284d45c98127decd244d04b712"
@@ -1749,7 +1590,6 @@
     }
   },
   "POPCAT-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xa4eca289cde6106a2a86bb92cd4f37bfc12d8d0f",
       "feed": "0x6e7b26cb2be755e23837ee12779408509f934b18"
@@ -1760,7 +1600,6 @@
     }
   },
   "PYTH-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xe194ab61badbdf1c1c059942f21519f387d4ffd7",
       "feed": "0x60baf1c64e2184b1b29e669fbe867ef2f40949c0"
@@ -1771,7 +1610,6 @@
     }
   },
   "PYUSD-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x70735132018adebb5f8e121ba05fc8a60765d797",
       "feed": "0x135fc14441fa6afad6d6ba26cb4c53f12b3537b2"
@@ -1782,7 +1620,6 @@
     }
   },
   "QNT-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x4a557e71321e717c792725149af07790551a7982",
       "feed": "0xf6b33dba22850630e2d005c9eb1b0a6c3d646e29"
@@ -1793,7 +1630,6 @@
     }
   },
   "QTUM-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x00f326a32f3ceebe47f5fe2a0b1fcf7c4e49ab1a",
       "feed": "0xdaa0b63d11ebc2663afb5e39b7a407a3bd2aa607"
@@ -1804,7 +1640,6 @@
     }
   },
   "RAY-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x154c51d530ea16580b685d02635340737e5ca808",
       "feed": "0x1f677362984c98ed93a82c214e0f3d13d07a5c47"
@@ -1815,7 +1650,6 @@
     }
   },
   "RENDER-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xdf63864aac39c85223bb6f291520d04bf7636ed6",
       "feed": "0xc5c1ec045f3e5cc4b99460d15ad342eb88ce1fe1"
@@ -1826,7 +1660,6 @@
     }
   },
   "RON-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x23136137ad8f2aee1ba5c141922359a305627931",
       "feed": "0xcc904664f1dc0fe8b617115626b2dc011dc28697"
@@ -1837,7 +1670,6 @@
     }
   },
   "ROSE-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0x18da34fa8d1d9fc55611f94fd9ae02e1684d1502",
       "feed": "0xd061ad04e2b489ae84460b538daaeb61450b58da"
@@ -1848,7 +1680,6 @@
     }
   },
   "RSR-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xd9c61ea3149510671e502e73a690afb97faf9e35",
       "feed": "0x3df82bf024674639399198fae35396d266aaa2eb"
@@ -1859,7 +1690,6 @@
     }
   },
   "RUNE-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0xca50f7158dbbeb34b7668b049c8546ad54ebfcbe",
       "feed": "0x9a18e5489c810afb127a27a3e301fe6c13184d7f"
@@ -1870,7 +1700,6 @@
     }
   },
   "S-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x8580f8f95f3dc609a66fbcfdaeead8419112f3ef",
       "feed": "0xca02db6ab038fb9443925970cb0e4b9efe8ae93b"
@@ -1881,7 +1710,6 @@
     }
   },
   "SAFE-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0xad522c505bc1551ed858b6714499bb83332a054f",
       "feed": "0x4034585f6cac40e28c565a815fa48c6c50201901"
@@ -1892,7 +1720,6 @@
     }
   },
   "SAND-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xbbc07a6bfcd801fa0219063d948da3e4549906ec",
       "feed": "0xeeed076e634803981993d57b7f6bc3d73b9701c7"
@@ -1903,7 +1730,6 @@
     }
   },
   "SAND-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x9bf16f6f88641576aa169d5d0e7f3f7f62fdcdbd",
       "feed": "0xd6ab0bf378dde8121be6dab94513615fcb33f660"
@@ -1914,7 +1740,6 @@
     }
   },
   "SEI-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x3b86ff18b4ebf33be822468d40504d130a9ce964",
       "feed": "0x2d1c4cfc28803ceef1e44f5f98499d21bef15c7a"
@@ -1925,7 +1750,6 @@
     }
   },
   "SEI-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x8c4e22c698a73d4ec3f454b4732ba201d3641e57",
       "feed": "0xb1953b411246cbc2cb7aa2e05e2943772e807e26"
@@ -1936,7 +1760,6 @@
     }
   },
   "SFP-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x05e27d50354d16469e928e40baaac1b978ededb9",
       "feed": "0xff72be5fa52a43cc6b4e01d82b45b5be40979491"
@@ -1947,7 +1770,6 @@
     }
   },
   "SGD-USD": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xf7540b8b219440805d1360c4399b3250a7ae7d00",
       "feed": "0x7dc22ab7c7bbd49903f26b8d1725702afedefa72"
@@ -1958,7 +1780,6 @@
     }
   },
   "SHIB-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xf0cecabbc9ca87e7f56e4a327c592c4f7658d4b1",
       "feed": "0x45364d27f3af968539c01d9fdc6e844936e93779"
@@ -1969,7 +1790,6 @@
     }
   },
   "SHIB-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xd5097734aa03c8a2c07c21b7b0a84f11adc5a8b8",
       "feed": "0x5e8d5f0031e8a440032f7603d7559341d12e9ae5"
@@ -1980,7 +1800,6 @@
     }
   },
   "SKY-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xdfda185291d69f1bc1c161ebd266d9d52cf29fcc",
       "feed": "0x481cd8de4c797949e2fe1ca49940be4c365316d4"
@@ -1991,7 +1810,6 @@
     }
   },
   "SNT-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x4487c5f81e640204363de4ef2640cf6b19c0dd89",
       "feed": "0xff6afb9dad91b9a2ff865800959f845bd963c5b7"
@@ -2002,7 +1820,6 @@
     }
   },
   "SNX-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x39833f8942ef1c81a9bf1d21ff2ea4aa8b366f04",
       "feed": "0x766583dbc1b7e2ba2f206bbe330f1a8e6236448a"
@@ -2013,7 +1830,6 @@
     }
   },
   "SOL-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x9983d451f4424e8a58af05bf05a92c5b56975182",
       "feed": "0x75aa5161cdcb0483da56636bf495173ff9f53ea8"
@@ -2024,7 +1840,6 @@
     }
   },
   "SOL-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xa1d63586497f6de047df2ba4ce63718d07e9c7df",
       "feed": "0x4d64fe56e8fd4d478337d540cc69c9a5ac5eaa2c"
@@ -2035,7 +1850,6 @@
     }
   },
   "SONIC-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xe4b4dc059b74db6ebef76570e277c9cf635cf01c",
       "feed": "0x65c5b8c0460bd6da3a921cec6dcd84eb7786053a"
@@ -2046,7 +1860,6 @@
     }
   },
   "SPX-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0x976bc9456a7788f10e13a6b9a40ee242d8a64c92",
       "feed": "0xeaeaf1eb2640c98c09d52d1bbae08417d79bda25"
@@ -2057,7 +1870,6 @@
     }
   },
   "STKAIA-KAIA": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x94d0055db107a02726f5eeb592276a0c326e1244",
       "feed": "0x38cc6b45c1905097e94e8315d231e609a75d88bf"
@@ -2068,7 +1880,6 @@
     }
   },
   "STRK-KRW": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0x9f343a3522c3ce5ac05d5e053c1c1a508bcded6f",
       "feed": "0xb5156660169dd476aced441194510f2ddfab062f"
@@ -2079,7 +1890,6 @@
     }
   },
   "STX-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x0084d00bf8fe7cfe465d5514fbc677de3162fc5e",
       "feed": "0x62f05072a4bfd5c54b5a2ac3ef5e21da8c3e28f0"
@@ -2090,7 +1900,6 @@
     }
   },
   "SUI-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x58222376211550a3dee277cf817c939d8908ec32",
       "feed": "0x6864483a30a96c385aa8bc6faedd725cec77fd40"
@@ -2101,7 +1910,6 @@
     }
   },
   "SUI-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x77a22671472d64cda4fd000a8f3be0e96ac809e9",
       "feed": "0x5c1319c82e1e01e12de372a3e1737b69ce430f7d"
@@ -2112,7 +1920,6 @@
     }
   },
   "SUPER-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0xd4aa2204584b0f1148d39a78e846e2ff75c0b7cf",
       "feed": "0xb5d6b7383eda347a397519066fd53a7c35f9f98e"
@@ -2123,7 +1930,6 @@
     }
   },
   "TAO-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x148e8d7ee436f9094d099fc2d387d8ee9ec2697d",
       "feed": "0x2b0d4771effee40a432cc817d4f5896f0ef7b43d"
@@ -2134,7 +1940,6 @@
     }
   },
   "TFUEL-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xdb7cba1973dea7fa7e9bbf29eab155cad89266b9",
       "feed": "0xd9e9220703cfc98832dccdf30c25a2653de83361"
@@ -2145,7 +1950,6 @@
     }
   },
   "THETA-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xddb21a9bbb9b42b4e71184960c3739d6d85cadf6",
       "feed": "0x58a2e7b16a944e58f8e6ba3f7f5b525401f1b292"
@@ -2156,7 +1960,6 @@
     }
   },
   "TIA-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xd0190c84b377a1f93b184ac620d1ad7734022ea9",
       "feed": "0x30219880c51ab0391a8a8f7abfacd6675556e38c"
@@ -2167,7 +1970,6 @@
     }
   },
   "TRUMP-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xb8f3cd89be344e2b155d280295f7fa516ec86826",
       "feed": "0x86066c24febdcc18fbaa14c01d57556d9dd13f29"
@@ -2178,7 +1980,6 @@
     }
   },
   "TRX-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x56139df5fd86f907ae1c20edc45bfa1d69da3fae",
       "feed": "0x5034cbedacce2bfc7ee4783213e525ac90f134d8"
@@ -2189,7 +1990,6 @@
     }
   },
   "TRX-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x4090a4ea2f626463b71afefdbd5d602df0fb43cd",
       "feed": "0x9cc98bdda2e707826c0dfeb6ae74d14acc404436"
@@ -2200,7 +2000,6 @@
     }
   },
   "TSLA-USD": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0x80ae7af81e37a612a6e019f146154351db508e63",
       "feed": "0xa41afaf321029e2a8e495886218e299fec87cbbd"
@@ -2211,7 +2010,6 @@
     }
   },
   "TUSD-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xfa39d0895a73d761f361d16caef0d000499b8705",
       "feed": "0xdf2a68a8ac67d58d2552d544139d39fc3fffcf4c"
@@ -2222,7 +2020,6 @@
     }
   },
   "TWT-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x151e9d1abc3c76a884ddf1eb49f2c14e211f1e8f",
       "feed": "0x5e0488e7647fcf54cfcd5d27d9f77ff32f4152e1"
@@ -2233,7 +2030,6 @@
     }
   },
   "UNI-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x0c523429a32e8597c3bff73923d24f4c0b566afe",
       "feed": "0x23539a33a12b63faf45e63755ca54380e1e71c06"
@@ -2244,7 +2040,6 @@
     }
   },
   "USDC-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x2a6c17ec5639d495e78bfb0be145b8d575bc9bf2",
       "feed": "0x09ca669ece35558bb8148fd8a26cb5a7a3e00c71"
@@ -2255,7 +2050,6 @@
     }
   },
   "USDE-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x25afcb007a05293f813aa581799c4df9fa4d4583",
       "feed": "0x52370f672e714962794d9abfff0c3132c6668230"
@@ -2266,7 +2060,6 @@
     }
   },
   "USDT-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x93ce21a0c7876de6c6f4b611a4cb4c83ab2f11ad",
       "feed": "0xe9b5cc24d4833dd173c94322aef19340d13967e2"
@@ -2277,7 +2070,6 @@
     }
   },
   "USDT-USD": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xa7c4c292ed720b1318f415b106a443dc1f052994",
       "feed": "0x08e940022fb70b49e33f27660987b6e12cbeb4fb"
@@ -2288,7 +2080,6 @@
     }
   },
   "VET-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xc0b9a06d56bc9a5f700436f9ea9412cb722b9c95",
       "feed": "0xbf370df7cf66c6b9ff0058cf827ed6e639923688"
@@ -2299,7 +2090,6 @@
     }
   },
   "VIRTUAL-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x4f7cf247bf3d7f105db2d9a73f095310471b4ceb",
       "feed": "0x4842f03319a0b4e9f77fa843f961cd6cb06ec4ca"
@@ -2310,7 +2100,6 @@
     }
   },
   "VND-USD": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0xed179485c541b7cad333d1f3bd95d437c3ce9ccb",
       "feed": "0x4dfc2d9e14aa0455ca99438617b74084a0349a64"
@@ -2321,7 +2110,6 @@
     }
   },
   "VTHO-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0xdfe6ac2ad2ac493046394a94c1a9cd033122efa1",
       "feed": "0xba05cf48ff4b782c378a29c3a025cd6ca26039b8"
@@ -2332,7 +2120,6 @@
     }
   },
   "W-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xf40e8393c48abc1d14e0e5947ab51705fee73c59",
       "feed": "0x62d049d953f0469f44161d4d78bb8c1a65343c33"
@@ -2343,7 +2130,6 @@
     }
   },
   "WALK-KAIA": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0xdc087d68e7ddf10265a0ce07f5f575e6f082806c",
       "feed": "0x6838fd21de1cdd71e9f66eae39fca09d1f2571e5"
@@ -2354,7 +2140,6 @@
     }
   },
   "WAVES-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xd74e8df81873f11ce1a43688a608aae7cee07002",
       "feed": "0xf512d6d24bcd33656a3e6a739eebefe6a5ea303c"
@@ -2365,7 +2150,6 @@
     }
   },
   "WEMIX-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0xcdf1dbc6d4a7a983b06d61efb4d125b97eff9258",
       "feed": "0xf849f54f18ef9900d844e935f40dc03149462fc9"
@@ -2376,7 +2160,6 @@
     }
   },
   "WIF-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xd0f53f63aa1ed0702173b11c5e1933cf43b3d1c4",
       "feed": "0x6daf93954b037570301684111c565622a21ab978"
@@ -2387,7 +2170,6 @@
     }
   },
   "WLD-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xee206ddc549758d93f2de0b96ed2b096dd9395a5",
       "feed": "0xb7a4364c7db532b4434a560b8da130f5eb5d41dd"
@@ -2398,7 +2180,6 @@
     }
   },
   "WLD-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x851d9d87c7f2cafc6932814167af52f20617cea6",
       "feed": "0x5879f13ec94e0e7b47e2c291f01d7ac47c435268"
@@ -2409,7 +2190,6 @@
     }
   },
   "XAUT-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x782c198a6732539df6301b367305f6f8190de390",
       "feed": "0xc71ede366f1a088b770968b5756db6e4b939e87a"
@@ -2420,7 +2200,6 @@
     }
   },
   "XCH-USDT": {
-    "tag": "standard",
     "mainnet": {
       "proxy": "0x9648306ab2d0e3ee782cb13acb09f57bb99fd0fe",
       "feed": "0x51d701d90527f2d0d5a6a96b96b0b322f450b9b1"
@@ -2431,7 +2210,6 @@
     }
   },
   "XCN-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x5b1a49a773780c202c734ccac894a13c9d544992",
       "feed": "0xc84ff47fdc649a17beccd98e130529c83ed5d727"
@@ -2442,7 +2220,6 @@
     }
   },
   "XEC-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x695dfd8ce789035a7a0e0a76abfcab4a0b2943df",
       "feed": "0x1a97e31bb0f16b3949c201c57d7f32ba8a8a38b9"
@@ -2453,7 +2230,6 @@
     }
   },
   "XLM-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x464fe5e801b46735bdb0abbda0287b94d310c379",
       "feed": "0x3d8c22b008de63eabc3bbbe460b9a5ced1b48b13"
@@ -2464,7 +2240,6 @@
     }
   },
   "XMR-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xc0ca02dab61566639c6ec00a4e9d464f0334ab77",
       "feed": "0x72d9d583db99a23b8a0d1b1e95cbc8b30e2b3711"
@@ -2475,7 +2250,6 @@
     }
   },
   "XRP-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x56264fe366ea36ab0d1a39fd5f279bb5de3dc6d5",
       "feed": "0x11351421ae31d51c0bdc980a0c1b1555414abad4"
@@ -2486,7 +2260,6 @@
     }
   },
   "XRP-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x1dc0ce0328fee5c52f1ef4f8060fda2a876cbe4f",
       "feed": "0xc5cc1e6162d03e148317dff11a8c465c24578378"
@@ -2497,7 +2270,6 @@
     }
   },
   "XSGD-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x62b70f07b6506cfa7bee2ca0ee9d7aff7772f20d",
       "feed": "0x9f5b94c9b5a63b34d81428060b23cf70bfb7ed5d"
@@ -2508,7 +2280,6 @@
     }
   },
   "XTZ-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x4df3595bd87af99bb3b4de5e2904cbd42cd2cb49",
       "feed": "0x5160c30f11e6cccd01b3807f49d7265104c2b11b"
@@ -2519,7 +2290,6 @@
     }
   },
   "ZETA-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x139727b7d5c123d0668907793d0cdbcfbfc990b3",
       "feed": "0xd0207917adb5aaf88203cba1582a79af03bacb58"
@@ -2530,7 +2300,6 @@
     }
   },
   "ZIL-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x9ea22f0d66b82e445ab3aff47b6d3dc56fb844af",
       "feed": "0x6aad115dc12011d3eb2e778c5a6ad5cabb006d73"
@@ -2541,7 +2310,6 @@
     }
   },
   "ZK-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0xf6b5440c69e07681e0ecfde6b797db85599a780b",
       "feed": "0x1da491fe607c150ec95bd64cf6d10307deb370b4"
@@ -2552,7 +2320,6 @@
     }
   },
   "ZK-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0xc70ef7aa5a85e19afffd17392c2f761fc1db3fac",
       "feed": "0xf5d4135e43f0df94fba114dadd53ab2931330ca5"
@@ -2563,7 +2330,6 @@
     }
   },
   "ZKJ-USDT": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x40c893995773bfc860ed98b0c452d50cfb193e7a",
       "feed": "0x081e3738f02b52891ed6d5e3429b53054d6f9ad4"
@@ -2574,7 +2340,6 @@
     }
   },
   "ZP-KAIA": {
-    "tag": "single",
     "mainnet": {
       "proxy": "0x77cd7ff0deb9c976d4e795ce851318e87db64b1e",
       "feed": "0xd4c5b10b6e8adcbdfe945b4f5a122ef278b51cd0"
@@ -2585,7 +2350,6 @@
     }
   },
   "ZRO-KRW": {
-    "tag": "basic",
     "mainnet": {
       "proxy": "0x5536eb1b6b1e182c74ee2464357db48186693f81",
       "feed": "0x95c7c48cbe552c6e01ed247b0ccc74ccfb1e9fea"
@@ -2596,7 +2360,6 @@
     }
   },
   "ZRO-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x1a49ccaf35a5f76258406899edab0f0269fe0e54",
       "feed": "0x8401764297571b6f4a26df11936c51e4bd79db66"
@@ -2607,7 +2370,6 @@
     }
   },
   "ZRX-USDT": {
-    "tag": "premium",
     "mainnet": {
       "proxy": "0x3ba49f89d1d715120cc1f7242e70c0c1c3fb1d66",
       "feed": "0x5a46731ac7d5846c8d388f73777f88b40b2d02c1"
