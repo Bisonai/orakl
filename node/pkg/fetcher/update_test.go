@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"bisonai.com/orakl/node/pkg/bus"
+	errorSentinel "bisonai.com/orakl/node/pkg/error"
 	"bisonai.com/orakl/node/pkg/nodeconfig"
 	"bisonai.com/orakl/node/pkg/websocketfetcher"
 	"bisonai.com/orakl/node/pkg/websocketfetcher/common"
@@ -49,10 +50,10 @@ func newUpdateApp(t *testing.T, ctx context.Context, entries ...nodeconfig.Entry
 		return state, nil
 	}
 	t.Cleanup(func() { buildFetcherState = orig })
-	// updateEntry sources never answer and are fetched hourly: don't wait
-	slack := newHTTPFeedSlack
-	newHTTPFeedSlack = -2 * time.Hour
-	t.Cleanup(func() { newHTTPFeedSlack = slack })
+	// updateEntry sources never answer: don't wait
+	timeout := newHTTPFeedTimeout
+	newHTTPFeedTimeout = 0
+	t.Cleanup(func() { newHTTPFeedTimeout = timeout })
 	require.NoError(t, app.initialize(ctx))
 	require.NoError(t, app.startAll(ctx))
 	t.Cleanup(func() { _ = app.stopAll(ctx) })
@@ -186,7 +187,7 @@ func TestUpdateWaitsForNewHTTPSource(t *testing.T) {
 		return e
 	}
 	app := newUpdateApp(t, ctx, entry("http://127.0.0.1:1"))
-	newHTTPFeedSlack = 5 * time.Second
+	newHTTPFeedTimeout = 5 * time.Second
 	id := app.Configs.Configs()[0].ID
 	oldFetcher, oldAggregator := app.Fetchers[id], app.LocalAggregators[id]
 
@@ -234,12 +235,12 @@ func TestUpdateSwitchesPairsIndependentlyAndIsInterruptible(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app := newUpdateApp(t, ctx, fastEntry("fast", "http://127.0.0.1:1"), fastEntry("dead", "http://127.0.0.1:1"), fastEntry("gone", srv.URL))
-	newHTTPFeedSlack = time.Hour
+	newHTTPFeedTimeout = time.Hour
 	ids := map[string]int32{}
 	for _, config := range app.Configs.Configs() {
 		ids[config.Name] = config.ID
 	}
-	before := app.LocalAggregators
+	before, deadFetcher := app.LocalAggregators, app.Fetchers[ids["dead"]]
 	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{fastEntry("fast", srv.URL), fastEntry("dead", "http://127.0.0.1:2")}))
 
 	send := func(command string) chan bus.MessageResponse {
@@ -261,16 +262,22 @@ func TestUpdateSwitchesPairsIndependentlyAndIsInterruptible(t *testing.T) {
 	default:
 	}
 
+	// the bad change of "dead" is reverted
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{fastEntry("fast", srv.URL), fastEntry("dead", "http://127.0.0.1:1")}))
 	select {
 	case resp := <-send(bus.UPDATE_FETCHER_APP):
 		assert.True(t, resp.Success, resp.Args)
-		assert.Equal(t, "no changes, 2 pairs kept", resp.Args["summary"])
+		assert.Equal(t, "removed: gone; kept: 2 of 2 pairs", resp.Args["summary"])
 	case <-time.After(5 * time.Second):
 		t.Fatal("second update blocked by the wait of the first")
 	}
 	first := <-update
-	assert.Equal(t, "changed: dead, fast; removed: gone; kept: 0 of 2 pairs", first.Args["summary"])
-	assert.NotSame(t, before[ids["dead"]], app.LocalAggregators[ids["dead"]])
+	assert.False(t, first.Success)
+	assert.Equal(t, errorSentinel.ErrFetcherUpdateSuperseded.Error(), first.Args["error"])
+	assert.NotSame(t, before[ids["fast"]], app.LocalAggregators[ids["fast"]])
+	assert.Same(t, before[ids["dead"]], app.LocalAggregators[ids["dead"]], "not switched")
+	assert.Same(t, deadFetcher, app.Fetchers[ids["dead"]])
+	assert.True(t, deadFetcher.isRunning)
 	assert.NotContains(t, app.LocalAggregators, ids["gone"])
 }
 
@@ -292,7 +299,7 @@ func TestUpdateWaitsForNewMultiplier(t *testing.T) {
 	}
 	require.Eventually(t, func() bool { return age() < time.Second }, 5*time.Second, 10*time.Millisecond)
 
-	newHTTPFeedSlack = 5 * time.Second
+	newHTTPFeedTimeout = 5 * time.Second
 	multiplier := "M"
 	x := fastEntry("X", srv.URL)
 	x.MultiplyBy = &multiplier
@@ -312,4 +319,16 @@ func TestUpdateWaitsForNewMultiplier(t *testing.T) {
 		t.Fatal("did not switch once the multiplier had a value")
 	}
 	require.Eventually(t, func() bool { return age() < 500*time.Millisecond }, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestHasPrice(t *testing.T) {
+	now, old := time.Now(), time.Now().Add(-time.Hour)
+	mid := Config{PriceSource: PriceSourceMid}
+	book := &FeedData{BookOnly: true, Timestamp: &now, Bid: 100, Ask: 101, BookTimestamp: &now}
+	wide := &FeedData{BookOnly: true, Timestamp: &now, Bid: 100, Ask: 200, BookTimestamp: &now}
+	assert.True(t, hasPrice(book, mid, now))
+	assert.False(t, hasPrice(book, Config{}, now), "no trade yet")
+	assert.False(t, hasPrice(wide, mid, now))
+	assert.True(t, hasPrice(&FeedData{Timestamp: &now}, Config{}, now))
+	assert.False(t, hasPrice(&FeedData{Timestamp: &old}, Config{}, now), "left from an earlier time")
 }

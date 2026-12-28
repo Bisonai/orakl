@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"bisonai.com/orakl/node/pkg/common/types"
@@ -24,7 +23,8 @@ const takeoverLiveAge = time.Minute
 // (fetcher.MidBookMaxAge): that long it must not be replaced by data without one.
 const usableBookAge = 5 * time.Minute
 
-// takeoverTimeoutMax keeps an update below the default timeout of the admin CLI.
+// takeoverTimeoutMax keeps an update, which waits for the new feeds of these
+// connections, below the default timeout of the admin CLI.
 const takeoverTimeoutMax = 4 * time.Minute
 
 // Bound of the wait for a replacement to deliver every live feed it takes over:
@@ -35,6 +35,9 @@ const takeoverTimeoutMax = 4 * time.Minute
 var (
 	takeoverTimeout        = 30 * time.Second
 	takeoverTimeoutPerFeed = time.Second
+	// takeoverGrace is for a replacement that delivers its first data only after
+	// the timeout.
+	takeoverGrace = 10 * time.Second
 )
 
 type providerKey struct {
@@ -43,22 +46,25 @@ type providerKey struct {
 }
 
 // provider is one exchange (or DEX) with its own connection and lifetime, so
-// BeginUpdate can replace it without touching the others.
+// an update can replace it without touching the others.
 type provider struct {
 	key     providerKey
 	feeds   []common.Feed
 	fetcher common.FetcherInterface
-	cancel  context.CancelFunc // nil until started
+	ctx     context.Context // of the current run
+	cancel  context.CancelFunc
+	started time.Time
 	// tap, if set, receives the fetcher's data before the App's buffer does
 	tap *takeoverTap
 }
 
 func (p *provider) start(ctx context.Context) {
-	ctx, p.cancel = context.WithCancel(ctx)
+	p.ctx, p.cancel = context.WithCancel(ctx)
+	p.started = time.Now()
 	if p.tap != nil {
-		go p.tap.run(ctx)
+		go p.tap.run(p.ctx)
 	}
-	go p.fetcher.Run(ctx)
+	go p.fetcher.Run(p.ctx)
 }
 
 func (p *provider) stop() {
@@ -95,40 +101,54 @@ func (n takeoverNeed) metBy(fd *common.FeedData) bool {
 type takeoverTap struct {
 	in       chan *common.FeedData
 	out      chan<- *common.FeedData
-	needs    map[int32]takeoverNeed // owned by the first run
+	needs    map[int32]takeoverNeed // owned by run
+	first    chan struct{}          // closed on the first data
 	covered  chan struct{}
-	released chan struct{} // closed when the previous connection is given up
+	released chan struct{} // closed when the previous connection is stopped
+}
 
-	// a stopped and restarted App runs the same tap again
-	coverOnce sync.Once
+func newTakeoverTap(size int, out chan<- *common.FeedData, needs map[int32]takeoverNeed) *takeoverTap {
+	return &takeoverTap{
+		in:       make(chan *common.FeedData, size),
+		out:      out,
+		needs:    needs,
+		first:    make(chan struct{}),
+		covered:  make(chan struct{}),
+		released: make(chan struct{}),
+	}
+}
+
+// forwardOnly is t for a restarted App: there is no previous connection any more.
+func (t *takeoverTap) forwardOnly() *takeoverTap {
+	next := newTakeoverTap(0, t.out, nil)
+	next.in = t.in // the fetcher's buffer
+	return next
 }
 
 func (t *takeoverTap) run(ctx context.Context) {
-	// After the hand-over it only forwards: needs still belongs to the run that
-	// went through it, which may be ending while a restarted App runs this one.
 	needs, released := t.needs, t.released
-	select {
-	case <-released:
-		needs, released = nil, nil
-	default:
-	}
 	waiting := 0
 	for _, need := range needs {
 		if need.live {
 			waiting++
 		}
 	}
+	delivered, covered := false, false
 	for {
-		if waiting == 0 {
-			t.coverOnce.Do(func() { close(t.covered) })
+		if waiting == 0 && !covered {
+			covered = true
+			close(t.covered)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-released:
-			released = nil
-			needs, waiting = nil, 0
+			needs, released, waiting = nil, nil, 0
 		case fd := <-t.in:
+			if !delivered {
+				delivered = true
+				close(t.first)
+			}
 			if need, ok := needs[fd.FeedID]; ok {
 				if need.lacks(fd) {
 					continue
@@ -147,27 +167,24 @@ func (t *takeoverTap) run(ctx context.Context) {
 	}
 }
 
-// Update is a hand-over in progress: replacements run next to the connections
-// they replace until Finish.
-type Update struct {
-	app      *App
-	changed  []string
-	previous []*provider // to stop
-	started  []*provider
-	begin    time.Time
+// handover is a previous connection that still runs, and its replacement (nil:
+// the provider was removed).
+type handover struct {
+	old, next *provider
 }
 
-// BeginUpdate applies the feeds of configs to the running App. It starts a
-// replacement for each provider whose feeds changed and returns. The previous
-// connections, also those of removed providers, keep running until Finish: the
-// caller first switches everything that reads a changed feed, and waits for
-// Ready. All other connections, and
+// BeginUpdate applies the feeds of configs to the running App: it starts a
+// replacement for each provider whose feeds changed and returns the names of all
+// that changed, sorted. The previous connections, also those of removed
+// providers, keep running at least until FinishUpdate, so that the caller can
+// first switch everything that reads a changed feed. All other connections, and
 // the chain reader with its RPC connections, stay as they are. On error nothing
 // changed.
 //
-// The App must be running, and an update must not overlap Start, Stop or
-// another update.
-func (a *App) BeginUpdate(ctx context.Context, configs []nodeconfig.ConfigFeeds) (*Update, error) {
+// Without FinishUpdate, the previous connections stay for the next update to
+// finish. The App must be running, and the update methods must not overlap each
+// other, Start or Stop.
+func (a *App) BeginUpdate(ctx context.Context, configs []nodeconfig.ConfigFeeds) ([]string, error) {
 	appConfig := a.config
 	appConfig.feedsByType = feedsByType(configs)
 	wanted := make(map[providerKey][]common.Feed)
@@ -178,20 +195,23 @@ func (a *App) BeginUpdate(ctx context.Context, configs []nodeconfig.ConfigFeeds)
 		wanted[providerKey{name: name, dex: true}] = feeds
 	}
 
-	u := &Update{app: a}
+	// a provider removed by an unfinished update and wanted again still runs
+	a.handovers = slices.DeleteFunc(a.handovers, func(h handover) bool {
+		if h.next != nil || len(wanted[h.old.key]) == 0 || a.providers[h.old.key] != nil {
+			return false
+		}
+		a.setProvider(h.old)
+		return true
+	})
+
 	// build every replacement before starting any
+	var replacements []*provider
 	for key, feeds := range wanted {
 		old := a.providers[key]
 		if len(feeds) == 0 || old != nil && EqualFeeds(old.feeds, feeds) {
 			continue
 		}
-		tap := &takeoverTap{
-			in:       make(chan *common.FeedData, appConfig.BufferSize),
-			out:      a.buffer,
-			needs:    a.takeoverNeeds(old, feeds),
-			covered:  make(chan struct{}),
-			released: make(chan struct{}),
-		}
+		tap := newTakeoverTap(appConfig.BufferSize, a.buffer, a.takeoverNeeds(old, feeds))
 		var p *provider
 		if key.dex {
 			p = a.newDexProvider(appConfig, key.name, feeds, tap.in)
@@ -202,76 +222,109 @@ func (a *App) BeginUpdate(ctx context.Context, configs []nodeconfig.ConfigFeeds)
 			}
 		}
 		p.tap = tap
-		u.started = append(u.started, p)
+		replacements = append(replacements, p)
 	}
 
 	a.config = appConfig
+	var changed []string
 	for key, old := range a.providers {
 		if len(wanted[key]) == 0 && len(old.feeds) > 0 {
-			u.previous = append(u.previous, old)
-			u.changed = append(u.changed, key.name)
+			a.handovers = append(a.handovers, handover{old: old})
+			changed = append(changed, key.name)
 			delete(a.providers, key)
 		}
 	}
-	for _, p := range u.started {
+	for _, p := range replacements {
 		if old := a.providers[p.key]; old != nil {
-			u.previous = append(u.previous, old)
+			a.handovers = append(a.handovers, handover{old: old, next: p})
 		}
-		u.changed = append(u.changed, p.key.name)
+		changed = append(changed, p.key.name)
 		a.setProvider(p)
 		p.start(a.runCtx)
 	}
-	slices.Sort(u.changed)
-
-	u.begin = time.Now()
-	return u, nil
+	slices.Sort(changed)
+	return changed, nil
 }
 
-// Changed lists the providers that were added, replaced or removed.
-func (u *Update) Changed() []string {
-	return u.changed
-}
-
-// Finish stops the previous connections. It must be called once.
-func (u *Update) Finish() {
-	for _, old := range u.previous {
-		old.stop()
-	}
-	for _, p := range u.started {
-		close(p.tap.released)
-	}
-	if u.app.chainReader != nil {
-		u.app.chainReader.RetainMetrics(u.app.chainIds())
-	}
-}
-
-// Ready reports whether every replacement delivers every live feed it takes over,
-// or had its time to.
-func (u *Update) Ready() bool {
-	for _, p := range u.started {
-		select {
-		case <-p.tap.covered:
-		default:
-			// also when a thinly traded pair had no trade meanwhile
-			if time.Now().Before(u.begin.Add(p.takeoverTimeout())) {
-				return false
-			}
+// Deadline is when every connection should deliver all its feeds at the latest.
+func (a *App) Deadline() time.Time {
+	var deadline time.Time
+	for _, p := range a.providers {
+		if d := p.deadline(); d.After(deadline) {
+			deadline = d
 		}
 	}
-	return true
+	return deadline
 }
 
-// Deadline is when Ready is true at the latest.
-func (u *Update) Deadline() time.Time {
-	var timeout time.Duration
-	for _, p := range u.started {
-		timeout = max(timeout, p.takeoverTimeout())
+func (p *provider) deadline() time.Time {
+	return p.started.Add(min(takeoverTimeout+time.Duration(len(p.feeds))*takeoverTimeoutPerFeed, takeoverTimeoutMax))
+}
+
+// FinishUpdate lets go of the previous connections. That of a removed provider
+// stops now, any other one in the background once its replacement took over.
+func (a *App) FinishUpdate() {
+	chains := a.chainIds()
+	a.usedChains.Store(&chains)
+	reader := a.chainReader
+	retainChains := func() {
+		if reader != nil {
+			reader.RetainMetrics(*a.usedChains.Load())
+		}
 	}
-	return u.begin.Add(timeout)
+	for _, h := range a.handovers {
+		if h.next == nil {
+			h.old.stop()
+			continue
+		}
+		tap, deadline := h.next.tap, h.next.deadline()
+		ctx, name, old := h.next.ctx, h.next.key.name, h.old
+		go func() {
+			tap.awaitTakeover(ctx, name, deadline)
+			old.stop()
+			close(tap.released)
+			retainChains()
+		}()
+	}
+	a.handovers = nil
+	retainChains()
 }
 
-func (p *provider) takeoverTimeout() time.Duration {
-	return min(takeoverTimeout+time.Duration(len(p.feeds))*takeoverTimeoutPerFeed, takeoverTimeoutMax)
+// awaitTakeover returns once the replacement delivers every live feed it takes
+// over, or at the deadline. A replacement without any data by then doesn't work
+// (yet), so it waits on: the previous connection may be the only working one.
+func (t *takeoverTap) awaitTakeover(ctx context.Context, name string, deadline time.Time) {
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case <-t.covered:
+		return
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	select {
+	case <-t.first:
+		// expected when a thinly traded pair had no trade meanwhile
+		log.Info().Str("Player", "WebsocketFetcher").Str("provider", name).
+			Msg("new connection has not delivered every feed yet, closing the previous one")
+		return
+	default:
+	}
+	log.Warn().Str("Player", "WebsocketFetcher").Str("provider", name).
+		Msg("new connection has not delivered anything, keeping the previous one until it does")
+	select {
+	case <-t.first:
+	case <-ctx.Done():
+		return
+	}
+	grace := time.NewTimer(takeoverGrace)
+	defer grace.Stop()
+	select {
+	case <-t.covered:
+	case <-ctx.Done():
+	case <-grace.C:
+	}
 }
 
 // takeoverNeeds returns what old (nil: none) supplies for the feeds it has in

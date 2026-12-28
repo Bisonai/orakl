@@ -88,6 +88,8 @@ type Fetcher struct {
 	isRunning         bool
 	latestFeedDataMap *LatestFeedDataMap
 	circuitBreakers   *circuitBreakerMap
+	// fetchAtStart: Run fetches at once, not only after one interval
+	fetchAtStart bool
 }
 
 type LocalAggregator struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bisonai.com/orakl/node/pkg/chain/websocketchainreader"
@@ -117,8 +118,12 @@ func WithLatestFeedDataMap(latestFeedDataMap *types.LatestFeedDataMap) AppOption
 }
 
 type App struct {
+	// usedChains are the chain IDs of the DEX feeds in use since the last update
+	usedChains atomic.Pointer[[]string]
+
 	providers         map[providerKey]*provider
-	config            AppConfig // of the last Init or update
+	handovers         []handover // begun by BeginUpdate, for FinishUpdate
+	config            AppConfig  // of the last Init or update
 	buffer            chan *common.FeedData
 	storeInterval     time.Duration
 	chainReader       *websocketchainreader.ChainReader
@@ -290,6 +295,9 @@ func (a *App) Start(ctx context.Context) {
 	}
 
 	for _, p := range a.providers {
+		if p.tap != nil {
+			p.tap = p.tap.forwardOnly()
+		}
 		p.start(ctxWithCancel)
 	}
 
@@ -312,6 +320,7 @@ func (a *App) Stop() {
 		a.cancel()
 		a.cancel = nil
 		a.runCtx = nil
+		a.handovers = nil // all stopped
 	}
 }
 

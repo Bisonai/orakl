@@ -168,5 +168,6 @@ func TestSetGivesRedefinedFeedNewID(t *testing.T) {
 	second := set(`{"url":"a","multiplyBy":"USDC-USDT"}`)
 	assert.Equal(t, second, set(`{ "multiplyBy": "USDC-USDT",  "url": "a" }`), "formatting and key order don't count")
 	assert.NotEqual(t, first, second)
+	assert.Equal(t, first, set(`{"url":"a"}`), "reverted")
 	assert.Equal(t, second, set(`{"url":"a","multiplyBy":"USDC-USDT"}`))
 }

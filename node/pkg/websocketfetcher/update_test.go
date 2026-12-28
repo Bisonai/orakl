@@ -180,13 +180,12 @@ func newUpdateHarness(t *testing.T, entries ...nodeconfig.Entry) *updateHarness 
 
 // update runs a whole update, without anything to switch before Finish.
 func (h *updateHarness) update() ([]string, error) {
-	u, err := h.app.BeginUpdate(context.Background(), h.store.ConfigsWithFeeds())
+	changed, err := h.app.BeginUpdate(context.Background(), h.store.ConfigsWithFeeds())
 	if err != nil {
 		return nil, err
 	}
-	assert.Eventually(h.t, u.Ready, 10*time.Second, time.Millisecond)
-	u.Finish()
-	return u.Changed(), nil
+	h.app.FinishUpdate()
+	return changed, nil
 }
 
 func setTakeoverTimeout(t *testing.T, d time.Duration) {
@@ -225,15 +224,9 @@ func TestUpdateTakesOverBeforeStoppingPrevious(t *testing.T) {
 	xrp := nodeconfig.Entry{Name: "XRP-USDT", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "xrp")}}
 	h.set(btc, eth, xrp)
 
-	type result struct {
-		changed []string
-		err     error
-	}
-	done := make(chan result, 1)
-	go func() {
-		changed, err := h.update()
-		done <- result{changed, err}
-	}()
+	changed, err := h.update()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"binance"}, changed)
 
 	require.Eventually(t, func() bool { return len(h.fetchers("binance")) == 2 && h.fetchers("binance")[1].running() }, time.Second, time.Millisecond)
 	next := h.fetchers("binance")[1]
@@ -248,13 +241,6 @@ func TestUpdateTakesOverBeforeStoppingPrevious(t *testing.T) {
 
 	// neither the new feed nor the source that was already silent is waited for
 	next.send(ethID, 4)
-	select {
-	case r := <-done:
-		require.NoError(t, r.err)
-		assert.Equal(t, []string{"binance"}, r.changed)
-	case <-time.After(5 * time.Second):
-		t.Fatal("update still waits after every live feed was taken over")
-	}
 	require.Eventually(t, func() bool { return !old.running() }, time.Second, time.Millisecond)
 	assert.True(t, next.running())
 	next.send(btcID, 5)
@@ -280,6 +266,7 @@ func TestUpdateStopsPreviousAfterTimeout(t *testing.T) {
 	h.set(btc)
 	_, err := h.update()
 	require.NoError(t, err)
+	h.fetchers("binance")[1].send(h.id("binance-eth"), 1)
 	require.Eventually(t, func() bool { return !old.running() }, time.Second, time.Millisecond)
 	assert.True(t, h.fetchers("binance")[1].running())
 }
@@ -340,12 +327,8 @@ func TestTakeoverWaitsForVolumeAndBook(t *testing.T) {
 
 	entry.Feeds = append(entry.Feeds, wssFeed("binance", "eth"))
 	h.set(entry)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, err := h.update()
-		assert.NoError(t, err)
-	}()
+	_, err := h.update()
+	require.NoError(t, err)
 	require.Eventually(t, func() bool { return len(h.fetchers("binance")) == 2 && h.fetchers("binance")[1].running() }, time.Second, time.Millisecond)
 	next := h.fetchers("binance")[1]
 
@@ -361,19 +344,10 @@ func TestTakeoverWaitsForVolumeAndBook(t *testing.T) {
 	}
 	require.Eventually(t, func() bool { return bid(thin) == 7 }, time.Second, time.Millisecond)
 	assert.Equal(t, 1.0, h.value(btc), "poorer data must not replace the stored one")
-	assert.True(t, old.running())
-	select {
-	case <-done:
-		t.Fatal("taken over without volume, book and trade")
-	default:
-	}
+	time.Sleep(20 * time.Millisecond)
+	assert.True(t, old.running(), "taken over without volume, book and trade")
 
 	next.buffer <- &common.FeedData{FeedID: btc, Value: 5, Volume: 5, Timestamp: &later, Bid: 1, Ask: 2, BookTimestamp: &later}
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("not taken over")
-	}
 	require.Eventually(t, func() bool { return !old.running() && h.value(btc) == 5 }, time.Second, time.Millisecond)
 }
 
@@ -404,12 +378,12 @@ func TestPreviousConnectionsRunUntilFinish(t *testing.T) {
 	old := h.fetchers("binance")[0]
 	require.Eventually(t, old.running, time.Second, time.Millisecond)
 	h.set(nodeconfig.Entry{Name: "X", Feeds: []nodeconfig.FeedEntry{wssFeed("okx", "x")}})
-	u, err := h.app.BeginUpdate(context.Background(), h.store.ConfigsWithFeeds())
+	_, err := h.app.BeginUpdate(context.Background(), h.store.ConfigsWithFeeds())
 	require.NoError(t, err)
 	time.Sleep(20 * time.Millisecond)
 	assert.True(t, old.running())
 	assert.True(t, h.fetchers("okx")[0].running())
-	u.Finish()
+	h.app.FinishUpdate()
 	require.Eventually(t, func() bool { return !old.running() }, time.Second, time.Millisecond)
 }
 
@@ -420,10 +394,9 @@ func TestUpdateUsesSnapshot(t *testing.T) {
 	h := newUpdateHarness(t, entry)
 	snapshot := h.store.ConfigsWithFeeds()
 	h.set(nodeconfig.Entry{Name: "X", Feeds: []nodeconfig.FeedEntry{wssFeed("okx", "x")}})
-	u, err := h.app.BeginUpdate(context.Background(), snapshot)
+	changed, err := h.app.BeginUpdate(context.Background(), snapshot)
 	require.NoError(t, err)
-	u.Finish()
-	assert.Empty(t, u.Changed())
+	assert.Empty(t, changed)
 }
 
 func TestStopStartAfterUpdate(t *testing.T) {
@@ -436,14 +409,14 @@ func TestStopStartAfterUpdate(t *testing.T) {
 	a.Start(context.Background())
 	store := nodeconfig.New()
 	require.NoError(t, store.Set([]nodeconfig.Entry{{Name: "X", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "x")}}}))
-	u, err := a.BeginUpdate(context.Background(), store.ConfigsWithFeeds())
+	_, err := a.BeginUpdate(context.Background(), store.ConfigsWithFeeds())
 	require.NoError(t, err)
-	u.Finish()
+	a.FinishUpdate()
 	for range 2 {
 		a.Stop()
 		<-fetcher.exits
 		a.Start(context.Background())
-		time.Sleep(10 * time.Millisecond) // a second close of covered would panic
+		time.Sleep(10 * time.Millisecond)
 	}
 	a.Stop()
 	<-fetcher.exits
@@ -462,9 +435,8 @@ func TestTakeoverKeepsUsableBook(t *testing.T) {
 
 	entry.Feeds = append(entry.Feeds, wssFeed("binance", "y"))
 	h.set(entry)
-	u, err := h.app.BeginUpdate(context.Background(), h.store.ConfigsWithFeeds())
+	_, err := h.app.BeginUpdate(context.Background(), h.store.ConfigsWithFeeds())
 	require.NoError(t, err)
-	require.Eventually(t, u.Ready, time.Second, time.Millisecond)
 	next := h.fetchers("binance")[1]
 	now := time.Now()
 	next.buffer <- &common.FeedData{FeedID: id, Value: 2, Volume: 5, Timestamp: &now}
@@ -472,5 +444,51 @@ func TestTakeoverKeepsUsableBook(t *testing.T) {
 	assert.Equal(t, 1.0, h.value(id))
 	next.buffer <- &common.FeedData{FeedID: id, Value: 3, Volume: 5, Timestamp: &now, Bid: 1, Ask: 2, BookTimestamp: &now}
 	require.Eventually(t, func() bool { return h.value(id) == 3 }, time.Second, time.Millisecond)
-	u.Finish()
+	h.app.FinishUpdate()
+}
+
+// A replacement that can't connect must not cost the working connection.
+func TestReplacementWithoutDataKeepsPrevious(t *testing.T) {
+	setTakeoverTimeout(t, 20*time.Millisecond)
+	btc := nodeconfig.Entry{Name: "BTC-USDT", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "btc")}}
+	h := newUpdateHarness(t, btc)
+	id := h.id("binance-btc")
+	old := h.fetchers("binance")[0]
+	old.send(id, 1)
+	require.Eventually(t, func() bool { return h.value(id) == 1 }, time.Second, time.Millisecond)
+	btc.Feeds = append(btc.Feeds, wssFeed("binance", "eth"))
+	h.set(btc)
+	_, err := h.update()
+	require.NoError(t, err)
+	time.Sleep(100 * time.Millisecond)
+	assert.True(t, old.running())
+	old.send(id, 2)
+	require.Eventually(t, func() bool { return h.value(id) == 2 }, time.Second, time.Millisecond)
+	h.fetchers("binance")[1].send(id, 3) // connected at last
+	require.Eventually(t, func() bool { return !old.running() && h.value(id) == 3 }, time.Second, time.Millisecond)
+}
+
+// An update that was not finished leaves everything running for the next one.
+func TestNextUpdateTakesOverUnfinishedOne(t *testing.T) {
+	setTakeoverTimeout(t, 20*time.Millisecond)
+	first := nodeconfig.Entry{Name: "X", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "x")}}
+	h := newUpdateHarness(t, first)
+	binance := h.fetchers("binance")[0]
+	require.Eventually(t, binance.running, time.Second, time.Millisecond)
+	begin := func(entry nodeconfig.Entry) {
+		t.Helper()
+		h.set(entry)
+		_, err := h.app.BeginUpdate(context.Background(), h.store.ConfigsWithFeeds())
+		require.NoError(t, err)
+	}
+	begin(nodeconfig.Entry{Name: "X", Feeds: []nodeconfig.FeedEntry{wssFeed("okx", "x")}})
+	okx := h.fetchers("okx")[0]
+	require.Eventually(t, okx.running, time.Second, time.Millisecond)
+
+	begin(first) // reverted
+	h.app.FinishUpdate()
+	require.Eventually(t, func() bool { return !okx.running() }, time.Second, time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+	assert.True(t, binance.running())
+	assert.Len(t, h.fetchers("binance"), 1, "reconnected for nothing")
 }

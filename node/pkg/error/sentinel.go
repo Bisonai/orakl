@@ -151,6 +151,7 @@ var (
 	ErrLocalAggregatorZeroVolume              = &CustomError{Service: Fetcher, Code: InvalidInputError, Message: "Zero volume"}
 	ErrFeedDataBulkWriterCancelNotFound       = &CustomError{Service: Fetcher, Code: InternalError, Message: "FeedDataBulkWriter cancel function not found"}
 	ErrLocalAggregateBulkWriterCancelNotFound = &CustomError{Service: Fetcher, Code: InternalError, Message: "LocalAggregateBulkWriter cancel function not found"}
+	ErrFetcherUpdateSuperseded                = &CustomError{Service: Fetcher, Code: InternalError, Message: "fetcher update ended by another command, pairs without data for their new sources were not switched"}
 	ErrFetcherLifecycleInProgress             = &CustomError{Service: Fetcher, Code: InternalError, Message: "fetcher start/stop/refresh already in progress"}
 	ErrFetcherNoMatchingChainID               = &CustomError{Service: Fetcher, Code: InvalidInputError, Message: "No matching chain ID"}
 	ErrFetcherFailedToGetDexResultSlice       = &CustomError{Service: Fetcher, Code: InternalError, Message: "Failed to get dex result slice"}

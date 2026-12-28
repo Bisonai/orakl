@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -52,13 +53,18 @@ func (a *App) update(ctx context.Context) (string, error) {
 		wanted[config.ID] = config
 	}
 
+	maps.DeleteFunc(a.deactivated, func(id int32, _ bool) bool {
+		_, ok := wanted[id]
+		return !ok
+	})
+
 	var restarted, removed []string
 	for id, aggregator := range a.Aggregators {
 		config, ok := wanted[id]
 		if ok && config.AggregateInterval == aggregator.AggregateInterval {
 			continue
 		}
-		if !aggregator.isRunning {
+		if ok && !aggregator.isRunning {
 			if a.deactivated == nil {
 				a.deactivated = make(map[int32]bool)
 			}
