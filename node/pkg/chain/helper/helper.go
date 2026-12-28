@@ -302,6 +302,12 @@ func WithOldestPrice(ctx context.Context, at time.Time) context.Context {
 	return context.WithValue(ctx, oldestPriceKey{}, at)
 }
 
+// OldestPrice returns the time attached by WithOldestPrice.
+func OldestPrice(ctx context.Context) (time.Time, bool) {
+	at, ok := ctx.Value(oldestPriceKey{}).(time.Time)
+	return at, ok
+}
+
 // submitDelegatedFallbackDirect sends a fee-delegated tx, or a direct tx paid
 // by t's key when the delegator is unset or fails. Each attempt is counted by
 // path and purpose once the path is known (before build/broadcast), and by
@@ -388,7 +394,7 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 	if t.beforeSend != nil {
 		t.beforeSend()
 	}
-	if at, ok := ctx.Value(oldestPriceKey{}).(time.Time); ok {
+	if at, ok := OldestPrice(ctx); ok {
 		submission.ObservePriceAge(time.Since(at))
 	}
 	return t.sendAndWait(ctx, purpose, signed, reprice)

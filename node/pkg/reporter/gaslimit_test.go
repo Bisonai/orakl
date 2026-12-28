@@ -11,6 +11,8 @@ import (
 
 // Submissions use a fixed gas limit, no estimate: a full batch must fit it.
 // Raising MAX_REPORT_BATCH_SIZE needs a new measurement or a higher limit.
+// So does a contract change or more required signatures per price, which this
+// test can't notice: no estimate raises the limit for them anymore.
 func TestFullBatchFitsGasLimit(t *testing.T) {
 	const (
 		// most gas seen onchain for a batch of 50 pairs: ~4.07M
