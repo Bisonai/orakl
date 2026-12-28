@@ -36,7 +36,10 @@ type pendingPair struct {
 	// gained and dropped are the pairs whose values this one starts and stops to
 	// multiply by; both if it uses one in another way
 	gained, dropped []string
-	switchedAt      time.Time // zero: not yet
+	// dropValue: a changed pair starts to use this one's value, whose unit may
+	// change, so that the old value must not outlive the switch
+	dropValue bool
+	switched  bool
 }
 
 // pendingGroup is pairs that switch together, usually one: a pair must not combine
@@ -95,6 +98,13 @@ func (a *App) update(ctx context.Context) (string, error) {
 	changedPairs := make(map[string]*pendingPair, len(pairs))
 	for _, pair := range pairs {
 		changedPairs[pair.config.Name] = pair
+	}
+	for _, pair := range pairs {
+		for _, name := range pair.gained {
+			if used := changedPairs[name]; used != nil {
+				used.dropValue = len(used.gained)+len(used.dropped)+len(a.newFeedsOf(used)) > 0
+			}
+		}
 	}
 	var immediate, pending []*pendingGroup
 	for _, group := range a.groupPairs(pairs) {
@@ -177,7 +187,7 @@ func (a *App) update(ctx context.Context) (string, error) {
 // to wait, and the changed pairs whose values it stops to use the way it does. A
 // pair that waits for nothing switches at once, before those. One that only starts
 // to use a value waits for the first new one (groupReady), so that the multiplier
-// pair doesn't wait for it.
+// pair doesn't wait for it, unless both wait for each other.
 func (a *App) groupPairs(pairs []*pendingPair) []*pendingGroup {
 	groups := make(map[string]*pendingGroup, len(pairs))
 	for _, pair := range pairs {
@@ -191,9 +201,20 @@ func (a *App) groupPairs(pairs []*pendingPair) []*pendingGroup {
 			if a.missesNothing(group) {
 				continue
 			}
+			var linked []string
 			for _, name := range pair.dropped {
+				if a.runs(name) {
+					linked = append(linked, name)
+				}
+			}
+			for _, name := range pair.gained {
+				if other := groups[name]; other != nil && waitsFor(other, group, groups) {
+					linked = append(linked, name)
+				}
+			}
+			for _, name := range linked {
 				other := groups[name]
-				if other == nil || other == group || !a.runs(name) {
+				if other == nil || other == groups[pair.config.Name] {
 					continue
 				}
 				merged = true
@@ -211,6 +232,24 @@ func (a *App) groupPairs(pairs []*pendingPair) []*pendingGroup {
 		}
 	}
 	return result
+}
+
+// waitsFor reports whether group awaits target, directly or through others.
+func waitsFor(group, target *pendingGroup, groups map[string]*pendingGroup) bool {
+	seen := map[*pendingGroup]bool{group: true}
+	for queue := []*pendingGroup{group}; len(queue) > 0; queue = queue[1:] {
+		for _, name := range queue[0].awaited() {
+			next := groups[name]
+			if next == target {
+				return true
+			}
+			if next != nil && !seen[next] {
+				seen[next] = true
+				queue = append(queue, next)
+			}
+		}
+	}
+	return false
 }
 
 func (a *App) runs(name string) bool {
@@ -294,18 +333,18 @@ func (a *App) switchGroup(ctx context.Context, group *pendingGroup) error {
 			}
 		}
 	}
-	if len(group.pairs) > 1 {
-		// Their old values must not meet the new settings. Only here: other pairs
-		// that multiply by one miss it until its first new value, a moment later.
-		for _, pair := range group.pairs {
+	for _, pair := range group.pairs {
+		// Not always: other pairs that use the value miss it until the first new
+		// one, a moment later.
+		if pair.dropValue {
 			a.LocalAggregateValueMap.Delete(pair.config.Name)
 		}
 	}
 	for _, pair := range group.pairs {
-		pair.switchedAt = time.Now()
 		if err := a.startPair(ctx, pair); err != nil {
 			return err
 		}
+		pair.switched = true
 	}
 	return nil
 }
@@ -384,16 +423,15 @@ func newFeeds(old *LocalAggregator, feeds []Feed) []Feed {
 }
 
 // groupReady reports whether the new aggregators of the group have data they can
-// use for every new feed, and every multiplier: of a pair that is in changed, a
-// value from after its switch.
+// use for every new feed, and every multiplier; one of the changed pairs must have
+// switched (pendingPair.dropValue).
 func (a *App) groupReady(group *pendingGroup, changed map[string]*pendingPair) bool {
 	now := time.Now()
 	for _, name := range group.awaited() {
-		value, ok := a.LocalAggregateValueMap.Get(name)
-		if !ok || now.Sub(value.Timestamp) > multiplierMaxAge {
+		if pair := changed[name]; pair != nil && !pair.switched {
 			return false
 		}
-		if pair := changed[name]; pair != nil && (pair.switchedAt.IsZero() || !value.Timestamp.After(pair.switchedAt)) {
+		if value, ok := a.LocalAggregateValueMap.Get(name); !ok || now.Sub(value.Timestamp) > multiplierMaxAge {
 			return false
 		}
 	}

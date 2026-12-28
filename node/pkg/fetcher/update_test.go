@@ -387,6 +387,7 @@ func TestGroupPairs(t *testing.T) {
 	assert.Equal(t, []string{"A+B"}, groups(a, pair(2, "B", true, nil, []string{"A"})))
 	assert.Equal(t, []string{"A", "B"}, groups(a, pair(2, "B", true, []string{"A"}, nil)), "new use: A must not wait for B")
 	assert.Equal(t, []string{"A+B+C"}, groups(a, pair(2, "B", false, nil, []string{"A"}), pair(3, "C", true, []string{"B"}, []string{"B"})), "B waits because of C")
+	assert.Equal(t, []string{"A+B+C"}, groups(a, pair(2, "B", false, []string{"A"}, nil), pair(3, "C", false, []string{"B"}, []string{"A"})), "A+C and B would wait for each other")
 	assert.Equal(t, []string{"A", "B"}, groups(a, pair(2, "B", false, nil, []string{"A"})), "a dropped source waits for nothing")
 	assert.Equal(t, []string{"B"}, groups(pair(2, "B", false, []string{"A"}, nil)), "unchanged multiplier")
 	assert.Equal(t, []string{"NEW", "B"}, groups(pair(9, "NEW", true, nil, nil), pair(2, "B", false, []string{"NEW"}, nil)), "no old value to mix up")
@@ -506,21 +507,41 @@ func TestDropUnreadData(t *testing.T) {
 	assert.Contains(t, app.LatestFeedDataMap.FeedDataMap, int32(3))
 }
 
-// A pair that starts to use a changed rate neither delays it nor uses its old value.
+// A pair that starts to use a changed rate must not use its old value, also if the
+// rate's new source is dead and an interrupted update already switched the rate.
 func TestUpdateNewUseOfChangedMultiplier(t *testing.T) {
+	srv := valueServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	app := newUpdateApp(t, ctx, fastEntry("RATE", srv.URL), fastEntry("X", srv.URL))
+	has := func() bool { _, ok := app.LocalAggregateValueMap.Get("RATE"); return ok }
+	require.Eventually(t, has, 5*time.Second, 10*time.Millisecond)
+	newHTTPFeedTimeout = 300 * time.Millisecond
+	rate := "RATE"
+	x := fastEntry("X", srv.URL)
+	x.MultiplyBy = &rate
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{fastEntry("RATE", "http://127.0.0.1:1"), x}))
+	done := make(chan error, 1)
+	go func() {
+		_, err := app.update(ctx)
+		done <- err
+	}()
+	assert.True(t, has(), "kept until the switch")
+	require.Eventually(t, func() bool { return !has() }, 5*time.Second, 5*time.Millisecond)
+	require.NoError(t, <-done)
+	assert.False(t, has())
+}
+
+func TestGroupReadyAfterMultiplierSwitch(t *testing.T) {
 	app := New(nil)
 	rate := &pendingPair{config: nodeconfig.ConfigFeeds{Config: Config{Name: "RATE"}}}
 	user := &pendingGroup{pairs: []*pendingPair{{config: nodeconfig.ConfigFeeds{Config: Config{Name: "X"}}, gained: []string{"RATE"}}}}
 	changed := map[string]*pendingPair{"RATE": rate}
-	app.LocalAggregateValueMap.Set(ctx, "RATE", 0.01)
+	app.LocalAggregateValueMap.Set(context.Background(), "RATE", 1)
 	assert.True(t, app.groupReady(user, nil), "unchanged rate")
 	assert.False(t, app.groupReady(user, changed), "rate not switched")
-	time.Sleep(time.Millisecond)
-	rate.switchedAt = time.Now()
-	assert.False(t, app.groupReady(user, changed), "old value")
-	time.Sleep(time.Millisecond)
-	app.LocalAggregateValueMap.Set(ctx, "RATE", 100)
+	rate.switched = true
 	assert.True(t, app.groupReady(user, changed))
+	app.LocalAggregateValueMap.Delete("RATE")
+	assert.False(t, app.groupReady(user, changed), "no value yet")
 }
