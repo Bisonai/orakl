@@ -39,6 +39,8 @@ const (
 	ReporterDelegatorErrors = "orakl_node_reporter_delegator_errors_total"
 	ReporterUp              = "orakl_node_reporter_up"
 	ReporterReplacements    = "orakl_node_reporter_replacements_total"
+	ReporterStepDuration    = "orakl_node_reporter_submission_step_duration_seconds"
+	ReporterPriceAge        = "orakl_node_reporter_submission_price_age_seconds"
 
 	SignerRotationFailures = "orakl_node_signer_rotation_failures_total"
 
@@ -64,6 +66,7 @@ const (
 	ResultLabel   = "result"
 	PoolLabel     = "pool"
 	ProxyLabel    = "proxy"
+	StepLabel     = "step"
 	// not "chain": that is commonly the network's external label in
 	// Prometheus, which a metric label of the same name would override
 	RPCChainLabel = "rpc_chain"

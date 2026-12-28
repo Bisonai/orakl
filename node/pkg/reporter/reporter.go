@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"slices"
 	"sync"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/chain/helper"
 	"bisonai.com/orakl/node/pkg/chain/utils"
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
 
@@ -220,7 +222,8 @@ func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData, 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := r.submit(ctx, SUBMIT_WITH_PROOFS, batchFeedHashes, batchValues, batchTimestamps, batchProofs)
+			submitCtx := helper.WithOldestPrice(ctx, oldestTime(batchTimestamps))
+			err := r.submit(submitCtx, SUBMIT_WITH_PROOFS, batchFeedHashes, batchValues, batchTimestamps, batchProofs)
 			r.local.submitted.finish(submission, batchPairs, r.local.now(), err)
 			if err != nil {
 				errorsChan <- err
@@ -254,6 +257,12 @@ func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData, 
 	log.Debug().Str("Player", "Reporter").Msgf("reporting done for reporter with interval: %v", r.SubmissionInterval)
 
 	return nil
+}
+
+// oldestTime returns the earliest of timestamps (Unix ms, not empty).
+func oldestTime(timestamps []*big.Int) time.Time {
+	oldest := slices.MinFunc(timestamps, func(a, b *big.Int) int { return a.Cmp(b) })
+	return time.UnixMilli(oldest.Int64())
 }
 
 // pruneSubmitted drops pairs no longer configured from LatestSubmittedDataMap,

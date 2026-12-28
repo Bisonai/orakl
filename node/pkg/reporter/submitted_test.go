@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/chain/helper"
 	chainutils "bisonai.com/orakl/node/pkg/chain/utils"
 	kaiacommon "github.com/kaiachain/kaia/common"
 	"github.com/kaiachain/kaia/crypto"
@@ -191,6 +192,42 @@ func TestBatchesFinishSeparately(t *testing.T) {
 	count := map[int64]int{}
 	a.LatestSubmittedDataMap.Range(func(_, v any) bool { count[v.(int64)]++; return true })
 	assert.Equal(t, map[int64]int{120: MAX_REPORT_BATCH_SIZE, 100: 1}, count)
+}
+
+// Each batch is submitted with the time of its own oldest price.
+func TestBatchesCarryOldestPriceTime(t *testing.T) {
+	a := NewNodeApp()
+	r, err := a.newReporter(context.Background(), 60000, []Config{{Name: "P0-B", SubmitInterval: interval(60000)}}, ReportJob)
+	require.NoError(t, err)
+	pairs := map[string]SubmissionData{}
+	for i := range 2 * MAX_REPORT_BATCH_SIZE {
+		name := fmt.Sprintf("P%d-B", i)
+		// all different, so the batches' oldest times differ too
+		pairs[name] = SubmissionData{Symbol: name, Value: 120, AggregateTime: int64(1000 + i)}
+	}
+	type batch struct {
+		timestamps []*big.Int
+		oldest     time.Time
+		ok         bool
+	}
+	batches := make(chan batch, 2)
+	r.submit = func(ctx context.Context, _ string, args ...any) error {
+		oldest, ok := helper.OldestPrice(ctx)
+		batches <- batch{args[2].([]*big.Int), oldest, ok}
+		return nil
+	}
+
+	require.NoError(t, r.report(context.Background(), pairs, a.local.submitted.start(pairs, time.Now())))
+	close(batches)
+	require.Len(t, batches, 2)
+	for b := range batches {
+		require.True(t, b.ok, "no price time attached")
+		want := b.timestamps[0].Int64()
+		for _, ts := range b.timestamps {
+			want = min(want, ts.Int64())
+		}
+		assert.Equal(t, time.UnixMilli(want), b.oldest)
+	}
 }
 
 func TestSubmittedValues(t *testing.T) {
