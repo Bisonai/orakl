@@ -10,7 +10,10 @@ import (
 
 	"bisonai.com/orakl/node/pkg/chain/utils"
 	"bisonai.com/orakl/node/pkg/chain/websocketchainreader"
+	"bisonai.com/orakl/node/pkg/metrics"
+	metricnames "bisonai.com/orakl/node/pkg/metrics/names"
 	"bisonai.com/orakl/node/pkg/websocketfetcher/common"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
@@ -150,4 +153,59 @@ func TestInitializeDexSurvivesUnreachableEndpoints(t *testing.T) {
 	require.NoError(t, a.initializeDex(context.Background(), AppConfig{}))
 	require.NotNil(t, a.chainReader)
 	a.Close()
+}
+
+// The per-chain last read metric follows the App that was started, not the one
+// built last.
+func TestStartActivatesChainReadMetric(t *testing.T) {
+	for _, k := range []string{"KAIA_WEBSOCKET_URL", "ETH_WEBSOCKET_URL", "BSC_WEBSOCKET_URL", "POLYGON_WEBSOCKET_URL"} {
+		t.Setenv(k, "ws://127.0.0.1:1")
+	}
+	for _, k := range []string{"BASE_WEBSOCKET_URL", "ARBITRUM_WEBSOCKET_URL"} {
+		t.Setenv(k, "")
+	}
+	// leaves no series behind
+	t.Cleanup(metrics.NewChainReads().Activate)
+
+	build := func() *App {
+		a := New()
+		require.NoError(t, a.initializeDex(context.Background(), AppConfig{}))
+		t.Cleanup(a.Close)
+		return a
+	}
+	read := func(a *App, chain websocketchainreader.BlockchainType) {
+		_, err := a.chainReader.ReadContractOnce(context.Background(), chain,
+			"0x0000000000000000000000000000000000000001", "function value() external view returns (uint256)")
+		require.Error(t, err)
+	}
+	chains := func() []string {
+		families, err := prometheus.DefaultGatherer.Gather()
+		require.NoError(t, err)
+		var out []string
+		for _, f := range families {
+			if f.GetName() != metricnames.ChainLastReadTimestamp {
+				continue
+			}
+			for _, m := range f.GetMetric() {
+				out = append(out, m.GetLabel()[0].GetValue())
+			}
+		}
+		return out
+	}
+
+	running := build()
+	running.Start(context.Background())
+	read(running, websocketchainreader.Ethereum)
+	assert.Equal(t, []string{"ethereum"}, chains())
+
+	// a refresh builds the next App while this one still runs
+	next := build()
+	read(next, websocketchainreader.BSC)
+	read(running, websocketchainreader.Kaia)
+	assert.Equal(t, []string{"ethereum", "kaia"}, chains())
+
+	running.Close()
+	next.Start(context.Background())
+	read(next, websocketchainreader.BSC)
+	assert.Equal(t, []string{"bsc"}, chains())
 }

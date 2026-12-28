@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"bisonai.com/orakl/node/pkg/chain/utils"
+	"bisonai.com/orakl/node/pkg/metrics"
 	"github.com/kaiachain/kaia/blockchain/types"
 	"github.com/kaiachain/kaia/common"
 )
@@ -19,6 +20,24 @@ const (
 	Base     BlockchainType = 5
 	Arbitrum BlockchainType = 6
 )
+
+// String returns the chain's name; like ChainReader, it takes an unknown type
+// for Kaia.
+func (t BlockchainType) String() string {
+	switch t {
+	case Ethereum:
+		return "ethereum"
+	case BSC:
+		return "bsc"
+	case Polygon:
+		return "polygon"
+	case Base:
+		return "base"
+	case Arbitrum:
+		return "arbitrum"
+	}
+	return "kaia"
+}
 
 type ChainReaderConfig struct {
 	KaiaWebsocketUrl     string
@@ -83,6 +102,7 @@ type ChainReader struct {
 	ArbitrumClient     utils.ClientInterface
 	RetryPeriod        time.Duration
 	ChainIdToChainType map[string]BlockchainType
+	reads              *metrics.ChainReads
 }
 
 type SubscribeConfig struct {

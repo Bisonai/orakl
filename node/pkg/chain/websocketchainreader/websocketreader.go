@@ -2,6 +2,7 @@ package websocketchainreader
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"sync"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"bisonai.com/orakl/node/pkg/chain/eth_client"
 	"bisonai.com/orakl/node/pkg/chain/utils"
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
+	"bisonai.com/orakl/node/pkg/metrics"
 	"github.com/kaiachain/kaia"
 	"github.com/kaiachain/kaia/blockchain/types"
 	"github.com/kaiachain/kaia/client"
@@ -99,7 +101,14 @@ func New(opts ...ChainReaderOption) (*ChainReader, error) {
 		ArbitrumClient:     arbitrumClient,
 		RetryPeriod:        config.RetryInterval,
 		ChainIdToChainType: chainIdToChainType,
+		reads:              metrics.NewChainReads(),
 	}, nil
+}
+
+// ActivateMetrics makes this reader the source of the per-chain last read
+// metric. Call it when the reader takes over from a previous one.
+func (c *ChainReader) ActivateMetrics() {
+	c.reads.Activate()
 }
 
 // Close closes all dialed clients. Unset optional chains (typed-nil) are skipped.
@@ -231,7 +240,15 @@ func (c *ChainReader) client(chainType BlockchainType) utils.ClientInterface {
 }
 
 func (c *ChainReader) ReadContractOnce(ctx context.Context, chain BlockchainType, contractAddressHex string, functionString string, args ...interface{}) (interface{}, error) {
-	return utils.ReadContract(ctx, c.client(chain), functionString, contractAddressHex, args...)
+	// a read cancelled by stop or refresh says nothing about the chain
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		c.reads.Attempt(chain.String())
+	}
+	result, err := utils.ReadContract(ctx, c.client(chain), functionString, contractAddressHex, args...)
+	if err == nil {
+		c.reads.Success(chain.String())
+	}
+	return result, err
 }
 
 func retryWithContext(ctx context.Context, duration time.Duration) bool {

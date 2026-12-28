@@ -49,6 +49,8 @@ const (
 	ProxyFailovers = "orakl_node_proxy_failovers_total"
 	ProxyCurrent   = "orakl_node_proxy_current"
 
+	ChainLastReadTimestamp = "orakl_node_chain_last_read_timestamp_seconds"
+
 	NameLabel     = "name"
 	ConfigLabel   = "config"
 	FeedLabel     = "feed"
@@ -62,4 +64,5 @@ const (
 	ResultLabel   = "result"
 	PoolLabel     = "pool"
 	ProxyLabel    = "proxy"
+	ChainLabel    = "chain"
 )
