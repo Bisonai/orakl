@@ -306,6 +306,11 @@ func (a *App) Start(ctx context.Context) {
 	ctxWithCancel, cancel := context.WithCancel(ctx)
 	a.cancel = cancel
 
+	// only now, not in Init: a built App may be discarded (failed refresh)
+	if a.chainReader != nil {
+		a.chainReader.ActivateMetrics()
+	}
+
 	for _, fetcher := range a.fetchers {
 		go fetcher.Run(ctxWithCancel)
 	}
