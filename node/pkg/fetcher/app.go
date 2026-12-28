@@ -83,7 +83,14 @@ func (a *App) handleMessage(ctx context.Context, msg bus.Message) {
 
 	switch msg.Content.Command {
 	case bus.STOP_FETCHER_APP, bus.START_FETCHER_APP, bus.REFRESH_FETCHER_APP, bus.UPDATE_FETCHER_APP:
-		if !a.lifecycleMu.TryLock() {
+		locked := a.lifecycleMu.TryLock()
+		if !locked && a.interruptUpdate() {
+			// an update only waits for data, maybe for minutes: a stop or a
+			// newer config must not
+			a.lifecycleMu.Lock()
+			locked = true
+		}
+		if !locked {
 			bus.HandleMessageError(errorSentinel.ErrFetcherLifecycleInProgress, msg, "rejected fetcher command: "+msg.Content.Command)
 			return
 		}

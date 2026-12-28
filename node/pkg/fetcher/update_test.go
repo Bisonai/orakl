@@ -49,9 +49,10 @@ func newUpdateApp(t *testing.T, ctx context.Context, entries ...nodeconfig.Entry
 		return state, nil
 	}
 	t.Cleanup(func() { buildFetcherState = orig })
-	wait := httpFeedWaitMax
-	httpFeedWaitMax = 50 * time.Millisecond // the test sources never answer
-	t.Cleanup(func() { httpFeedWaitMax = wait })
+	// updateEntry sources never answer and are fetched hourly: don't wait
+	slack := newHTTPFeedSlack
+	newHTTPFeedSlack = -2 * time.Hour
+	t.Cleanup(func() { newHTTPFeedSlack = slack })
 	require.NoError(t, app.initialize(ctx))
 	require.NoError(t, app.startAll(ctx))
 	t.Cleanup(func() { _ = app.stopAll(ctx) })
@@ -185,7 +186,7 @@ func TestUpdateWaitsForNewHTTPSource(t *testing.T) {
 		return e
 	}
 	app := newUpdateApp(t, ctx, entry("http://127.0.0.1:1"))
-	httpFeedWaitMax = 5 * time.Second
+	newHTTPFeedSlack = 5 * time.Second
 	id := app.Configs.Configs()[0].ID
 	oldFetcher, oldAggregator := app.Fetchers[id], app.LocalAggregators[id]
 
@@ -212,4 +213,103 @@ func TestUpdateWaitsForNewHTTPSource(t *testing.T) {
 	assert.True(t, app.Fetchers[id].isRunning)
 	assert.True(t, app.LocalAggregators[id].isRunning)
 	assert.NotEqual(t, oldAggregator.Feeds[0].ID, app.LocalAggregators[id].Feeds[0].ID)
+}
+
+func fastEntry(name, url string) nodeconfig.Entry {
+	e := updateEntry(name, 60000, url)
+	interval := int32(20)
+	e.FetchInterval = &interval
+	return e
+}
+
+func valueServer(t *testing.T) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`1.5`)) }))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// Every pair switches on its own, and another command ends the wait of an update.
+func TestUpdateSwitchesPairsIndependentlyAndIsInterruptible(t *testing.T) {
+	srv := valueServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app := newUpdateApp(t, ctx, fastEntry("fast", "http://127.0.0.1:1"), fastEntry("dead", "http://127.0.0.1:1"), fastEntry("gone", srv.URL))
+	newHTTPFeedSlack = time.Hour
+	ids := map[string]int32{}
+	for _, config := range app.Configs.Configs() {
+		ids[config.Name] = config.ID
+	}
+	before := app.LocalAggregators
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{fastEntry("fast", srv.URL), fastEntry("dead", "http://127.0.0.1:2")}))
+
+	send := func(command string) chan bus.MessageResponse {
+		msg := bus.Message{From: bus.ADMIN, To: bus.FETCHER, Content: bus.MessageContent{Command: command}, Response: make(chan bus.MessageResponse, 1)}
+		go app.handleMessage(ctx, msg)
+		return msg.Response
+	}
+	update := send(bus.UPDATE_FETCHER_APP)
+	// "fast" has its value long before the hour of "dead" is over; the value is
+	// published on the bus with the pair's name
+	fast := func() bool {
+		_, ok := app.LocalAggregateValueMap.Get("fast")
+		return ok
+	}
+	require.Eventually(t, fast, 5*time.Second, 10*time.Millisecond)
+	select {
+	case <-update:
+		t.Fatal("did not wait for the other pair")
+	default:
+	}
+
+	select {
+	case resp := <-send(bus.UPDATE_FETCHER_APP):
+		assert.True(t, resp.Success, resp.Args)
+		assert.Equal(t, "no changes, 2 pairs kept", resp.Args["summary"])
+	case <-time.After(5 * time.Second):
+		t.Fatal("second update blocked by the wait of the first")
+	}
+	first := <-update
+	assert.Equal(t, "changed: dead, fast; removed: gone; kept: 0 of 2 pairs", first.Args["summary"])
+	assert.NotSame(t, before[ids["dead"]], app.LocalAggregators[ids["dead"]])
+	assert.NotContains(t, app.LocalAggregators, ids["gone"])
+}
+
+// A pair must not lose its price because its new multiplier pair has none yet.
+func TestUpdateWaitsForNewMultiplier(t *testing.T) {
+	srv := valueServer(t)
+	answer := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-answer
+		_, _ = w.Write([]byte(`2`))
+	}))
+	defer slow.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app := newUpdateApp(t, ctx, fastEntry("X", srv.URL))
+	age := func() time.Duration {
+		value, _ := app.LocalAggregateValueMap.Get("X")
+		return time.Since(value.Timestamp)
+	}
+	require.Eventually(t, func() bool { return age() < time.Second }, 5*time.Second, 10*time.Millisecond)
+
+	newHTTPFeedSlack = 5 * time.Second
+	multiplier := "M"
+	x := fastEntry("X", srv.URL)
+	x.MultiplyBy = &multiplier
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{x, fastEntry("M", slow.URL)}))
+	done := make(chan error, 1)
+	go func() {
+		_, err := app.update(ctx)
+		done <- err
+	}()
+	time.Sleep(1500 * time.Millisecond)
+	assert.Less(t, age(), time.Second, "stopped publishing while the multiplier has no value")
+	close(answer)
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(4 * time.Second):
+		t.Fatal("did not switch once the multiplier had a value")
+	}
+	require.Eventually(t, func() bool { return age() < 500*time.Millisecond }, 2*time.Second, 10*time.Millisecond)
 }

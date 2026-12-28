@@ -86,7 +86,13 @@ func TestUpdateKeepsDeactivatedWithNewInterval(t *testing.T) {
 	entry := sampleConfigEntry("off")
 	entry.AggregateInterval = &interval
 	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{sampleConfigEntry("on"), entry}))
-	_, err := app.update(ctx)
+	// a failed rebuild must not make the pair pass for a new one
+	blocker, err := app.Pubsub.Join("off-global-aggregator-topic-400")
+	require.NoError(t, err)
+	_, err = app.update(ctx)
+	require.ErrorContains(t, err, "off: ")
+	require.NoError(t, blocker.Close())
+	_, err = app.update(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, interval, app.Aggregators[off.ID].AggregateInterval)
 	assert.False(t, app.Aggregators[off.ID].isRunning)

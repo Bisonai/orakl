@@ -20,10 +20,17 @@ import (
 // to wait for it: a source that was already silent can't hold one up.
 const takeoverLiveAge = time.Minute
 
+// usableBookAge is how long a stored book is used for mid prices, at most
+// (fetcher.MidBookMaxAge): that long it must not be replaced by data without one.
+const usableBookAge = 5 * time.Minute
+
+// takeoverTimeoutMax keeps an update below the default timeout of the admin CLI.
+const takeoverTimeoutMax = 4 * time.Minute
+
 // Bound of the wait for a replacement to deliver every live feed it takes over:
 // takeoverTimeout plus takeoverTimeoutPerFeed for each of its feeds. Several
 // exchanges get one subscription per feed, a second apart, and are read only
-// after the last one (wss); a DEX fetcher starts its feeds a second apart too.
+// after the last one (wss; bitstamp two, for its few feeds); a DEX fetcher starts its feeds a second apart too.
 // Variables for tests.
 var (
 	takeoverTimeout        = 30 * time.Second
@@ -60,9 +67,11 @@ func (p *provider) stop() {
 	}
 }
 
-// takeoverNeed is the live data that the previous connection supplies for a feed.
+// takeoverNeed is what the previous connection supplies for a feed.
 type takeoverNeed struct {
 	trade, volume, book bool
+	// live: the hand-over waits for it (takeoverLiveAge)
+	live bool
 }
 
 // lacks reports whether fd would replace the feed's stored data with less than
@@ -82,12 +91,11 @@ func (n takeoverNeed) metBy(fd *common.FeedData) bool {
 
 // takeoverTap forwards a replacement's data to the App's buffer. Until released,
 // it holds back data poorer than the previous connection's, which still runs. It
-// closes covered once every feed in waiting was delivered in full (a new feed: at
-// all).
+// closes covered once every live feed in needs was delivered in full.
 type takeoverTap struct {
 	in       chan *common.FeedData
 	out      chan<- *common.FeedData
-	waiting  map[int32]takeoverNeed // owned by the first run
+	needs    map[int32]takeoverNeed // owned by the first run
 	covered  chan struct{}
 	released chan struct{} // closed when the previous connection is given up
 
@@ -96,16 +104,22 @@ type takeoverTap struct {
 }
 
 func (t *takeoverTap) run(ctx context.Context) {
-	// After the hand-over it only forwards: waiting still belongs to the run that
+	// After the hand-over it only forwards: needs still belongs to the run that
 	// went through it, which may be ending while a restarted App runs this one.
-	waiting, released := t.waiting, t.released
+	needs, released := t.needs, t.released
 	select {
 	case <-released:
-		waiting, released = nil, nil
+		needs, released = nil, nil
 	default:
 	}
+	waiting := 0
+	for _, need := range needs {
+		if need.live {
+			waiting++
+		}
+	}
 	for {
-		if len(waiting) == 0 {
+		if waiting == 0 {
 			t.coverOnce.Do(func() { close(t.covered) })
 		}
 		select {
@@ -113,14 +127,17 @@ func (t *takeoverTap) run(ctx context.Context) {
 			return
 		case <-released:
 			released = nil
-			waiting = nil
+			needs, waiting = nil, 0
 		case fd := <-t.in:
-			if need, ok := waiting[fd.FeedID]; ok {
+			if need, ok := needs[fd.FeedID]; ok {
 				if need.lacks(fd) {
 					continue
 				}
 				if need.metBy(fd) {
-					delete(waiting, fd.FeedID)
+					delete(needs, fd.FeedID)
+					if need.live {
+						waiting--
+					}
 				}
 			}
 			if !common.SendFeedData(ctx, t.out, fd) {
@@ -137,13 +154,14 @@ type Update struct {
 	changed  []string
 	previous []*provider // to stop
 	started  []*provider
+	begin    time.Time
 }
 
 // BeginUpdate applies the feeds of configs to the running App. It starts a
-// replacement for each provider whose feeds changed, and returns once they
-// deliver every feed or the wait's bound is reached. The previous connections,
-// also those of removed providers, keep running until Finish, so the caller can
-// first switch everything that reads a changed feed. All other connections, and
+// replacement for each provider whose feeds changed and returns. The previous
+// connections, also those of removed providers, keep running until Finish: the
+// caller first switches everything that reads a changed feed, and waits for
+// Ready. All other connections, and
 // the chain reader with its RPC connections, stay as they are. On error nothing
 // changed.
 //
@@ -170,7 +188,7 @@ func (a *App) BeginUpdate(ctx context.Context, configs []nodeconfig.ConfigFeeds)
 		tap := &takeoverTap{
 			in:       make(chan *common.FeedData, appConfig.BufferSize),
 			out:      a.buffer,
-			waiting:  a.takeoverNeeds(old, feeds),
+			needs:    a.takeoverNeeds(old, feeds),
 			covered:  make(chan struct{}),
 			released: make(chan struct{}),
 		}
@@ -205,10 +223,7 @@ func (a *App) BeginUpdate(ctx context.Context, configs []nodeconfig.ConfigFeeds)
 	}
 	slices.Sort(u.changed)
 
-	begin := time.Now()
-	for _, p := range u.started {
-		p.awaitCovered(a.runCtx, begin)
-	}
+	u.begin = time.Now()
 	return u, nil
 }
 
@@ -230,55 +245,62 @@ func (u *Update) Finish() {
 	}
 }
 
-// awaitCovered returns once p delivers every feed it should, or when the wait
-// that began at begin is over.
-func (p *provider) awaitCovered(ctx context.Context, begin time.Time) {
-	timeout := takeoverTimeout + time.Duration(len(p.feeds))*takeoverTimeoutPerFeed
-	timer := time.NewTimer(time.Until(begin.Add(timeout)))
-	defer timer.Stop()
-	select {
-	case <-p.tap.covered:
-	case <-ctx.Done():
-	case <-timer.C:
-		// expected when a thinly traded pair had no trade meanwhile
-		log.Info().Str("Player", "WebsocketFetcher").Str("provider", p.key.name).Dur("timeout", timeout).
-			Msg("new connection has not delivered every feed yet, not waiting longer")
-	}
-}
-
-// takeoverNeeds returns what a replacement for old (nil: none) has to deliver
-// before the hand-over. For a feed that old has too (same ID: same definition,
-// see nodeconfig) that is what its stored data consists of, or nothing if it had
-// no recent trade or book. For a new feed it is any data.
-func (a *App) takeoverNeeds(old *provider, feeds []common.Feed) map[int32]takeoverNeed {
-	needs := make(map[int32]takeoverNeed)
-	running := make(map[int32]bool)
-	if old != nil {
-		for _, feed := range old.feeds {
-			running[feed.ID] = true
+// Ready reports whether every replacement delivers every live feed it takes over,
+// or had its time to.
+func (u *Update) Ready() bool {
+	for _, p := range u.started {
+		select {
+		case <-p.tap.covered:
+		default:
+			// also when a thinly traded pair had no trade meanwhile
+			if time.Now().Before(u.begin.Add(p.takeoverTimeout())) {
+				return false
+			}
 		}
 	}
-	since := time.Now().Add(-takeoverLiveAge)
-	recent := func(t *time.Time) bool { return t != nil && t.After(since) }
+	return true
+}
+
+// Deadline is when Ready is true at the latest.
+func (u *Update) Deadline() time.Time {
+	var timeout time.Duration
+	for _, p := range u.started {
+		timeout = max(timeout, p.takeoverTimeout())
+	}
+	return u.begin.Add(timeout)
+}
+
+func (p *provider) takeoverTimeout() time.Duration {
+	return min(takeoverTimeout+time.Duration(len(p.feeds))*takeoverTimeoutPerFeed, takeoverTimeoutMax)
+}
+
+// takeoverNeeds returns what old (nil: none) supplies for the feeds it has in
+// common with feeds (same ID: same definition, see nodeconfig).
+func (a *App) takeoverNeeds(old *provider, feeds []common.Feed) map[int32]takeoverNeed {
+	needs := make(map[int32]takeoverNeed)
+	if old == nil {
+		return needs
+	}
+	running := make(map[int32]bool, len(old.feeds))
+	for _, feed := range old.feeds {
+		running[feed.ID] = true
+	}
+	now := time.Now()
+	within := func(t *time.Time, age time.Duration) bool { return t != nil && now.Sub(*t) < age }
 	a.latestFeedDataMap.Mu.RLock()
 	defer a.latestFeedDataMap.Mu.RUnlock()
 	for _, feed := range feeds {
-		if !running[feed.ID] {
-			needs[feed.ID] = takeoverNeed{}
-			continue
-		}
 		data := a.latestFeedDataMap.FeedDataMap[feed.ID]
-		if data == nil {
+		if !running[feed.ID] || data == nil {
 			continue
 		}
 		need := takeoverNeed{
-			trade:  !data.BookOnly && recent(data.Timestamp),
+			trade:  !data.BookOnly && within(data.Timestamp, takeoverLiveAge),
 			volume: !data.BookOnly && data.Volume > 0,
-			book:   recent(data.BookTimestamp),
+			book:   within(data.BookTimestamp, usableBookAge),
 		}
-		if need.trade || need.book {
-			needs[feed.ID] = need
-		}
+		need.live = need.trade || within(data.BookTimestamp, takeoverLiveAge)
+		needs[feed.ID] = need
 	}
 	return needs
 }

@@ -184,6 +184,7 @@ func (h *updateHarness) update() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	assert.Eventually(h.t, u.Ready, 10*time.Second, time.Millisecond)
 	u.Finish()
 	return u.Changed(), nil
 }
@@ -245,14 +246,8 @@ func TestUpdateTakesOverBeforeStoppingPrevious(t *testing.T) {
 	old.send(ethID, 3)
 	require.Eventually(t, func() bool { return h.value(ethID) == 3 }, time.Second, time.Millisecond, "previous connection still feeds")
 
+	// neither the new feed nor the source that was already silent is waited for
 	next.send(ethID, 4)
-	select {
-	case <-done:
-		t.Fatal("did not wait for the new feed")
-	case <-time.After(30 * time.Millisecond):
-	}
-	// the source that was already silent is not waited for
-	next.send(h.id("binance-xrp"), 1)
 	select {
 	case r := <-done:
 		require.NoError(t, r.err)
@@ -373,7 +368,6 @@ func TestTakeoverWaitsForVolumeAndBook(t *testing.T) {
 	default:
 	}
 
-	next.send(h.id("binance-eth"), 1)
 	next.buffer <- &common.FeedData{FeedID: btc, Value: 5, Volume: 5, Timestamp: &later, Bid: 1, Ask: 2, BookTimestamp: &later}
 	select {
 	case <-done:
@@ -453,4 +447,30 @@ func TestStopStartAfterUpdate(t *testing.T) {
 	}
 	a.Stop()
 	<-fetcher.exits
+}
+
+// A book that is too old to be waited for is still used for mid prices: a trade
+// without one must not replace it before the hand-over.
+func TestTakeoverKeepsUsableBook(t *testing.T) {
+	setTakeoverTimeout(t, 20*time.Millisecond)
+	entry := nodeconfig.Entry{Name: "X", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "x")}}
+	h := newUpdateHarness(t, entry)
+	id := h.id("binance-x")
+	earlier := time.Now().Add(-2 * time.Minute)
+	h.fetchers("binance")[0].buffer <- &common.FeedData{FeedID: id, Value: 1, Volume: 5, Timestamp: &earlier, Bid: 1, Ask: 2, BookTimestamp: &earlier}
+	require.Eventually(t, func() bool { return h.value(id) == 1 }, time.Second, time.Millisecond)
+
+	entry.Feeds = append(entry.Feeds, wssFeed("binance", "y"))
+	h.set(entry)
+	u, err := h.app.BeginUpdate(context.Background(), h.store.ConfigsWithFeeds())
+	require.NoError(t, err)
+	require.Eventually(t, u.Ready, time.Second, time.Millisecond)
+	next := h.fetchers("binance")[1]
+	now := time.Now()
+	next.buffer <- &common.FeedData{FeedID: id, Value: 2, Volume: 5, Timestamp: &now}
+	time.Sleep(30 * time.Millisecond)
+	assert.Equal(t, 1.0, h.value(id))
+	next.buffer <- &common.FeedData{FeedID: id, Value: 3, Volume: 5, Timestamp: &now, Bid: 1, Ask: 2, BookTimestamp: &now}
+	require.Eventually(t, func() bool { return h.value(id) == 3 }, time.Second, time.Millisecond)
+	u.Finish()
 }

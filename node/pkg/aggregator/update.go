@@ -12,6 +12,7 @@ import (
 
 // refresh rebuilds and restarts every aggregator.
 func (a *App) refresh(ctx context.Context) error {
+	a.deactivated = nil
 	if err := a.stopAllAggregators(); err != nil {
 		return err
 	}
@@ -52,13 +53,17 @@ func (a *App) update(ctx context.Context) (string, error) {
 	}
 
 	var restarted, removed []string
-	deactivated := make(map[int32]bool)
 	for id, aggregator := range a.Aggregators {
 		config, ok := wanted[id]
 		if ok && config.AggregateInterval == aggregator.AggregateInterval {
 			continue
 		}
-		deactivated[id] = !aggregator.isRunning
+		if !aggregator.isRunning {
+			if a.deactivated == nil {
+				a.deactivated = make(map[int32]bool)
+			}
+			a.deactivated[id] = true
+		}
 		if err := a.stopAggregator(aggregator); err != nil {
 			return "", err
 		}
@@ -93,7 +98,8 @@ func (a *App) update(ctx context.Context) (string, error) {
 		if !slices.Contains(restarted, config.Name) {
 			added = append(added, config.Name)
 		}
-		if deactivated[config.ID] {
+		if a.deactivated[config.ID] {
+			delete(a.deactivated, config.ID)
 			continue
 		}
 		if err := a.startAggregator(ctx, a.Aggregators[config.ID]); err != nil {

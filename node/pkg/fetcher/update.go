@@ -2,6 +2,7 @@ package fetcher
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math/rand"
@@ -13,14 +14,33 @@ import (
 	"bisonai.com/orakl/node/pkg/websocketfetcher"
 )
 
-// httpFeedWaitMax bounds awaitHTTPFeeds; a variable for tests.
-var httpFeedWaitMax = 20 * time.Second
+const (
+	updatePollInterval = 50 * time.Millisecond
+	// multiplierMaxAge is how old the value of a multiplier pair may be for a pair
+	// that needs it to switch.
+	multiplierMaxAge = time.Minute
+)
+
+// newHTTPFeedSlack is how much longer than its fetch interval a new HTTP source
+// gets for its first value. A variable for tests.
+var newHTTPFeedSlack = FetcherRequestTimeout
+
+// pendingPair is a pair that switches to its new config once that has data.
+type pendingPair struct {
+	config   nodeconfig.ConfigFeeds
+	previous *Fetcher // to stop after the switch (nil: none)
+	deadline time.Time
+}
 
 // update applies the config store to the running app, restarting only what
 // changed: the pairs whose settings or feeds differ, and the exchange
-// connections whose feeds differ (websocketfetcher.App.BeginUpdate). It returns a
-// summary for the admin response. A stopped app is refreshed instead, which
+// connections whose feeds differ (websocketfetcher.App.BeginUpdate). It returns
+// a summary for the admin response. A stopped app is refreshed instead, which
 // starts it.
+//
+// A pair switches as soon as everything it reads has data, or its wait is over;
+// what it read before runs until then. So it neither falls below its quorum nor
+// repeats the last value of a stopped source.
 //
 // It compares with what is running rather than with the previous config, so
 // whatever an earlier failure left out is applied by the next update.
@@ -33,177 +53,258 @@ func (a *App) update(ctx context.Context) (string, error) {
 	}
 
 	configs := a.Configs.ConfigsWithFeeds()
-
-	// replaced, never modified: metrics read them on scrape (syncMetrics)
-	fetchers := maps.Clone(a.Fetchers)
-	localAggregators := maps.Clone(a.LocalAggregators)
-	defer func() {
-		a.Fetchers = fetchers
-		a.LocalAggregators = localAggregators
-		a.syncMetrics()
-	}()
-
+	loaded := make(map[int32]bool, len(configs))
 	var added, changed, removed []string
-	// startNewFetcher returns the fetcher that the switch replaces (nil: none)
-	startNewFetcher := func(config nodeconfig.ConfigFeeds) (*Fetcher, error) {
-		old := fetchers[config.ID]
-		if old.matches(config.Config, config.HTTPFeeds) {
-			return nil, nil
-		}
-		delete(fetchers, config.ID)
-		if len(config.HTTPFeeds) > 0 {
-			fetcher := NewFetcher(config.Config, config.HTTPFeeds, a.LatestFeedDataMap)
-			if err := a.startFetcher(ctx, fetcher); err != nil {
-				return old, err
-			}
-			fetchers[config.ID] = fetcher
-			// spread the requests of many changed pairs, as startAllFetchers
-			time.Sleep(time.Millisecond * time.Duration(rand.Intn(100)+50))
-		}
-		return old, nil
-	}
-	switchAggregator := func(config nodeconfig.ConfigFeeds) error {
-		old := localAggregators[config.ID]
+
+	// Pairs that miss nothing first: dropping a bad source or changing a setting
+	// must not depend on new connections.
+	var pending []*pendingPair
+	for _, config := range configs {
+		loaded[config.ID] = true
+		old := a.LocalAggregators[config.ID]
 		if old != nil && old.Config.Equal(config.Config) && websocketfetcher.EqualFeeds(old.Feeds, config.Feeds) {
-			return nil
+			continue
 		}
 		if old == nil {
 			added = append(added, config.Name)
 		} else {
 			changed = append(changed, config.Name)
-			if err := a.stopLocalAggregator(ctx, old); err != nil {
-				return err
-			}
 		}
-		localAggregator := NewLocalAggregator(config.Config, config.Feeds, a.Bus, a.LatestFeedDataMap, a.LocalAggregateValueMap)
-		if err := a.startLocalAggregator(ctx, localAggregator); err != nil {
-			return err
-		}
-		localAggregators[config.ID] = localAggregator
-		return nil
-	}
-	// fetchers to stop once no aggregator needs them
-	var replaced []*Fetcher
-	defer func() {
-		for _, fetcher := range replaced {
-			_ = a.stopFetcher(ctx, fetcher) // fails only if never started
-		}
-	}()
-
-	// Pairs without a new source first: dropping a bad source or changing a
-	// setting must not wait for exchange connections, which can take minutes.
-	loaded := make(map[int32]bool, len(configs))
-	var withNewFeeds []nodeconfig.ConfigFeeds
-	for _, config := range configs {
-		loaded[config.ID] = true
-		if hasNewFeed(localAggregators[config.ID], config.Feeds) {
-			withNewFeeds = append(withNewFeeds, config)
+		pair := &pendingPair{config: config}
+		if len(newFeeds(old, config.Feeds)) > 0 || !a.multipliersReady(config) {
+			pending = append(pending, pair)
 			continue
 		}
-		old, err := startNewFetcher(config)
-		if err != nil {
+		if err := a.startPairFetcher(ctx, pair); err != nil {
 			return "", err
 		}
-		if err := switchAggregator(config); err != nil {
+		if err := a.switchPair(ctx, pair); err != nil {
 			return "", err
-		}
-		if old != nil {
-			if err := a.stopFetcher(ctx, old); err != nil {
-				return "", err
-			}
 		}
 	}
-	for id, localAggregator := range localAggregators {
-		if loaded[id] {
-			continue
-		}
-		if fetcher := fetchers[id]; fetcher != nil {
-			if err := a.stopFetcher(ctx, fetcher); err != nil {
-				return "", err
-			}
-			delete(fetchers, id)
-		}
-		if err := a.stopLocalAggregator(ctx, localAggregator); err != nil {
-			return "", err
-		}
-		delete(localAggregators, id)
-		removed = append(removed, localAggregator.Name)
-	}
+	a.syncMetrics()
 
-	// Then the pairs with a new source. Their aggregators switch only once the new
-	// sources have data (or the wait is over), and what they read until then stops
-	// only after the switch: neither an aggregator below its quorum nor one that
-	// repeats the last value of a stopped source.
+	// nobody reads these feeds yet: a value left from an earlier time they were
+	// configured must not pass for a new one
+	a.LatestFeedDataMap.Mu.Lock()
+	for _, pair := range pending {
+		for _, feed := range newFeeds(a.LocalAggregators[pair.config.ID], pair.config.Feeds) {
+			delete(a.LatestFeedDataMap.FeedDataMap, feed.ID)
+		}
+	}
+	a.LatestFeedDataMap.Mu.Unlock()
+
 	connections, err := a.WebsocketFetcher.BeginUpdate(ctx, configs)
 	if err != nil {
 		return "", err
 	}
 	defer connections.Finish()
-	begin := time.Now()
-	for _, config := range withNewFeeds {
-		old, err := startNewFetcher(config)
-		if old != nil {
-			replaced = append(replaced, old)
-		}
-		if err != nil {
+	for _, pair := range pending {
+		if err := a.startPairFetcher(ctx, pair); err != nil {
 			return "", err
 		}
+		pair.deadline = a.feedsDeadline(pair.config, connections)
 	}
-	a.awaitHTTPFeeds(ctx, localAggregators, withNewFeeds, begin)
-	for _, config := range withNewFeeds {
-		if err := switchAggregator(config); err != nil {
-			return "", err
+	// a multiplier may be one of the other pending pairs
+	var last time.Time
+	for _, pair := range pending {
+		last = later(last, pair.deadline)
+	}
+	for _, pair := range pending {
+		if !a.multipliersReady(pair.config) {
+			pair.deadline = last.Add(newHTTPFeedSlack)
 		}
 	}
+
+	waitCtx, interrupt := context.WithCancel(ctx)
+	defer interrupt()
+	a.setInterrupt(interrupt)
+	defer a.setInterrupt(nil)
+	ticker := time.NewTicker(updatePollInterval)
+	defer ticker.Stop()
+	for {
+		interrupted := waitCtx.Err() != nil
+		waiting := pending[:0]
+		for _, pair := range pending {
+			if !interrupted && time.Now().Before(pair.deadline) && !a.pairReady(pair.config) {
+				waiting = append(waiting, pair)
+				continue
+			}
+			if err := a.switchPair(ctx, pair); err != nil {
+				return "", err
+			}
+		}
+		if len(waiting) < len(pending) {
+			a.syncMetrics()
+		}
+		pending = waiting
+		if interrupted || len(pending) == 0 && connections.Ready() {
+			break
+		}
+		select {
+		case <-waitCtx.Done():
+		case <-ticker.C:
+		}
+	}
+
+	// last, as a pair may have needed one as multiplier until it switched
+	for id, localAggregator := range a.LocalAggregators {
+		if loaded[id] {
+			continue
+		}
+		if err := a.removePair(ctx, localAggregator); err != nil {
+			return "", err
+		}
+		removed = append(removed, localAggregator.Name)
+	}
+	a.syncMetrics()
 
 	return updateSummary(added, changed, removed, connections.Changed(), len(configs)), nil
 }
 
-// hasNewFeed reports whether feeds has one that the running aggregator old
-// (nil: none) does not read; a redefined feed has a new ID (nodeconfig).
-func hasNewFeed(old *LocalAggregator, feeds []Feed) bool {
+// startPairFetcher starts the fetcher for the pair's new config, unless the
+// running one does the same. The previous one runs until switchPair.
+func (a *App) startPairFetcher(ctx context.Context, pair *pendingPair) error {
+	config := pair.config
+	old := a.Fetchers[config.ID]
+	if old.matches(config.Config, config.HTTPFeeds) {
+		return nil
+	}
+	fetchers := maps.Clone(a.Fetchers)
+	delete(fetchers, config.ID)
+	if len(config.HTTPFeeds) > 0 {
+		fetcher := NewFetcher(config.Config, config.HTTPFeeds, a.LatestFeedDataMap)
+		if err := a.startFetcher(ctx, fetcher); err != nil {
+			return err
+		}
+		fetchers[config.ID] = fetcher
+		// spread the requests of many changed pairs, as startAllFetchers
+		time.Sleep(time.Millisecond * time.Duration(rand.Intn(100)+50))
+	}
+	pair.previous = old
+	a.Fetchers = fetchers
+	return nil
+}
+
+// switchPair replaces the pair's local aggregator, then stops its previous
+// fetcher.
+func (a *App) switchPair(ctx context.Context, pair *pendingPair) error {
+	config := pair.config
+	if old := a.LocalAggregators[config.ID]; old != nil {
+		if err := a.stopLocalAggregator(ctx, old); err != nil {
+			return err
+		}
+	}
+	localAggregator := NewLocalAggregator(config.Config, config.Feeds, a.Bus, a.LatestFeedDataMap, a.LocalAggregateValueMap)
+	if err := a.startLocalAggregator(ctx, localAggregator); err != nil {
+		return err
+	}
+	// a new map, as metrics read the loaded one on scrape (syncMetrics)
+	localAggregators := maps.Clone(a.LocalAggregators)
+	localAggregators[config.ID] = localAggregator
+	a.LocalAggregators = localAggregators
+	if pair.previous != nil {
+		return a.stopFetcher(ctx, pair.previous)
+	}
+	return nil
+}
+
+func (a *App) removePair(ctx context.Context, localAggregator *LocalAggregator) error {
+	id := localAggregator.ID
+	if fetcher := a.Fetchers[id]; fetcher != nil {
+		if err := a.stopFetcher(ctx, fetcher); err != nil {
+			return err
+		}
+		fetchers := maps.Clone(a.Fetchers)
+		delete(fetchers, id)
+		a.Fetchers = fetchers
+	}
+	if err := a.stopLocalAggregator(ctx, localAggregator); err != nil {
+		return err
+	}
+	localAggregators := maps.Clone(a.LocalAggregators)
+	delete(localAggregators, id)
+	a.LocalAggregators = localAggregators
+	return nil
+}
+
+// newFeeds returns the feeds that the running aggregator old (nil: none) does
+// not read; a redefined feed has a new ID (nodeconfig).
+func newFeeds(old *LocalAggregator, feeds []Feed) []Feed {
 	if old == nil {
-		return true
+		return feeds
 	}
-	return slices.ContainsFunc(feeds, func(feed Feed) bool { return !old.reads(feed) })
+	return slices.DeleteFunc(slices.Clone(feeds), func(feed Feed) bool {
+		return slices.ContainsFunc(old.Feeds, func(known Feed) bool { return known.ID == feed.ID })
+	})
 }
 
-func (c *LocalAggregator) reads(feed Feed) bool {
-	return c != nil && slices.ContainsFunc(c.Feeds, func(known Feed) bool { return known.ID == feed.ID })
+// pairReady reports whether every new feed and every multiplier of config has
+// data.
+func (a *App) pairReady(config nodeconfig.ConfigFeeds) bool {
+	feeds := newFeeds(a.LocalAggregators[config.ID], config.Feeds)
+	a.LatestFeedDataMap.Mu.RLock()
+	missing := slices.ContainsFunc(feeds, func(feed Feed) bool {
+		return a.LatestFeedDataMap.FeedDataMap[feed.ID] == nil
+	})
+	a.LatestFeedDataMap.Mu.RUnlock()
+	return !missing && a.multipliersReady(config)
 }
 
-// awaitHTTPFeeds returns once every HTTP feed that is new to its pair was
-// fetched since begin, or after the longest of their fetch intervals plus one
-// request timeout, at most httpFeedWaitMax.
-func (a *App) awaitHTTPFeeds(ctx context.Context, running map[int32]*LocalAggregator, configs []nodeconfig.ConfigFeeds, begin time.Time) {
-	var waiting []int32
-	var timeout time.Duration
-	for _, config := range configs {
-		for _, feed := range config.HTTPFeeds {
-			if running[config.ID].reads(feed) {
-				continue
-			}
-			waiting = append(waiting, feed.ID)
-			timeout = max(timeout, time.Duration(config.FetchInterval)*time.Millisecond+FetcherRequestTimeout)
+func (a *App) multipliersReady(config nodeconfig.ConfigFeeds) bool {
+	names := []*string{config.MultiplyBy}
+	for _, feed := range config.Feeds {
+		var definition struct {
+			MultiplyBy *string `json:"multiplyBy"`
+		}
+		if json.Unmarshal(feed.Definition, &definition) == nil {
+			names = append(names, definition.MultiplyBy)
 		}
 	}
-	deadline := time.Now().Add(min(timeout, httpFeedWaitMax))
-	for {
-		a.LatestFeedDataMap.Mu.RLock()
-		waiting = slices.DeleteFunc(waiting, func(id int32) bool {
-			data := a.LatestFeedDataMap.FeedDataMap[id]
-			return data != nil && data.Timestamp != nil && data.Timestamp.After(begin)
-		})
-		a.LatestFeedDataMap.Mu.RUnlock()
-		if len(waiting) == 0 || !time.Now().Before(deadline) {
-			return
+	return !slices.ContainsFunc(names, func(name *string) bool {
+		if name == nil || *name == "" {
+			return false
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(50 * time.Millisecond):
+		value, ok := a.LocalAggregateValueMap.Get(*name)
+		return !ok || time.Since(value.Timestamp) > multiplierMaxAge
+	})
+}
+
+// feedsDeadline is when the new feeds of config should have data at the latest.
+func (a *App) feedsDeadline(config nodeconfig.ConfigFeeds, connections *websocketfetcher.Update) time.Time {
+	deadline := time.Now()
+	for _, feed := range newFeeds(a.LocalAggregators[config.ID], config.Feeds) {
+		if _, typed := nodeconfig.FeedType(feed); typed {
+			return later(deadline, connections.Deadline())
 		}
+		deadline = later(deadline, time.Now().Add(time.Duration(config.FetchInterval)*time.Millisecond+newHTTPFeedSlack))
 	}
+	return deadline
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+func (a *App) setInterrupt(interrupt context.CancelFunc) {
+	a.interruptMu.Lock()
+	defer a.interruptMu.Unlock()
+	a.interrupt = interrupt
+}
+
+// interruptUpdate ends the wait of a running update, which then switches the
+// remaining pairs at once. It reports whether there was such a wait.
+func (a *App) interruptUpdate() bool {
+	a.interruptMu.Lock()
+	defer a.interruptMu.Unlock()
+	if a.interrupt == nil {
+		return false
+	}
+	a.interrupt()
+	return true
 }
 
 // matches reports whether the running fetcher f (nil: none) already does what

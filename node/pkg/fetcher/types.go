@@ -119,6 +119,10 @@ type App struct {
 	// lifecycleMu rejects overlapping start/stop/refresh commands, which race
 	// on Fetchers/LocalAggregators and can orphan running workers.
 	lifecycleMu sync.Mutex
+
+	// interrupt ends the wait of a running update (nil: none waits)
+	interruptMu sync.Mutex
+	interrupt   context.CancelFunc
 }
 
 type Definition struct {
