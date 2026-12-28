@@ -84,11 +84,14 @@ func (a *App) handleMessage(ctx context.Context, msg bus.Message) {
 	switch msg.Content.Command {
 	case bus.STOP_FETCHER_APP, bus.START_FETCHER_APP, bus.REFRESH_FETCHER_APP, bus.UPDATE_FETCHER_APP:
 		locked := a.lifecycleMu.TryLock()
-		if !locked && a.interruptUpdate() {
-			// an update only waits for data, maybe for minutes: a stop or a
-			// newer config must not
-			a.lifecycleMu.Lock()
-			locked = true
+		// An update only waits for data, maybe for minutes: a stop or a newer
+		// config must not. In a loop, as another update may get in first.
+		for interrupted := false; !locked; locked = a.lifecycleMu.TryLock() {
+			interrupted = a.interruptUpdate() || interrupted
+			if !interrupted {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		if !locked {
 			bus.HandleMessageError(errorSentinel.ErrFetcherLifecycleInProgress, msg, "rejected fetcher command: "+msg.Content.Command)
@@ -121,7 +124,11 @@ func (a *App) handleMessage(ctx context.Context, msg bus.Message) {
 		msg.Response <- bus.MessageResponse{Success: true}
 	case bus.START_FETCHER_APP:
 		log.Debug().Str("Player", "Fetcher").Msg("starting all fetchers")
-		err := a.startAll(ctx)
+		start := a.startAll
+		if a.WebsocketFetcher.Unfinished() {
+			start = a.refresh
+		}
+		err := start(ctx)
 		if err != nil {
 			log.Error().Err(err).Str("Player", "Fetcher").Msg("failed to start all fetchers")
 			bus.HandleMessageError(err, msg, "failed to start all fetchers")
@@ -318,6 +325,7 @@ func (a *App) applyState(state *fetcherState) {
 		a.WebsocketFetcher.Close()
 	}
 
+	a.dropUnreadData()
 	a.Fetchers = state.fetchers
 	a.LocalAggregators = state.localAggregators
 	a.Proxies = state.proxies

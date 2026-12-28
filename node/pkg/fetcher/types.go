@@ -73,6 +73,12 @@ func (m *LocalAggregateValueMap) Set(name string, value float64) {
 	m.Data[name] = LocalAggregateValueEntry{Value: value, Timestamp: time.Now()}
 }
 
+func (m *LocalAggregateValueMap) Delete(name string) {
+	m.Mu.Lock()
+	defer m.Mu.Unlock()
+	delete(m.Data, name)
+}
+
 func (m *LocalAggregateValueMap) Get(name string) (LocalAggregateValueEntry, bool) {
 	m.Mu.RLock()
 	defer m.Mu.RUnlock()

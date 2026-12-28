@@ -332,3 +332,82 @@ func TestHasPrice(t *testing.T) {
 	assert.True(t, hasPrice(&FeedData{Timestamp: &now}, Config{}, now))
 	assert.False(t, hasPrice(&FeedData{Timestamp: &old}, Config{}, now), "left from an earlier time")
 }
+
+func TestNewMultipliers(t *testing.T) {
+	m, n := "M", "N"
+	feed := func(id int32, by string) Feed {
+		return Feed{ID: id, Definition: json.RawMessage(`{"multiplyBy":"` + by + `"}`)}
+	}
+	old := &LocalAggregator{Config: Config{MultiplyBy: &m}, Feeds: []Feed{feed(1, "A")}}
+	with := func(c Config, feeds ...Feed) nodeconfig.ConfigFeeds {
+		return nodeconfig.ConfigFeeds{Config: c, Feeds: feeds}
+	}
+	assert.Empty(t, newMultipliers(old, with(Config{MultiplyBy: &m})), "a dropped source waits for nothing")
+	assert.Equal(t, []string{"N"}, newMultipliers(old, with(Config{MultiplyBy: &n}, feed(1, "A"))))
+	assert.Equal(t, []string{"M"}, newMultipliers(old, with(Config{MultiplyBy: &m, MultiplyByReciprocal: true})))
+	assert.Equal(t, []string{"B"}, newMultipliers(old, with(Config{MultiplyBy: &m}, feed(1, "A"), feed(2, "B"))))
+	assert.Equal(t, []string{"M"}, newMultipliers(nil, with(Config{MultiplyBy: &m})))
+}
+
+// A rate and the pair that uses it change direction together: no value may mix
+// the old and the new.
+func TestUpdateSwitchesPairWithItsMultiplier(t *testing.T) {
+	answer := make(chan struct{})
+	serve := func(value string, wait <-chan struct{}) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if wait != nil {
+				<-wait
+			}
+			_, _ = w.Write([]byte(value))
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rate := "RATE"
+	price := fastEntry("PRICE", serve("8", nil))
+	price.MultiplyBy, price.MultiplyByReciprocal = &rate, true
+	app := newUpdateApp(t, ctx, price, fastEntry("RATE", serve("0.01", nil)))
+	aggregates := app.Bus.Subscribe(bus.AGGREGATOR)
+	newHTTPFeedTimeout = 5 * time.Second
+	price.MultiplyByReciprocal = false
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{price, fastEntry("RATE", serve("100", answer))}))
+	id := app.Configs.Configs()[0].ID
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := app.update(ctx)
+		done <- err
+	}()
+	time.AfterFunc(500*time.Millisecond, func() { close(answer) })
+	seen := 0
+	for end := time.After(2 * time.Second); ; {
+		select {
+		case msg := <-aggregates:
+			if aggregate, ok := msg.Content.Args["value"].(*LocalAggregate); ok && aggregate.ConfigID == id {
+				seen++
+				assert.Equal(t, int64(800*1e8), aggregate.Value)
+			}
+			continue
+		case <-end:
+		}
+		break
+	}
+	require.NoError(t, <-done)
+	assert.Greater(t, seen, 4)
+	for _, aggregator := range app.LocalAggregators {
+		assert.False(t, aggregator.MultiplyByReciprocal)
+	}
+}
+
+func TestDropUnreadData(t *testing.T) {
+	app := New(nil)
+	now, old := time.Now(), time.Now().Add(-time.Hour)
+	app.LocalAggregators = map[int32]*LocalAggregator{1: {Feeds: []Feed{{ID: 1}}}}
+	app.LatestFeedDataMap.FeedDataMap = map[int32]*FeedData{1: {Timestamp: &old}, 2: {Timestamp: &old}, 3: {Timestamp: &now}}
+	app.dropUnreadData()
+	assert.Contains(t, app.LatestFeedDataMap.FeedDataMap, int32(1), "still read")
+	assert.NotContains(t, app.LatestFeedDataMap.FeedDataMap, int32(2))
+	assert.Contains(t, app.LatestFeedDataMap.FeedDataMap, int32(3))
+}

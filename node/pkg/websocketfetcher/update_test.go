@@ -492,3 +492,45 @@ func TestNextUpdateTakesOverUnfinishedOne(t *testing.T) {
 	assert.True(t, binance.running())
 	assert.Len(t, h.fetchers("binance"), 1, "reconnected for nothing")
 }
+
+// A revert during an unfinished update: the first connection is the only one that
+// serves the original feed, so it must stay until the newest one does.
+func TestRevertKeepsFirstConnectionUntilCovered(t *testing.T) {
+	setTakeoverTimeout(t, 30*time.Second)
+	entry := func(quote string) nodeconfig.Entry {
+		return nodeconfig.Entry{Name: "X", Feeds: []nodeconfig.FeedEntry{{Name: "f", Definition: json.RawMessage(`{"type":"wss","provider":"binance","base":"x","quote":"` + quote + `"}`)}}}
+	}
+	h := newUpdateHarness(t, entry("usdt"))
+	id := h.id("f")
+	first := h.fetchers("binance")[0]
+	first.send(id, 1)
+	require.Eventually(t, func() bool { return h.value(id) == 1 }, time.Second, time.Millisecond)
+
+	h.set(entry("usdc"))
+	_, err := h.app.BeginUpdate(context.Background(), h.store.ConfigsWithFeeds()) // interrupted
+	require.NoError(t, err)
+	h.set(entry("usdt"))
+	require.Equal(t, id, h.id("f"))
+	_, err = h.update()
+	require.NoError(t, err)
+	time.Sleep(30 * time.Millisecond)
+	assert.True(t, first.running())
+
+	built := h.fetchers("binance")
+	require.Len(t, built, 3)
+	built[2].send(id, 2)
+	require.Eventually(t, func() bool { return !first.running() && !built[1].running() && h.value(id) == 2 }, time.Second, time.Millisecond)
+	assert.True(t, built[2].running())
+}
+
+func TestStopDuringUpdateIsUnfinished(t *testing.T) {
+	btc := nodeconfig.Entry{Name: "BTC-USDT", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "btc")}}
+	h := newUpdateHarness(t, btc)
+	btc.Feeds = append(btc.Feeds, wssFeed("binance", "eth"))
+	h.set(btc)
+	_, err := h.app.BeginUpdate(context.Background(), h.store.ConfigsWithFeeds())
+	require.NoError(t, err)
+	assert.False(t, h.app.Unfinished())
+	h.app.Stop()
+	assert.True(t, h.app.Unfinished())
+}

@@ -34,6 +34,9 @@ type pendingPair struct {
 	started  bool     // a new fetcher runs next to previous
 	previous *Fetcher // to stop after the switch (nil: none)
 	deadline time.Time
+	// multipliers are the pairs whose values this one starts to use, or to use
+	// differently
+	multipliers []string
 }
 
 // update applies the config store to the running app, restarting only what
@@ -62,10 +65,7 @@ func (a *App) update(ctx context.Context) (string, error) {
 	configs := a.Configs.ConfigsWithFeeds()
 	loaded := make(map[int32]bool, len(configs))
 	var added, changed, removed []string
-
-	// Pairs that miss nothing first: dropping a bad source or changing a setting
-	// must not depend on new connections.
-	var pending []*pendingPair
+	var pairs []*pendingPair
 	for _, config := range configs {
 		loaded[config.ID] = true
 		old := a.LocalAggregators[config.ID]
@@ -77,8 +77,14 @@ func (a *App) update(ctx context.Context) (string, error) {
 		} else {
 			changed = append(changed, config.Name)
 		}
-		pair := &pendingPair{config: config}
-		if len(newFeeds(old, config.Feeds)) > 0 || !a.multipliersReady(config) {
+		pairs = append(pairs, &pendingPair{config: config, multipliers: newMultipliers(old, config)})
+	}
+
+	// Pairs that miss nothing first: dropping a bad source or changing a setting
+	// must not depend on new connections.
+	var pending []*pendingPair
+	for _, pair := range pairs {
+		if len(pair.multipliers) > 0 || len(newFeeds(a.LocalAggregators[pair.config.ID], pair.config.Feeds)) > 0 {
 			pending = append(pending, pair)
 			continue
 		}
@@ -90,6 +96,7 @@ func (a *App) update(ctx context.Context) (string, error) {
 		}
 	}
 	a.syncMetrics()
+	a.dropUnreadData()
 
 	connections, err := a.WebsocketFetcher.BeginUpdate(ctx, configs)
 	if err != nil {
@@ -110,20 +117,13 @@ func (a *App) update(ctx context.Context) (string, error) {
 	ticker := time.NewTicker(updatePollInterval)
 	defer ticker.Stop()
 	for {
-		var waiting []*pendingPair
-		for _, pair := range pending {
-			if time.Now().Before(pair.deadline) && !a.pairReady(pair.config) {
-				waiting = append(waiting, pair)
-				continue
-			}
-			if err := a.switchPair(ctx, pair); err != nil {
-				return "", err
-			}
+		switched, err := a.switchReadyPairs(ctx, &pending)
+		if err != nil {
+			return "", err
 		}
-		if len(waiting) < len(pending) {
+		if switched {
 			a.syncMetrics()
 		}
-		pending = waiting
 		if len(pending) == 0 {
 			break
 		}
@@ -150,6 +150,36 @@ func (a *App) update(ctx context.Context) (string, error) {
 	a.syncMetrics()
 
 	return updateSummary(added, changed, removed, connections, len(configs)), nil
+}
+
+// switchReadyPairs switches the pairs that have data or are out of time, and
+// removes them from pending. A pair switches right after the multiplier it waits
+// for, in the same pass, so that it doesn't combine its old settings with the
+// multiplier's new value, e.g. when both change the direction of a rate.
+func (a *App) switchReadyPairs(ctx context.Context, pending *[]*pendingPair) (switched bool, err error) {
+	names := make(map[string]bool)
+	for _, pair := range *pending {
+		names[pair.config.Name] = true
+	}
+	replaced := make(map[string]bool)
+	for progress := true; progress; {
+		progress = false
+		var waiting []*pendingPair
+		for _, pair := range *pending {
+			if time.Now().Before(pair.deadline) && !a.pairReady(pair, names, replaced) {
+				waiting = append(waiting, pair)
+				continue
+			}
+			if err := a.switchPair(ctx, pair); err != nil {
+				return switched, err
+			}
+			delete(names, pair.config.Name)
+			replaced[pair.config.Name] = true
+			progress, switched = true, true
+		}
+		*pending = waiting
+	}
+	return switched, nil
 }
 
 // startPairFetcher starts the fetcher for the pair's new config, unless the
@@ -186,6 +216,8 @@ func (a *App) switchPair(ctx context.Context, pair *pendingPair) error {
 			return err
 		}
 	}
+	// a value of the old config must not multiply others
+	a.LocalAggregateValueMap.Delete(config.Name)
 	localAggregator := NewLocalAggregator(config.Config, config.Feeds, a.Bus, a.LatestFeedDataMap, a.LocalAggregateValueMap)
 	if err := a.startLocalAggregator(ctx, localAggregator); err != nil {
 		return err
@@ -250,49 +282,81 @@ func newFeeds(old *LocalAggregator, feeds []Feed) []Feed {
 	})
 }
 
-// pairReady reports whether every new feed and every multiplier of config has
-// data that its aggregator can use.
-func (a *App) pairReady(config nodeconfig.ConfigFeeds) bool {
+// pairReady reports whether pair has data that its new aggregator can use for
+// every new feed, and all its new multipliers. pending has the names of the pairs
+// that did not switch yet, replaced of those that just did: their first value
+// comes in a moment, and the aggregator waits for it itself.
+func (a *App) pairReady(pair *pendingPair, pending, replaced map[string]bool) bool {
 	now := time.Now()
+	for _, name := range pair.multipliers {
+		if pending[name] {
+			return false
+		}
+		if value, ok := a.LocalAggregateValueMap.Get(name); !replaced[name] && (!ok || now.Sub(value.Timestamp) > multiplierMaxAge) {
+			return false
+		}
+	}
+	config := pair.config
 	feeds := newFeeds(a.LocalAggregators[config.ID], config.Feeds)
 	a.LatestFeedDataMap.Mu.RLock()
-	missing := slices.ContainsFunc(feeds, func(feed Feed) bool {
+	defer a.LatestFeedDataMap.Mu.RUnlock()
+	return !slices.ContainsFunc(feeds, func(feed Feed) bool {
 		data := a.LatestFeedDataMap.FeedDataMap[feed.ID]
 		return data == nil || !hasPrice(data, config.Config, now)
 	})
-	a.LatestFeedDataMap.Mu.RUnlock()
-	return !missing && a.multipliersReady(config)
 }
 
 // hasPrice reports whether data is recent and has a price for config: only pairs
-// priced by book mid can use a book without a trade. A value left from an earlier
-// time the feed was configured is not recent.
+// priced by book mid can use a book without a trade.
 func hasPrice(data *FeedData, config Config, now time.Time) bool {
-	if config.PriceSource == PriceSourceMid {
+	if config.PriceSource == PriceSourceMid && recent(data.BookTimestamp, now) {
 		if _, ok := midPrice(data, now); ok {
 			return true
 		}
 	}
-	return !data.BookOnly && data.Timestamp != nil && now.Sub(*data.Timestamp) < newFeedMaxAge
+	return !data.BookOnly && recent(data.Timestamp, now)
 }
 
-func (a *App) multipliersReady(config nodeconfig.ConfigFeeds) bool {
-	names := []*string{config.MultiplyBy}
-	for _, feed := range config.Feeds {
+func recent(t *time.Time, now time.Time) bool {
+	return t != nil && now.Sub(*t) < newFeedMaxAge
+}
+
+// dropUnreadData removes the values that no running aggregator reads, unless
+// recent: a feed configured again (same definition, same ID) must not start with
+// the value from back then.
+func (a *App) dropUnreadData() {
+	read := make(map[int32]bool)
+	for _, localAggregator := range a.LocalAggregators {
+		for _, feed := range localAggregator.Feeds {
+			read[feed.ID] = true
+		}
+	}
+	now := time.Now()
+	a.LatestFeedDataMap.Mu.Lock()
+	defer a.LatestFeedDataMap.Mu.Unlock()
+	maps.DeleteFunc(a.LatestFeedDataMap.FeedDataMap, func(id int32, data *FeedData) bool {
+		return !read[id] && (data == nil || !recent(data.Timestamp, now) && !recent(data.BookTimestamp, now))
+	})
+}
+
+// newMultipliers returns the pairs whose values config multiplies by and the
+// running aggregator old (nil: none) doesn't, or not in the same way.
+func newMultipliers(old *LocalAggregator, config nodeconfig.ConfigFeeds) []string {
+	var names []string
+	if name := config.MultiplyBy; name != nil && *name != "" {
+		if old == nil || old.MultiplyBy == nil || *old.MultiplyBy != *name || old.MultiplyByReciprocal != config.MultiplyByReciprocal {
+			names = append(names, *name)
+		}
+	}
+	for _, feed := range newFeeds(old, config.Feeds) {
 		var definition struct {
 			MultiplyBy *string `json:"multiplyBy"`
 		}
-		if json.Unmarshal(feed.Definition, &definition) == nil {
-			names = append(names, definition.MultiplyBy)
+		if json.Unmarshal(feed.Definition, &definition) == nil && definition.MultiplyBy != nil && *definition.MultiplyBy != "" {
+			names = append(names, *definition.MultiplyBy)
 		}
 	}
-	return !slices.ContainsFunc(names, func(name *string) bool {
-		if name == nil || *name == "" {
-			return false
-		}
-		value, ok := a.LocalAggregateValueMap.Get(*name)
-		return !ok || time.Since(value.Timestamp) > multiplierMaxAge
-	})
+	return names
 }
 
 // setDeadlines sets when each pair switches at the latest: the time its new
@@ -312,7 +376,7 @@ func (a *App) setDeadlines(pairs []*pendingPair) {
 		last = later(last, pair.deadline)
 	}
 	for _, pair := range pairs {
-		if !a.multipliersReady(pair.config) {
+		if len(pair.multipliers) > 0 {
 			pair.deadline = last.Add(newHTTPFeedTimeout)
 		}
 	}

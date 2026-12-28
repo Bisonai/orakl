@@ -167,10 +167,30 @@ func (t *takeoverTap) run(ctx context.Context) {
 	}
 }
 
-// handover is a previous connection that still runs, and its replacement (nil:
-// the provider was removed).
+// handover is the previous connections of a provider that still run (several
+// after unfinished updates, latest last), and their replacement (nil: the provider
+// was removed).
 type handover struct {
-	old, next *provider
+	old  []*provider
+	next *provider
+}
+
+// previousOf returns p and the connections it has not taken over from yet.
+func (a *App) previousOf(p *provider) []*provider {
+	for _, h := range a.handovers {
+		if h.next == p {
+			return append(slices.Clone(h.old), p)
+		}
+	}
+	return []*provider{p}
+}
+
+// handOver begins the hand-over from p, and from all p has not taken over from
+// yet, to next (nil: none).
+func (a *App) handOver(p, next *provider) {
+	h := handover{old: a.previousOf(p), next: next}
+	a.handovers = slices.DeleteFunc(a.handovers, func(h handover) bool { return h.next == p })
+	a.handovers = append(a.handovers, h)
 }
 
 // BeginUpdate applies the feeds of configs to the running App: it starts a
@@ -196,13 +216,14 @@ func (a *App) BeginUpdate(ctx context.Context, configs []nodeconfig.ConfigFeeds)
 	}
 
 	// a provider removed by an unfinished update and wanted again still runs
-	a.handovers = slices.DeleteFunc(a.handovers, func(h handover) bool {
-		if h.next != nil || len(wanted[h.old.key]) == 0 || a.providers[h.old.key] != nil {
-			return false
+	for i, h := range a.handovers {
+		latest := h.old[len(h.old)-1]
+		if h.next == nil && len(wanted[latest.key]) > 0 && a.providers[latest.key] == nil {
+			a.setProvider(latest)
+			a.handovers[i] = handover{old: h.old[:len(h.old)-1], next: latest}
 		}
-		a.setProvider(h.old)
-		return true
-	})
+	}
+	a.handovers = slices.DeleteFunc(a.handovers, func(h handover) bool { return len(h.old) == 0 })
 
 	// build every replacement before starting any
 	var replacements []*provider
@@ -211,7 +232,11 @@ func (a *App) BeginUpdate(ctx context.Context, configs []nodeconfig.ConfigFeeds)
 		if len(feeds) == 0 || old != nil && EqualFeeds(old.feeds, feeds) {
 			continue
 		}
-		tap := newTakeoverTap(appConfig.BufferSize, a.buffer, a.takeoverNeeds(old, feeds))
+		var previous []*provider
+		if old != nil {
+			previous = a.previousOf(old)
+		}
+		tap := newTakeoverTap(appConfig.BufferSize, a.buffer, a.takeoverNeeds(previous, feeds))
 		var p *provider
 		if key.dex {
 			p = a.newDexProvider(appConfig, key.name, feeds, tap.in)
@@ -229,14 +254,14 @@ func (a *App) BeginUpdate(ctx context.Context, configs []nodeconfig.ConfigFeeds)
 	var changed []string
 	for key, old := range a.providers {
 		if len(wanted[key]) == 0 && len(old.feeds) > 0 {
-			a.handovers = append(a.handovers, handover{old: old})
+			a.handOver(old, nil)
 			changed = append(changed, key.name)
 			delete(a.providers, key)
 		}
 	}
 	for _, p := range replacements {
 		if old := a.providers[p.key]; old != nil {
-			a.handovers = append(a.handovers, handover{old: old, next: p})
+			a.handOver(old, p)
 		}
 		changed = append(changed, p.key.name)
 		a.setProvider(p)
@@ -273,15 +298,20 @@ func (a *App) FinishUpdate() {
 		}
 	}
 	for _, h := range a.handovers {
+		stopOld := func() {
+			for _, old := range h.old {
+				old.stop()
+			}
+		}
 		if h.next == nil {
-			h.old.stop()
+			stopOld()
 			continue
 		}
 		tap, deadline := h.next.tap, h.next.deadline()
-		ctx, name, old := h.next.ctx, h.next.key.name, h.old
+		ctx, name := h.next.ctx, h.next.key.name
 		go func() {
 			tap.awaitTakeover(ctx, name, deadline)
-			old.stop()
+			stopOld()
 			close(tap.released)
 			retainChains()
 		}()
@@ -327,16 +357,15 @@ func (t *takeoverTap) awaitTakeover(ctx context.Context, name string, deadline t
 	}
 }
 
-// takeoverNeeds returns what old (nil: none) supplies for the feeds it has in
-// common with feeds (same ID: same definition, see nodeconfig).
-func (a *App) takeoverNeeds(old *provider, feeds []common.Feed) map[int32]takeoverNeed {
+// takeoverNeeds returns what the running connections previous supply for the feeds
+// they have in common with feeds (same ID: same definition, see nodeconfig).
+func (a *App) takeoverNeeds(previous []*provider, feeds []common.Feed) map[int32]takeoverNeed {
 	needs := make(map[int32]takeoverNeed)
-	if old == nil {
-		return needs
-	}
-	running := make(map[int32]bool, len(old.feeds))
-	for _, feed := range old.feeds {
-		running[feed.ID] = true
+	running := make(map[int32]bool)
+	for _, p := range previous {
+		for _, feed := range p.feeds {
+			running[feed.ID] = true
+		}
 	}
 	now := time.Now()
 	within := func(t *time.Time, age time.Duration) bool { return t != nil && now.Sub(*t) < age }

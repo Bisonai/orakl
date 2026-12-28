@@ -123,6 +123,7 @@ type App struct {
 
 	providers         map[providerKey]*provider
 	handovers         []handover // begun by BeginUpdate, for FinishUpdate
+	unfinished        bool       // stopped with handovers left, see Unfinished
 	config            AppConfig  // of the last Init or update
 	buffer            chan *common.FeedData
 	storeInterval     time.Duration
@@ -320,8 +321,16 @@ func (a *App) Stop() {
 		a.cancel()
 		a.cancel = nil
 		a.runCtx = nil
+		a.unfinished = a.unfinished || len(a.handovers) > 0
 		a.handovers = nil // all stopped
 	}
+}
+
+// Unfinished reports whether the App was stopped between BeginUpdate and
+// FinishUpdate. Starting it again would not start the previous connections, which
+// may still be read: rebuild it instead.
+func (a *App) Unfinished() bool {
+	return a.unfinished
 }
 
 // Running reports whether the App is started.
