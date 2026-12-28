@@ -36,9 +36,6 @@ const fetchConfig = async (chain) => {
   return data;
 };
 
-const toTag = (numFeeds) =>
-  numFeeds > 8 ? "premium" : numFeeds > 5 ? "standard" : numFeeds > 1 ? "basic" : "single";
-
 const convertContractType = (contractType) => {
   if (contractType == "Feed") {
     return "feed";
@@ -84,7 +81,7 @@ const sortKeys = (obj) =>
 const collect = async () => {
   const configs = {};
   for (const chain of Chains) {
-    configs[chain] = new Map((await fetchConfig(chain)).map((c) => [c.name, c]));
+    configs[chain] = new Set((await fetchConfig(chain)).map((c) => c.name));
   }
 
   const feeds = {};
@@ -105,8 +102,7 @@ const collect = async () => {
   }
 
   for (const [pairName, entry] of Object.entries(feeds)) {
-    const config = configs.mainnet.get(pairName) || configs.kairos.get(pairName);
-    const result = { tag: toTag(config.feeds.length) };
+    const result = {};
     for (const chain of Chains) {
       if (entry[chain]) {
         result[chain] = entry[chain];
