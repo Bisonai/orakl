@@ -2431,7 +2431,7 @@
     }
   },
   "XCN-USDT": {
-    "tag": "standard",
+    "tag": "basic",
     "mainnet": {
       "proxy": "0x5b1a49a773780c202c734ccac894a13c9d544992",
       "feed": "0xc84ff47fdc649a17beccd98e130529c83ed5d727"
