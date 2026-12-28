@@ -1,7 +1,6 @@
 package websocketfetcher
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"slices"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"bisonai.com/orakl/node/pkg/common/types"
+	"bisonai.com/orakl/node/pkg/nodeconfig"
 	"bisonai.com/orakl/node/pkg/utils/proxyenv"
 	"bisonai.com/orakl/node/pkg/utils/proxypool"
 	"bisonai.com/orakl/node/pkg/websocketfetcher/common"
@@ -36,7 +36,7 @@ type providerKey struct {
 }
 
 // provider is one exchange (or DEX) with its own connection and lifetime, so
-// Update can replace it without touching the others.
+// BeginUpdate can replace it without touching the others.
 type provider struct {
 	key     providerKey
 	feeds   []common.Feed
@@ -82,35 +82,45 @@ func (n takeoverNeed) metBy(fd *common.FeedData) bool {
 
 // takeoverTap forwards a replacement's data to the App's buffer. Until released,
 // it holds back data poorer than the previous connection's, which still runs. It
-// closes covered once every feed in waiting was delivered in full.
+// closes covered once every feed in waiting was delivered in full (a new feed: at
+// all).
 type takeoverTap struct {
 	in       chan *common.FeedData
 	out      chan<- *common.FeedData
-	waiting  map[int32]takeoverNeed // owned by run once started
+	waiting  map[int32]takeoverNeed // owned by the first run
 	covered  chan struct{}
 	released chan struct{} // closed when the previous connection is given up
+
+	// a stopped and restarted App runs the same tap again
+	coverOnce sync.Once
 }
 
 func (t *takeoverTap) run(ctx context.Context) {
-	covered, released := false, t.released
+	// After the hand-over it only forwards: waiting still belongs to the run that
+	// went through it, which may be ending while a restarted App runs this one.
+	waiting, released := t.waiting, t.released
+	select {
+	case <-released:
+		waiting, released = nil, nil
+	default:
+	}
 	for {
-		if !covered && len(t.waiting) == 0 {
-			covered = true
-			close(t.covered)
+		if len(waiting) == 0 {
+			t.coverOnce.Do(func() { close(t.covered) })
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-released:
 			released = nil
-			clear(t.waiting)
+			waiting = nil
 		case fd := <-t.in:
-			if need, ok := t.waiting[fd.FeedID]; ok {
+			if need, ok := waiting[fd.FeedID]; ok {
 				if need.lacks(fd) {
 					continue
 				}
 				if need.metBy(fd) {
-					delete(t.waiting, fd.FeedID)
+					delete(waiting, fd.FeedID)
 				}
 			}
 			if !common.SendFeedData(ctx, t.out, fd) {
@@ -120,94 +130,111 @@ func (t *takeoverTap) run(ctx context.Context) {
 	}
 }
 
-// Update applies the config store's current feeds to the running App. It
-// replaces only the providers whose feeds changed and returns their names,
-// sorted. A replacement starts before its predecessor stops, so the unchanged
-// feeds of that provider keep updating; all other connections, and the chain
-// reader with its RPC connections, stay as they are. On error nothing changed.
+// Update is a hand-over in progress: replacements run next to the connections
+// they replace until Finish.
+type Update struct {
+	app      *App
+	changed  []string
+	previous []*provider // to stop
+	started  []*provider
+}
+
+// BeginUpdate applies the feeds of configs to the running App. It starts a
+// replacement for each provider whose feeds changed, and returns once they
+// deliver every feed or the wait's bound is reached. The previous connections,
+// also those of removed providers, keep running until Finish, so the caller can
+// first switch everything that reads a changed feed. All other connections, and
+// the chain reader with its RPC connections, stay as they are. On error nothing
+// changed.
 //
-// The App must be running, and Update must not overlap Start, Stop or another
-// Update.
-func (a *App) Update(ctx context.Context) ([]string, error) {
+// The App must be running, and an update must not overlap Start, Stop or
+// another update.
+func (a *App) BeginUpdate(ctx context.Context, configs []nodeconfig.ConfigFeeds) (*Update, error) {
+	appConfig := a.config
+	appConfig.feedsByType = feedsByType(configs)
 	wanted := make(map[providerKey][]common.Feed)
-	for name, feeds := range a.config.cexFeeds() {
+	for name, feeds := range appConfig.cexFeeds() {
 		wanted[providerKey{name: name}] = feeds
 	}
-	for name, feeds := range a.config.dexFeeds() {
+	for name, feeds := range appConfig.dexFeeds() {
 		wanted[providerKey{name: name, dex: true}] = feeds
 	}
 
+	u := &Update{app: a}
 	// build every replacement before starting any
-	var replacements []*provider
 	for key, feeds := range wanted {
 		old := a.providers[key]
-		if old != nil && EqualFeeds(old.feeds, feeds) {
+		if len(feeds) == 0 || old != nil && EqualFeeds(old.feeds, feeds) {
 			continue
 		}
-		if len(feeds) == 0 {
-			continue // stopped below
-		}
-
 		tap := &takeoverTap{
-			in:       make(chan *common.FeedData, a.config.BufferSize),
+			in:       make(chan *common.FeedData, appConfig.BufferSize),
 			out:      a.buffer,
-			waiting:  a.liveFeeds(old, feeds),
+			waiting:  a.takeoverNeeds(old, feeds),
 			covered:  make(chan struct{}),
 			released: make(chan struct{}),
 		}
 		var p *provider
 		if key.dex {
-			p = a.newDexProvider(a.config, key.name, feeds, tap.in)
+			p = a.newDexProvider(appConfig, key.name, feeds, tap.in)
 		} else {
 			var err error
-			if p, err = a.newCexProvider(ctx, a.config, key.name, feeds, tap.in); err != nil {
+			if p, err = a.newCexProvider(ctx, appConfig, key.name, feeds, tap.in); err != nil {
 				return nil, err
 			}
 		}
 		p.tap = tap
-		replacements = append(replacements, p)
+		u.started = append(u.started, p)
 	}
 
-	var changed []string
+	a.config = appConfig
 	for key, old := range a.providers {
 		if len(wanted[key]) == 0 && len(old.feeds) > 0 {
-			old.stop()
+			u.previous = append(u.previous, old)
+			u.changed = append(u.changed, key.name)
 			delete(a.providers, key)
-			changed = append(changed, key.name)
 		}
 	}
-
-	var wg sync.WaitGroup
-	for _, p := range replacements {
-		old := a.providers[p.key]
+	for _, p := range u.started {
+		if old := a.providers[p.key]; old != nil {
+			u.previous = append(u.previous, old)
+		}
+		u.changed = append(u.changed, p.key.name)
 		a.setProvider(p)
-		changed = append(changed, p.key.name)
 		p.start(a.runCtx)
-		if old == nil {
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			p.awaitTakeover(a.runCtx)
-			old.stop()
-			close(p.tap.released)
-		}()
 	}
-	wg.Wait()
+	slices.Sort(u.changed)
 
-	if a.chainReader != nil {
-		a.chainReader.RetainMetrics(a.chainIds())
+	begin := time.Now()
+	for _, p := range u.started {
+		p.awaitCovered(a.runCtx, begin)
 	}
-	slices.Sort(changed)
-	return changed, nil
+	return u, nil
 }
 
-// awaitTakeover returns once p delivers every live feed it takes over, or
-// after the takeover timeout.
-func (p *provider) awaitTakeover(ctx context.Context) {
+// Changed lists the providers that were added, replaced or removed.
+func (u *Update) Changed() []string {
+	return u.changed
+}
+
+// Finish stops the previous connections. It must be called once.
+func (u *Update) Finish() {
+	for _, old := range u.previous {
+		old.stop()
+	}
+	for _, p := range u.started {
+		close(p.tap.released)
+	}
+	if u.app.chainReader != nil {
+		u.app.chainReader.RetainMetrics(u.app.chainIds())
+	}
+}
+
+// awaitCovered returns once p delivers every feed it should, or when the wait
+// that began at begin is over.
+func (p *provider) awaitCovered(ctx context.Context, begin time.Time) {
 	timeout := takeoverTimeout + time.Duration(len(p.feeds))*takeoverTimeoutPerFeed
-	timer := time.NewTimer(timeout)
+	timer := time.NewTimer(time.Until(begin.Add(timeout)))
 	defer timer.Stop()
 	select {
 	case <-p.tap.covered:
@@ -215,29 +242,33 @@ func (p *provider) awaitTakeover(ctx context.Context) {
 	case <-timer.C:
 		// expected when a thinly traded pair had no trade meanwhile
 		log.Info().Str("Player", "WebsocketFetcher").Str("provider", p.key.name).Dur("timeout", timeout).
-			Msg("replacement has not delivered every feed yet, closing the previous connection")
+			Msg("new connection has not delivered every feed yet, not waiting longer")
 	}
 }
 
-// liveFeeds returns the feeds that old has in common with feeds (same ID: same
-// definition, see nodeconfig) and that have a recent trade or book, with what
-// their stored data consists of.
-func (a *App) liveFeeds(old *provider, feeds []common.Feed) map[int32]takeoverNeed {
-	live := make(map[int32]takeoverNeed)
-	if old == nil {
-		return live
-	}
-	running := make(map[int32]bool, len(old.feeds))
-	for _, feed := range old.feeds {
-		running[feed.ID] = true
+// takeoverNeeds returns what a replacement for old (nil: none) has to deliver
+// before the hand-over. For a feed that old has too (same ID: same definition,
+// see nodeconfig) that is what its stored data consists of, or nothing if it had
+// no recent trade or book. For a new feed it is any data.
+func (a *App) takeoverNeeds(old *provider, feeds []common.Feed) map[int32]takeoverNeed {
+	needs := make(map[int32]takeoverNeed)
+	running := make(map[int32]bool)
+	if old != nil {
+		for _, feed := range old.feeds {
+			running[feed.ID] = true
+		}
 	}
 	since := time.Now().Add(-takeoverLiveAge)
 	recent := func(t *time.Time) bool { return t != nil && t.After(since) }
 	a.latestFeedDataMap.Mu.RLock()
 	defer a.latestFeedDataMap.Mu.RUnlock()
 	for _, feed := range feeds {
+		if !running[feed.ID] {
+			needs[feed.ID] = takeoverNeed{}
+			continue
+		}
 		data := a.latestFeedDataMap.FeedDataMap[feed.ID]
-		if !running[feed.ID] || data == nil {
+		if data == nil {
 			continue
 		}
 		need := takeoverNeed{
@@ -246,10 +277,10 @@ func (a *App) liveFeeds(old *provider, feeds []common.Feed) map[int32]takeoverNe
 			book:   recent(data.BookTimestamp),
 		}
 		if need.trade || need.book {
-			live[feed.ID] = need
+			needs[feed.ID] = need
 		}
 	}
-	return live
+	return needs
 }
 
 // chainIds lists the chain IDs of the DEX feeds in use.
@@ -312,7 +343,7 @@ func (a *App) newDexProvider(appConfig AppConfig, name string, feeds []common.Fe
 func (c *AppConfig) cexFeeds() map[string][]common.Feed {
 	var feeds []common.Feed
 	if c.SetFromConfig {
-		feeds = c.ConfigStore.FeedsOfType(common.WssFeedType)
+		feeds = c.feedsOfType(common.WssFeedType)
 	}
 	if len(c.Feeds) > 0 {
 		feeds = c.Feeds
@@ -341,16 +372,37 @@ func (c *AppConfig) cexFeeds() map[string][]common.Feed {
 func (c *AppConfig) dexFeeds() map[string][]common.Feed {
 	feeds := make(map[string][]common.Feed, len(c.DexFactories))
 	for name := range c.DexFactories {
-		feeds[name] = c.ConfigStore.FeedsOfType(common.DexFeedType(name))
+		feeds[name] = c.feedsOfType(common.DexFeedType(name))
 	}
 	return feeds
 }
 
-// EqualFeeds reports whether a and b hold the same feeds in the same order.
-func EqualFeeds(a, b []types.Feed) bool {
-	return slices.EqualFunc(a, b, equalFeed)
+func (c *AppConfig) feedsOfType(typ string) []common.Feed {
+	if c.feedsByType != nil {
+		return c.feedsByType[typ]
+	}
+	return c.ConfigStore.FeedsOfType(typ)
 }
 
-func equalFeed(a, b types.Feed) bool {
-	return a.ID == b.ID && a.Name == b.Name && a.ConfigID == b.ConfigID && bytes.Equal(a.Definition, b.Definition)
+// feedsByType groups the feeds of configs by definition type, ordered by ID as
+// the config store does.
+func feedsByType(configs []nodeconfig.ConfigFeeds) map[string][]common.Feed {
+	byType := make(map[string][]common.Feed)
+	for _, config := range configs {
+		for _, feed := range config.Feeds {
+			if typ, ok := nodeconfig.FeedType(feed); ok {
+				byType[typ] = append(byType[typ], feed)
+			}
+		}
+	}
+	for _, feeds := range byType {
+		slices.SortFunc(feeds, func(a, b common.Feed) int { return int(a.ID - b.ID) })
+	}
+	return byType
+}
+
+// EqualFeeds reports whether a and b, both ordered by ID, are the same feeds. The
+// ID tells: a redefined feed has a new one (nodeconfig).
+func EqualFeeds(a, b []types.Feed) bool {
+	return slices.EqualFunc(a, b, func(a, b types.Feed) bool { return a.ID == b.ID })
 }

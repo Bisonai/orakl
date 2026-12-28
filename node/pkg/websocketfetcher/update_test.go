@@ -178,6 +178,16 @@ func newUpdateHarness(t *testing.T, entries ...nodeconfig.Entry) *updateHarness 
 	return h
 }
 
+// update runs a whole update, without anything to switch before Finish.
+func (h *updateHarness) update() ([]string, error) {
+	u, err := h.app.BeginUpdate(context.Background(), h.store.ConfigsWithFeeds())
+	if err != nil {
+		return nil, err
+	}
+	u.Finish()
+	return u.Changed(), nil
+}
+
 func setTakeoverTimeout(t *testing.T, d time.Duration) {
 	prev, prevPerFeed := takeoverTimeout, takeoverTimeoutPerFeed
 	takeoverTimeout, takeoverTimeoutPerFeed = d, 0
@@ -189,7 +199,7 @@ func TestUpdateWithoutChangesTouchesNothing(t *testing.T) {
 	h := newUpdateHarness(t, entry)
 	h.set(entry) // synced again, same content
 
-	changed, err := h.app.Update(context.Background())
+	changed, err := h.update()
 	require.NoError(t, err)
 	assert.Empty(t, changed)
 	for _, name := range []string{"binance", "okx", "uniswap"} {
@@ -201,7 +211,6 @@ func TestUpdateWithoutChangesTouchesNothing(t *testing.T) {
 // The previous connection must keep running until the new one delivers every
 // live feed they share; other providers are not touched.
 func TestUpdateTakesOverBeforeStoppingPrevious(t *testing.T) {
-	setTakeoverTimeout(t, 30*time.Second) // must not be what ends the wait
 	btc := nodeconfig.Entry{Name: "BTC-USDT", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "btc"), wssFeed("okx", "btc")}}
 	eth := nodeconfig.Entry{Name: "ETH-USDT", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "eth"), wssFeed("binance", "dead")}}
 	h := newUpdateHarness(t, btc, eth)
@@ -211,6 +220,7 @@ func TestUpdateTakesOverBeforeStoppingPrevious(t *testing.T) {
 	old.send(ethID, 1)
 	require.Eventually(t, func() bool { return h.value(btcID) == 1 && h.value(ethID) == 1 }, time.Second, time.Millisecond)
 
+	setTakeoverTimeout(t, 30*time.Second) // must not be what ends the wait
 	xrp := nodeconfig.Entry{Name: "XRP-USDT", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "xrp")}}
 	h.set(btc, eth, xrp)
 
@@ -220,7 +230,7 @@ func TestUpdateTakesOverBeforeStoppingPrevious(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		changed, err := h.app.Update(context.Background())
+		changed, err := h.update()
 		done <- result{changed, err}
 	}()
 
@@ -235,8 +245,14 @@ func TestUpdateTakesOverBeforeStoppingPrevious(t *testing.T) {
 	old.send(ethID, 3)
 	require.Eventually(t, func() bool { return h.value(ethID) == 3 }, time.Second, time.Millisecond, "previous connection still feeds")
 
-	// neither the new feed nor the source that was already silent is waited for
 	next.send(ethID, 4)
+	select {
+	case <-done:
+		t.Fatal("did not wait for the new feed")
+	case <-time.After(30 * time.Millisecond):
+	}
+	// the source that was already silent is not waited for
+	next.send(h.id("binance-xrp"), 1)
 	select {
 	case r := <-done:
 		require.NoError(t, r.err)
@@ -267,18 +283,19 @@ func TestUpdateStopsPreviousAfterTimeout(t *testing.T) {
 
 	btc.Feeds = append(btc.Feeds, wssFeed("binance", "eth"))
 	h.set(btc)
-	_, err := h.app.Update(context.Background())
+	_, err := h.update()
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return !old.running() }, time.Second, time.Millisecond)
 	assert.True(t, h.fetchers("binance")[1].running())
 }
 
 func TestUpdateAddsAndRemovesProviders(t *testing.T) {
+	setTakeoverTimeout(t, 20*time.Millisecond)
 	h := newUpdateHarness(t, nodeconfig.Entry{Name: "BTC-USDT", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "btc"), poolFeed("pool", "1")}})
 	reader := h.app.chainReader
 
 	h.set(nodeconfig.Entry{Name: "BTC-USDT", Feeds: []nodeconfig.FeedEntry{wssFeed("okx", "btc")}})
-	changed, err := h.app.Update(context.Background())
+	changed, err := h.update()
 	require.NoError(t, err)
 	assert.Equal(t, []string{"binance", "okx", "uniswap"}, changed)
 	require.Eventually(t, func() bool {
@@ -287,17 +304,18 @@ func TestUpdateAddsAndRemovesProviders(t *testing.T) {
 	assert.Same(t, reader, h.app.chainReader, "RPC connections must stay")
 
 	h.set(nodeconfig.Entry{Name: "BTC-USDT", Feeds: []nodeconfig.FeedEntry{wssFeed("okx", "btc"), poolFeed("pool", "1")}})
-	changed, err = h.app.Update(context.Background())
+	changed, err = h.update()
 	require.NoError(t, err)
 	assert.Equal(t, []string{"uniswap"}, changed)
 	require.Eventually(t, func() bool { return h.fetchers("uniswap")[1].running() }, time.Second, time.Millisecond)
 }
 
 func TestUpdateErrorChangesNothing(t *testing.T) {
+	setTakeoverTimeout(t, 20*time.Millisecond)
 	h := newUpdateHarness(t, nodeconfig.Entry{Name: "BTC-USDT", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "btc"), wssFeed("okx", "btc")}})
 	h.fail["okx"] = true
 	h.set(nodeconfig.Entry{Name: "BTC-USDT", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "eth"), wssFeed("okx", "eth")}})
-	_, err := h.app.Update(context.Background())
+	_, err := h.update()
 	require.Error(t, err)
 	for _, name := range []string{"binance", "okx"} {
 		assert.Eventually(t, h.fetchers(name)[0].running, time.Second, time.Millisecond, name)
@@ -305,7 +323,7 @@ func TestUpdateErrorChangesNothing(t *testing.T) {
 
 	// the next update applies it
 	h.fail["okx"] = false
-	changed, err := h.app.Update(context.Background())
+	changed, err := h.update()
 	require.NoError(t, err)
 	assert.Equal(t, []string{"binance", "okx"}, changed)
 }
@@ -330,7 +348,7 @@ func TestTakeoverWaitsForVolumeAndBook(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, err := h.app.Update(context.Background())
+		_, err := h.update()
 		assert.NoError(t, err)
 	}()
 	require.Eventually(t, func() bool { return len(h.fetchers("binance")) == 2 && h.fetchers("binance")[1].running() }, time.Second, time.Millisecond)
@@ -355,6 +373,7 @@ func TestTakeoverWaitsForVolumeAndBook(t *testing.T) {
 	default:
 	}
 
+	next.send(h.id("binance-eth"), 1)
 	next.buffer <- &common.FeedData{FeedID: btc, Value: 5, Volume: 5, Timestamp: &later, Bid: 1, Ask: 2, BookTimestamp: &later}
 	select {
 	case <-done:
@@ -374,7 +393,7 @@ func TestTakeoverTimeoutReleasesHeldData(t *testing.T) {
 	require.Eventually(t, func() bool { return h.value(btc) == 1 }, time.Second, time.Millisecond)
 	entry.Feeds = append(entry.Feeds, wssFeed("binance", "eth"))
 	h.set(entry)
-	_, err := h.app.Update(context.Background())
+	_, err := h.update()
 	require.NoError(t, err)
 	next := h.fetchers("binance")[1]
 	require.Eventually(t, func() bool {
@@ -382,4 +401,56 @@ func TestTakeoverTimeoutReleasesHeldData(t *testing.T) {
 		next.buffer <- &common.FeedData{FeedID: btc, Value: 2, Timestamp: &now} // no volume
 		return h.value(btc) == 2
 	}, time.Second, 5*time.Millisecond)
+}
+
+// Until Finish, also removed providers keep feeding whoever still reads them.
+func TestPreviousConnectionsRunUntilFinish(t *testing.T) {
+	setTakeoverTimeout(t, 20*time.Millisecond)
+	h := newUpdateHarness(t, nodeconfig.Entry{Name: "X", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "x")}})
+	old := h.fetchers("binance")[0]
+	require.Eventually(t, old.running, time.Second, time.Millisecond)
+	h.set(nodeconfig.Entry{Name: "X", Feeds: []nodeconfig.FeedEntry{wssFeed("okx", "x")}})
+	u, err := h.app.BeginUpdate(context.Background(), h.store.ConfigsWithFeeds())
+	require.NoError(t, err)
+	time.Sleep(20 * time.Millisecond)
+	assert.True(t, old.running())
+	assert.True(t, h.fetchers("okx")[0].running())
+	u.Finish()
+	require.Eventually(t, func() bool { return !old.running() }, time.Second, time.Millisecond)
+}
+
+// The snapshot decides, not what a config sync put into the store meanwhile.
+func TestUpdateUsesSnapshot(t *testing.T) {
+	setTakeoverTimeout(t, 20*time.Millisecond)
+	entry := nodeconfig.Entry{Name: "X", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "x")}}
+	h := newUpdateHarness(t, entry)
+	snapshot := h.store.ConfigsWithFeeds()
+	h.set(nodeconfig.Entry{Name: "X", Feeds: []nodeconfig.FeedEntry{wssFeed("okx", "x")}})
+	u, err := h.app.BeginUpdate(context.Background(), snapshot)
+	require.NoError(t, err)
+	u.Finish()
+	assert.Empty(t, u.Changed())
+}
+
+func TestStopStartAfterUpdate(t *testing.T) {
+	setTakeoverTimeout(t, 20*time.Millisecond)
+	a := &App{latestFeedDataMap: &types.LatestFeedDataMap{FeedDataMap: map[int32]*types.FeedData{}}, storeInterval: time.Millisecond, buffer: make(chan *common.FeedData, 10)}
+	fetcher := &blockingFetcher{exits: make(chan struct{}, 4)}
+	a.config = AppConfig{SetFromConfig: true, BufferSize: 10, CexFactories: map[string]func(context.Context, ...common.FetcherOption) (common.FetcherInterface, error){
+		"binance": func(context.Context, ...common.FetcherOption) (common.FetcherInterface, error) { return fetcher, nil },
+	}}
+	a.Start(context.Background())
+	store := nodeconfig.New()
+	require.NoError(t, store.Set([]nodeconfig.Entry{{Name: "X", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "x")}}}))
+	u, err := a.BeginUpdate(context.Background(), store.ConfigsWithFeeds())
+	require.NoError(t, err)
+	u.Finish()
+	for range 2 {
+		a.Stop()
+		<-fetcher.exits
+		a.Start(context.Background())
+		time.Sleep(10 * time.Millisecond) // a second close of covered would panic
+	}
+	a.Stop()
+	<-fetcher.exits
 }

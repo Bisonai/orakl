@@ -52,8 +52,10 @@ const (
 type AppConfig struct {
 	// SetFromConfig loads CEX (wss) feeds from ConfigStore; DEX feeds always
 	// come from ConfigStore.
-	SetFromConfig     bool
-	ConfigStore       *nodeconfig.Store
+	SetFromConfig bool
+	ConfigStore   *nodeconfig.Store
+	// feedsByType, if set, is used instead of ConfigStore (WithConfigs)
+	feedsByType       map[string][]common.Feed
 	Feeds             []common.Feed
 	CexFactories      map[string]func(context.Context, ...common.FetcherOption) (common.FetcherInterface, error)
 	DexFactories      map[string]func(...common.DexFetcherOption) common.FetcherInterface
@@ -73,6 +75,14 @@ func WithSetFromConfig(fromConfig bool) AppOption {
 func WithConfigStore(store *nodeconfig.Store) AppOption {
 	return func(c *AppConfig) {
 		c.ConfigStore = store
+	}
+}
+
+// WithConfigs takes the feeds from configs instead of the config store, which a
+// config sync may change meanwhile.
+func WithConfigs(configs []nodeconfig.ConfigFeeds) AppOption {
+	return func(c *AppConfig) {
+		c.feedsByType = feedsByType(configs)
 	}
 }
 
@@ -108,13 +118,13 @@ func WithLatestFeedDataMap(latestFeedDataMap *types.LatestFeedDataMap) AppOption
 
 type App struct {
 	providers         map[providerKey]*provider
-	config            AppConfig // of the last Init, for Update
+	config            AppConfig // of the last Init or update
 	buffer            chan *common.FeedData
 	storeInterval     time.Duration
 	chainReader       *websocketchainreader.ChainReader
 	latestFeedDataMap *types.LatestFeedDataMap
 	// runCtx is the context of the current run (Start to Stop); providers
-	// started later by Update run on it too.
+	// started later by BeginUpdate run on it too.
 	runCtx context.Context
 	cancel context.CancelFunc
 }

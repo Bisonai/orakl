@@ -369,7 +369,7 @@ func (a *App) buildState(ctx context.Context) (*fetcherState, error) {
 
 	// fresh instance so Init doesn't touch the running one
 	websocketFetcher := websocketfetcher.New()
-	err = websocketFetcher.Init(ctx, websocketfetcher.WithLatestFeedDataMap(a.LatestFeedDataMap), websocketfetcher.WithConfigStore(a.Configs))
+	err = websocketFetcher.Init(ctx, websocketfetcher.WithLatestFeedDataMap(a.LatestFeedDataMap), websocketfetcher.WithConfigs(configs))
 	if err != nil {
 		websocketFetcher.Close()
 		return nil, err

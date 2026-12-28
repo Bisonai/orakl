@@ -10,6 +10,7 @@
 package nodeconfig
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,7 +99,23 @@ type feedKey struct {
 
 type feedID struct {
 	id         int32
-	definition string
+	definition string // canonical
+}
+
+// canonicalDefinition drops formatting and key order, so that only a real change
+// of a definition counts as one.
+func canonicalDefinition(definition json.RawMessage) string {
+	decoder := json.NewDecoder(bytes.NewReader(definition))
+	decoder.UseNumber()
+	var v any
+	if err := decoder.Decode(&v); err != nil {
+		return string(definition)
+	}
+	canonical, err := json.Marshal(v)
+	if err != nil {
+		return string(definition)
+	}
+	return string(canonical)
 }
 
 // storedFeed caches the definition's "type", parsed once in Set.
@@ -221,10 +238,11 @@ func (s *Store) Set(entries []Entry) error {
 		})
 		for _, f := range e.Feeds {
 			key := feedKey{config: e.Name, feed: f.Name}
+			canonical := canonicalDefinition(f.Definition)
 			known, ok := s.feedIDs[key]
-			if !ok || known.definition != string(f.Definition) {
+			if !ok || known.definition != canonical {
 				s.nextFeedID++
-				known = feedID{id: s.nextFeedID, definition: string(f.Definition)}
+				known = feedID{id: s.nextFeedID, definition: canonical}
 				s.feedIDs[key] = known
 			}
 			definition := make(json.RawMessage, len(f.Definition))

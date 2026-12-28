@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"bisonai.com/orakl/node/pkg/bus"
 	"bisonai.com/orakl/node/pkg/nodeconfig"
@@ -46,6 +49,9 @@ func newUpdateApp(t *testing.T, ctx context.Context, entries ...nodeconfig.Entry
 		return state, nil
 	}
 	t.Cleanup(func() { buildFetcherState = orig })
+	wait := httpFeedWaitMax
+	httpFeedWaitMax = 50 * time.Millisecond // the test sources never answer
+	t.Cleanup(func() { httpFeedWaitMax = wait })
 	require.NoError(t, app.initialize(ctx))
 	require.NoError(t, app.startAll(ctx))
 	t.Cleanup(func() { _ = app.stopAll(ctx) })
@@ -160,4 +166,50 @@ func TestUpdateAppliesRemovalsBeforeConnections(t *testing.T) {
 	assert.Len(t, app.Fetchers[configs[0].ID].Feeds, 1)
 	assert.Len(t, app.LocalAggregators[configs[1].ID].Feeds, 1, "keeps running as it was")
 	assert.True(t, app.LocalAggregators[configs[1].ID].isRunning)
+}
+
+// The old aggregator and fetcher run until the new source has data.
+func TestUpdateWaitsForNewHTTPSource(t *testing.T) {
+	answer := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-answer
+		_, _ = w.Write([]byte(`1.5`))
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	interval := int32(20)
+	entry := func(url string) nodeconfig.Entry {
+		e := updateEntry("A", 1000, url)
+		e.FetchInterval = &interval
+		return e
+	}
+	app := newUpdateApp(t, ctx, entry("http://127.0.0.1:1"))
+	httpFeedWaitMax = 5 * time.Second
+	id := app.Configs.Configs()[0].ID
+	oldFetcher, oldAggregator := app.Fetchers[id], app.LocalAggregators[id]
+
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{entry(srv.URL)}))
+	done := make(chan error, 1)
+	go func() {
+		_, err := app.update(ctx)
+		done <- err
+	}()
+	select {
+	case <-done:
+		t.Fatal("switched before the new source had data")
+	case <-time.After(400 * time.Millisecond):
+	}
+	close(answer)
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(4 * time.Second):
+		t.Fatal("did not switch once the new source had data")
+	}
+	assert.False(t, oldFetcher.isRunning)
+	assert.False(t, oldAggregator.isRunning)
+	assert.True(t, app.Fetchers[id].isRunning)
+	assert.True(t, app.LocalAggregators[id].isRunning)
+	assert.NotEqual(t, oldAggregator.Feeds[0].ID, app.LocalAggregators[id].Feeds[0].ID)
 }
