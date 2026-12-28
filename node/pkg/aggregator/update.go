@@ -52,11 +52,13 @@ func (a *App) update(ctx context.Context) (string, error) {
 	}
 
 	var restarted, removed []string
+	deactivated := make(map[int32]bool)
 	for id, aggregator := range a.Aggregators {
 		config, ok := wanted[id]
 		if ok && config.AggregateInterval == aggregator.AggregateInterval {
 			continue
 		}
+		deactivated[id] = !aggregator.isRunning
 		if err := a.stopAggregator(aggregator); err != nil {
 			return "", err
 		}
@@ -75,23 +77,27 @@ func (a *App) update(ctx context.Context) (string, error) {
 	syncGlobalAggregateMetrics(configs)
 	a.LatestLocalAggregates.Retain(configs)
 
-	var missing []Config
-	for _, config := range configs {
-		if a.Aggregators[config.ID] == nil {
-			missing = append(missing, config)
-		}
-	}
-	// start what was built even if a later pair failed
-	errs := []error{a.initializeLoadedAggregators(ctx, missing, a.Host, a.Pubsub)}
+	// each on its own: one that fails must not keep the others from starting
+	var errs []error
 	var added []string
-	for _, config := range missing {
-		aggregator := a.Aggregators[config.ID]
-		if aggregator == nil {
+	missing := 0
+	for _, config := range configs {
+		if a.Aggregators[config.ID] != nil {
 			continue
 		}
-		errs = append(errs, a.startAggregator(ctx, aggregator))
+		missing++
+		if err := a.initializeLoadedAggregators(ctx, []Config{config}, a.Host, a.Pubsub); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", config.Name, err))
+			continue
+		}
 		if !slices.Contains(restarted, config.Name) {
 			added = append(added, config.Name)
+		}
+		if deactivated[config.ID] {
+			continue
+		}
+		if err := a.startAggregator(ctx, a.Aggregators[config.ID]); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", config.Name, err))
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
@@ -114,7 +120,7 @@ func (a *App) update(ctx context.Context) (string, error) {
 	if len(parts) == 0 {
 		return fmt.Sprintf("no changes, %d pairs kept", len(configs)), nil
 	}
-	parts = append(parts, fmt.Sprintf("kept: %d of %d pairs", len(configs)-len(missing), len(configs)))
+	parts = append(parts, fmt.Sprintf("kept: %d of %d pairs", len(configs)-missing, len(configs)))
 	return strings.Join(parts, "; "), nil
 }
 

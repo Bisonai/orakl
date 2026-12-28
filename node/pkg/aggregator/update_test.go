@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"bisonai.com/orakl/node/pkg/bus"
+	errorSentinel "bisonai.com/orakl/node/pkg/error"
 	"bisonai.com/orakl/node/pkg/nodeconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -70,6 +71,61 @@ func TestUpdateKeepsUnchangedAggregators(t *testing.T) {
 	_, err = app.update(ctx)
 	require.NoError(t, err)
 	assert.True(t, app.Aggregators[ids["c"]].isRunning)
+}
+
+func TestUpdateKeepsDeactivatedWithNewInterval(t *testing.T) {
+	ctx := context.Background()
+	app, _ := newLifecycleTestApp(t, ctx)
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{sampleConfigEntry("on"), sampleConfigEntry("off")}))
+	require.NoError(t, app.refresh(ctx))
+	off := app.Configs.Configs()[1]
+	require.Equal(t, "off", off.Name)
+	require.NoError(t, app.stopAggregatorById(off.ID))
+
+	interval := int32(400)
+	entry := sampleConfigEntry("off")
+	entry.AggregateInterval = &interval
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{sampleConfigEntry("on"), entry}))
+	_, err := app.update(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, interval, app.Aggregators[off.ID].AggregateInterval)
+	assert.False(t, app.Aggregators[off.ID].isRunning)
+	require.NoError(t, app.startAggregatorById(ctx, off.ID))
+}
+
+// A pair whose topic can't be joined must not keep the others down; a later
+// update retries it.
+func TestUpdateBuildsPairsIndependently(t *testing.T) {
+	ctx := context.Background()
+	app, _ := newLifecycleTestApp(t, ctx)
+	require.NoError(t, app.refresh(ctx))
+	blocker, err := app.Pubsub.Join("bad-global-aggregator-topic-5000")
+	require.NoError(t, err)
+
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{sampleConfigEntry("test_pair"), sampleConfigEntry("bad"), sampleConfigEntry("good")}))
+	_, err = app.update(ctx)
+	require.ErrorContains(t, err, "bad: ")
+	configs := app.Configs.Configs()
+	assert.Nil(t, app.Aggregators[configs[1].ID])
+	assert.True(t, app.Aggregators[configs[2].ID].isRunning)
+
+	require.NoError(t, blocker.Close())
+	_, err = app.update(ctx)
+	require.NoError(t, err)
+	assert.True(t, app.Aggregators[configs[1].ID].isRunning)
+}
+
+func TestHandleMessageRejectsOverlappingCommand(t *testing.T) {
+	app := &App{}
+	app.lifecycleMu.Lock()
+	defer app.lifecycleMu.Unlock()
+	for _, command := range []string{bus.ACTIVATE_AGGREGATOR, bus.DEACTIVATE_AGGREGATOR, bus.START_AGGREGATOR_APP, bus.STOP_AGGREGATOR_APP, bus.REFRESH_AGGREGATOR_APP, bus.UPDATE_AGGREGATOR_APP} {
+		msg := bus.Message{From: bus.ADMIN, To: bus.AGGREGATOR, Content: bus.MessageContent{Command: command}, Response: make(chan bus.MessageResponse, 1)}
+		app.handleMessage(context.Background(), msg)
+		resp := <-msg.Response
+		assert.False(t, resp.Success, command)
+		assert.Equal(t, errorSentinel.ErrAggregatorLifecycleInProgress.Error(), resp.Args["error"], command)
+	}
 }
 
 func TestUpdateOfStoppedAggregatorsStartsThem(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/nodeconfig"
 	"bisonai.com/orakl/node/pkg/websocketfetcher"
 )
 
@@ -30,13 +31,6 @@ func (a *App) update(ctx context.Context) (string, error) {
 
 	configs := a.Configs.ConfigsWithFeeds()
 
-	// Connections first: on error nothing changed, and a pair's new exchange
-	// feeds usually have data by the time its aggregator counts them.
-	connections, err := a.WebsocketFetcher.Update(ctx)
-	if err != nil {
-		return "", err
-	}
-
 	// replaced, never modified: metrics read them on scrape (syncMetrics)
 	fetchers := maps.Clone(a.Fetchers)
 	localAggregators := maps.Clone(a.LocalAggregators)
@@ -47,22 +41,19 @@ func (a *App) update(ctx context.Context) (string, error) {
 	}()
 
 	var added, changed, removed []string
-	loaded := make(map[int32]bool, len(configs))
-	for _, config := range configs {
-		loaded[config.ID] = true
-
+	apply := func(config nodeconfig.ConfigFeeds) error {
 		fetcher := fetchers[config.ID]
 		if !fetcher.matches(config.Config, config.HTTPFeeds) {
 			if fetcher != nil {
 				if err := a.stopFetcher(ctx, fetcher); err != nil {
-					return "", err
+					return err
 				}
 				delete(fetchers, config.ID)
 			}
 			if len(config.HTTPFeeds) > 0 {
 				fetcher = NewFetcher(config.Config, config.HTTPFeeds, a.LatestFeedDataMap)
 				if err := a.startFetcher(ctx, fetcher); err != nil {
-					return "", err
+					return err
 				}
 				fetchers[config.ID] = fetcher
 				// spread the requests of many changed pairs, as startAllFetchers
@@ -72,23 +63,38 @@ func (a *App) update(ctx context.Context) (string, error) {
 
 		old := localAggregators[config.ID]
 		if old != nil && old.Config.Equal(config.Config) && websocketfetcher.EqualFeeds(old.Feeds, config.Feeds) {
-			continue
+			return nil
 		}
 		if old == nil {
 			added = append(added, config.Name)
 		} else {
 			changed = append(changed, config.Name)
 			if err := a.stopLocalAggregator(ctx, old); err != nil {
-				return "", err
+				return err
 			}
 		}
 		localAggregator := NewLocalAggregator(config.Config, config.Feeds, a.Bus, a.LatestFeedDataMap, a.LocalAggregateValueMap)
 		if err := a.startLocalAggregator(ctx, localAggregator); err != nil {
-			return "", err
+			return err
 		}
 		localAggregators[config.ID] = localAggregator
+		return nil
 	}
 
+	// Pairs without a new source first: dropping a bad source or changing a
+	// setting must not wait for exchange connections, which can take minutes.
+	loaded := make(map[int32]bool, len(configs))
+	var withNewFeeds []nodeconfig.ConfigFeeds
+	for _, config := range configs {
+		loaded[config.ID] = true
+		if hasNewFeed(localAggregators[config.ID], config.Feeds) {
+			withNewFeeds = append(withNewFeeds, config)
+			continue
+		}
+		if err := apply(config); err != nil {
+			return "", err
+		}
+	}
 	for id, localAggregator := range localAggregators {
 		if loaded[id] {
 			continue
@@ -106,7 +112,30 @@ func (a *App) update(ctx context.Context) (string, error) {
 		removed = append(removed, localAggregator.Name)
 	}
 
+	// Then the connections, so that a pair's new exchange feeds have data by the
+	// time its aggregator counts them.
+	connections, err := a.WebsocketFetcher.Update(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, config := range withNewFeeds {
+		if err := apply(config); err != nil {
+			return "", err
+		}
+	}
+
 	return updateSummary(added, changed, removed, connections, len(configs)), nil
+}
+
+// hasNewFeed reports whether feeds has one that the running aggregator old
+// (nil: none) does not read; a redefined feed has a new ID (nodeconfig).
+func hasNewFeed(old *LocalAggregator, feeds []Feed) bool {
+	if old == nil {
+		return true
+	}
+	return slices.ContainsFunc(feeds, func(feed Feed) bool {
+		return !slices.ContainsFunc(old.Feeds, func(known Feed) bool { return known.ID == feed.ID })
+	})
 }
 
 // matches reports whether the running fetcher f (nil: none) already does what

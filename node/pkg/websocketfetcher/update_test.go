@@ -179,9 +179,9 @@ func newUpdateHarness(t *testing.T, entries ...nodeconfig.Entry) *updateHarness 
 }
 
 func setTakeoverTimeout(t *testing.T, d time.Duration) {
-	prev, prevDex := takeoverTimeout, takeoverTimeoutPerDexFeed
-	takeoverTimeout, takeoverTimeoutPerDexFeed = d, 0
-	t.Cleanup(func() { takeoverTimeout, takeoverTimeoutPerDexFeed = prev, prevDex })
+	prev, prevPerFeed := takeoverTimeout, takeoverTimeoutPerFeed
+	takeoverTimeout, takeoverTimeoutPerFeed = d, 0
+	t.Cleanup(func() { takeoverTimeout, takeoverTimeoutPerFeed = prev, prevPerFeed })
 }
 
 func TestUpdateWithoutChangesTouchesNothing(t *testing.T) {
@@ -308,4 +308,78 @@ func TestUpdateErrorChangesNothing(t *testing.T) {
 	changed, err := h.app.Update(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"binance", "okx"}, changed)
+}
+
+// The previous connection supplies more than bare trades: a replacement that
+// does not have the volume or book yet must neither end the wait nor replace the
+// stored data.
+func TestTakeoverWaitsForVolumeAndBook(t *testing.T) {
+	setTakeoverTimeout(t, 30*time.Second)
+	entry := nodeconfig.Entry{Name: "BTC-USDT", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "btc"), wssFeed("binance", "thin")}}
+	h := newUpdateHarness(t, entry)
+	btc, thin := h.id("binance-btc"), h.id("binance-thin")
+	now, longAgo := time.Now(), time.Now().Add(-10*time.Minute)
+	old := h.fetchers("binance")[0]
+	old.buffer <- &common.FeedData{FeedID: btc, Value: 1, Volume: 5, Timestamp: &now, Bid: 1, Ask: 2, BookTimestamp: &now}
+	// no trade for long, kept live by its book
+	old.buffer <- &common.FeedData{FeedID: thin, Value: 1, Volume: 5, Timestamp: &longAgo, Bid: 1, Ask: 2, BookTimestamp: &now}
+	require.Eventually(t, func() bool { return h.value(btc) == 1 && h.value(thin) == 1 }, time.Second, time.Millisecond)
+
+	entry.Feeds = append(entry.Feeds, wssFeed("binance", "eth"))
+	h.set(entry)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, err := h.app.Update(context.Background())
+		assert.NoError(t, err)
+	}()
+	require.Eventually(t, func() bool { return len(h.fetchers("binance")) == 2 && h.fetchers("binance")[1].running() }, time.Second, time.Millisecond)
+	next := h.fetchers("binance")[1]
+
+	later := time.Now()
+	next.buffer <- &common.FeedData{FeedID: btc, Value: 2, Volume: 5, Timestamp: &later}                                             // no book
+	next.buffer <- &common.FeedData{FeedID: btc, Value: 3, Timestamp: &later, Bid: 1, Ask: 2, BookTimestamp: &later}                 // no volume
+	next.buffer <- &common.FeedData{FeedID: btc, Value: 4, Timestamp: &later, Bid: 1, Ask: 2, BookTimestamp: &later, BookOnly: true} // no trade
+	next.buffer <- &common.FeedData{FeedID: thin, Value: 4, Timestamp: &later, Bid: 7, Ask: 8, BookTimestamp: &later, BookOnly: true}
+	bid := func(id int32) float64 {
+		h.data.Mu.RLock()
+		defer h.data.Mu.RUnlock()
+		return h.data.FeedDataMap[id].Bid
+	}
+	require.Eventually(t, func() bool { return bid(thin) == 7 }, time.Second, time.Millisecond)
+	assert.Equal(t, 1.0, h.value(btc), "poorer data must not replace the stored one")
+	assert.True(t, old.running())
+	select {
+	case <-done:
+		t.Fatal("taken over without volume, book and trade")
+	default:
+	}
+
+	next.buffer <- &common.FeedData{FeedID: btc, Value: 5, Volume: 5, Timestamp: &later, Bid: 1, Ask: 2, BookTimestamp: &later}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not taken over")
+	}
+	require.Eventually(t, func() bool { return !old.running() && h.value(btc) == 5 }, time.Second, time.Millisecond)
+}
+
+// Once the previous connection is given up, even poorer data is better than none.
+func TestTakeoverTimeoutReleasesHeldData(t *testing.T) {
+	setTakeoverTimeout(t, 30*time.Millisecond)
+	entry := nodeconfig.Entry{Name: "BTC-USDT", Feeds: []nodeconfig.FeedEntry{wssFeed("binance", "btc")}}
+	h := newUpdateHarness(t, entry)
+	btc := h.id("binance-btc")
+	h.fetchers("binance")[0].send(btc, 1)
+	require.Eventually(t, func() bool { return h.value(btc) == 1 }, time.Second, time.Millisecond)
+	entry.Feeds = append(entry.Feeds, wssFeed("binance", "eth"))
+	h.set(entry)
+	_, err := h.app.Update(context.Background())
+	require.NoError(t, err)
+	next := h.fetchers("binance")[1]
+	require.Eventually(t, func() bool {
+		now := time.Now()
+		next.buffer <- &common.FeedData{FeedID: btc, Value: 2, Timestamp: &now} // no volume
+		return h.value(btc) == 2
+	}, time.Second, 5*time.Millisecond)
 }

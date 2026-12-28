@@ -51,6 +51,9 @@ func (a *App) Run(ctx context.Context) error {
 		go a.rounds.run(ctx)
 	}
 
+	// held until everything is started, see handleMessage
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	a.subscribe(ctx)
 
 	configs, err := a.getConfigs(ctx)
@@ -316,6 +319,28 @@ func (a *App) handleMessage(ctx context.Context, msg bus.Message) {
 	if msg.From != bus.ADMIN && msg.From != bus.FETCHER {
 		bus.HandleMessageError(errorSentinel.ErrBusNonAdmin, msg, "aggregator received message from non-admin")
 		return
+	}
+
+	switch msg.Content.Command {
+	case bus.ACTIVATE_AGGREGATOR, bus.DEACTIVATE_AGGREGATOR, bus.START_AGGREGATOR_APP, bus.STOP_AGGREGATOR_APP,
+		bus.REFRESH_AGGREGATOR_APP, bus.UPDATE_AGGREGATOR_APP:
+		if !a.lifecycleMu.TryLock() {
+			bus.HandleMessageError(errorSentinel.ErrAggregatorLifecycleInProgress, msg, "rejected aggregator command: "+msg.Content.Command)
+			return
+		}
+		// reply only after unlocking, so that the caller's next command is not
+		// rejected and an absent reader can't pin lifecycleMu
+		reply := msg.Response
+		buffered := make(chan bus.MessageResponse, 1)
+		msg.Response = buffered
+		defer func() {
+			a.lifecycleMu.Unlock()
+			select {
+			case resp := <-buffered:
+				reply <- resp
+			default:
+			}
+		}()
 	}
 
 	switch msg.Content.Command {

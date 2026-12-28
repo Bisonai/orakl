@@ -78,7 +78,8 @@ func TestSetAndQuery(t *testing.T) {
 	assert.Empty(t, s.FeedsOfType("PancakeswapPool"))
 }
 
-// IDs are stable per name across syncs and never reused.
+// Config IDs are stable per name across syncs and never reused; a feed's is as
+// long as its definition is the same.
 func TestSetKeepsIDsStable(t *testing.T) {
 	s := New()
 	require.NoError(t, s.Set(parse(t, bundle)))
@@ -107,7 +108,7 @@ func TestSetKeepsIDsStable(t *testing.T) {
 
 	feeds := s.Feeds(after["BTC-USDT"].ID)
 	require.Len(t, feeds, 1)
-	assert.Equal(t, btcFeeds["http-BTC-USDT"], feeds[0].ID)
+	assert.NotEqual(t, btcFeeds["http-BTC-USDT"], feeds[0].ID, "redefined feed")
 	assert.JSONEq(t, `{"url": "y"}`, string(feeds[0].Definition))
 	assert.Empty(t, s.Feeds(before["KRW-USD"]))
 
@@ -152,4 +153,19 @@ func TestFeedType(t *testing.T) {
 		assert.Equal(t, c.typ, typ, c.def)
 		assert.Equal(t, c.hasType, has, c.def)
 	}
+}
+
+// Values of a redefined feed must not be mixed with those of its old definition.
+func TestSetGivesRedefinedFeedNewID(t *testing.T) {
+	s := New()
+	set := func(definition string) int32 {
+		t.Helper()
+		require.NoError(t, s.Set([]Entry{{Name: "A", Feeds: []FeedEntry{{Name: "f", Definition: json.RawMessage(definition)}}}}))
+		return s.Feeds(s.Configs()[0].ID)[0].ID
+	}
+	first := set(`{"url":"a"}`)
+	assert.Equal(t, first, set(`{"url":"a"}`))
+	second := set(`{"url":"a","multiplyBy":"USDC-USDT"}`)
+	assert.NotEqual(t, first, second)
+	assert.Equal(t, second, set(`{"url":"a","multiplyBy":"USDC-USDT"}`))
 }

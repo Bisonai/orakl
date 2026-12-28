@@ -16,16 +16,18 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// takeoverLiveAge is how recent a feed's data must be for a takeover to wait
-// for it: a source that was already silent can't hold one up.
+// takeoverLiveAge is how recent a feed's trade (or book) must be for a takeover
+// to wait for it: a source that was already silent can't hold one up.
 const takeoverLiveAge = time.Minute
 
-// Bounds of the wait for a replacement to deliver every live feed it takes
-// over. A DEX fetcher starts its feeds one second apart, so it gets
-// takeoverTimeoutPerDexFeed more for each. Variables for tests.
+// Bound of the wait for a replacement to deliver every live feed it takes over:
+// takeoverTimeout plus takeoverTimeoutPerFeed for each of its feeds. Several
+// exchanges get one subscription per feed, a second apart, and are read only
+// after the last one (wss); a DEX fetcher starts its feeds a second apart too.
+// Variables for tests.
 var (
-	takeoverTimeout           = 10 * time.Second
-	takeoverTimeoutPerDexFeed = time.Second
+	takeoverTimeout        = 30 * time.Second
+	takeoverTimeoutPerFeed = time.Second
 )
 
 type providerKey struct {
@@ -58,32 +60,61 @@ func (p *provider) stop() {
 	}
 }
 
-// takeoverTap forwards a replacement's data to the App's buffer and closes
-// covered once every feed in waiting has delivered.
+// takeoverNeed is the live data that the previous connection supplies for a feed.
+type takeoverNeed struct {
+	trade, volume, book bool
+}
+
+// lacks reports whether fd would replace the feed's stored data with less than
+// the previous connection supplies: some fetchers get the order book or the
+// volume from elsewhere, later than the first trade.
+func (n takeoverNeed) lacks(fd *common.FeedData) bool {
+	if fd.BookOnly { // only adds a book to the stored trade
+		return false
+	}
+	return n.volume && fd.Volume == 0 || n.book && fd.BookTimestamp == nil
+}
+
+// metBy reports whether fd alone supplies what the previous connection does.
+func (n takeoverNeed) metBy(fd *common.FeedData) bool {
+	return !n.lacks(fd) && !(n.trade && fd.BookOnly) && !(n.book && fd.BookTimestamp == nil)
+}
+
+// takeoverTap forwards a replacement's data to the App's buffer. Until released,
+// it holds back data poorer than the previous connection's, which still runs. It
+// closes covered once every feed in waiting was delivered in full.
 type takeoverTap struct {
-	in      chan *common.FeedData
-	out     chan<- *common.FeedData
-	waiting map[int32]bool // owned by run once started
-	covered chan struct{}
+	in       chan *common.FeedData
+	out      chan<- *common.FeedData
+	waiting  map[int32]takeoverNeed // owned by run once started
+	covered  chan struct{}
+	released chan struct{} // closed when the previous connection is given up
 }
 
 func (t *takeoverTap) run(ctx context.Context) {
-	done := false
+	covered, released := false, t.released
 	for {
-		if !done && len(t.waiting) == 0 {
-			done = true
+		if !covered && len(t.waiting) == 0 {
+			covered = true
 			close(t.covered)
 		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-released:
+			released = nil
+			clear(t.waiting)
 		case fd := <-t.in:
+			if need, ok := t.waiting[fd.FeedID]; ok {
+				if need.lacks(fd) {
+					continue
+				}
+				if need.metBy(fd) {
+					delete(t.waiting, fd.FeedID)
+				}
+			}
 			if !common.SendFeedData(ctx, t.out, fd) {
 				return
-			}
-			// a book without a trade is not a price yet
-			if !done && !fd.BookOnly {
-				delete(t.waiting, fd.FeedID)
 			}
 		}
 	}
@@ -118,10 +149,11 @@ func (a *App) Update(ctx context.Context) ([]string, error) {
 		}
 
 		tap := &takeoverTap{
-			in:      make(chan *common.FeedData, a.config.BufferSize),
-			out:     a.buffer,
-			waiting: a.liveUnchangedFeeds(old, feeds),
-			covered: make(chan struct{}),
+			in:       make(chan *common.FeedData, a.config.BufferSize),
+			out:      a.buffer,
+			waiting:  a.liveFeeds(old, feeds),
+			covered:  make(chan struct{}),
+			released: make(chan struct{}),
 		}
 		var p *provider
 		if key.dex {
@@ -159,6 +191,7 @@ func (a *App) Update(ctx context.Context) ([]string, error) {
 			defer wg.Done()
 			p.awaitTakeover(a.runCtx)
 			old.stop()
+			close(p.tap.released)
 		}()
 	}
 	wg.Wait()
@@ -173,10 +206,7 @@ func (a *App) Update(ctx context.Context) ([]string, error) {
 // awaitTakeover returns once p delivers every live feed it takes over, or
 // after the takeover timeout.
 func (p *provider) awaitTakeover(ctx context.Context) {
-	timeout := takeoverTimeout
-	if p.key.dex {
-		timeout += time.Duration(len(p.feeds)) * takeoverTimeoutPerDexFeed
-	}
+	timeout := takeoverTimeout + time.Duration(len(p.feeds))*takeoverTimeoutPerFeed
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
@@ -189,28 +219,34 @@ func (p *provider) awaitTakeover(ctx context.Context) {
 	}
 }
 
-// liveUnchangedFeeds returns the feeds that old has in common with feeds and
-// that have recent data.
-func (a *App) liveUnchangedFeeds(old *provider, feeds []common.Feed) map[int32]bool {
-	live := make(map[int32]bool)
+// liveFeeds returns the feeds that old has in common with feeds (same ID: same
+// definition, see nodeconfig) and that have a recent trade or book, with what
+// their stored data consists of.
+func (a *App) liveFeeds(old *provider, feeds []common.Feed) map[int32]takeoverNeed {
+	live := make(map[int32]takeoverNeed)
 	if old == nil {
 		return live
 	}
-	oldFeeds := make(map[int32]common.Feed, len(old.feeds))
+	running := make(map[int32]bool, len(old.feeds))
 	for _, feed := range old.feeds {
-		oldFeeds[feed.ID] = feed
+		running[feed.ID] = true
 	}
 	since := time.Now().Add(-takeoverLiveAge)
+	recent := func(t *time.Time) bool { return t != nil && t.After(since) }
 	a.latestFeedDataMap.Mu.RLock()
 	defer a.latestFeedDataMap.Mu.RUnlock()
 	for _, feed := range feeds {
-		prev, ok := oldFeeds[feed.ID]
-		if !ok || !equalFeed(prev, feed) {
+		data := a.latestFeedDataMap.FeedDataMap[feed.ID]
+		if !running[feed.ID] || data == nil {
 			continue
 		}
-		data, ok := a.latestFeedDataMap.FeedDataMap[feed.ID]
-		if ok && data.Timestamp != nil && data.Timestamp.After(since) {
-			live[feed.ID] = true
+		need := takeoverNeed{
+			trade:  !data.BookOnly && recent(data.Timestamp),
+			volume: !data.BookOnly && data.Volume > 0,
+			book:   recent(data.BookTimestamp),
+		}
+		if need.trade || need.book {
+			live[feed.ID] = need
 		}
 	}
 	return live

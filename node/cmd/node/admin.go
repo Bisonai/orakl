@@ -15,7 +15,7 @@ import (
 	"bisonai.com/orakl/node/pkg/admin/utils"
 )
 
-const adminUsage = `usage: nodebin admin [-timeout 2m] <command> [args]
+const adminUsage = `usage: nodebin admin [-timeout 5m] <command> [args]
 
 Calls the admin API of the node running in this pod/host
 (http://127.0.0.1:$APP_PORT, APP_PORT defaults to 8088). Sends
@@ -52,7 +52,7 @@ commands:
 
 const (
 	adminTokenEnv     = utils.AdminTokenEnv
-	adminCallTimeout  = 2 * time.Minute // default -timeout
+	adminCallTimeout  = 5 * time.Minute // default -timeout; fetcher-update can take minutes
 	adminMaxBodyBytes = 1 << 20
 )
 

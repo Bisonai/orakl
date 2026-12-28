@@ -2,9 +2,11 @@
 // the orakl-config bundle (sync at boot and on POST /api/v1/config/sync).
 //
 // IDs are process-local: a config gets an ID the first time its name is seen
-// (a feed: its config + feed name) and keeps it for the process lifetime, so
-// fetcher and aggregator maps keyed by ID stay consistent across syncs and
-// refreshes. Topics, rounds and published data are keyed by name, never ID.
+// and keeps it for the process lifetime, so fetcher and aggregator maps keyed by
+// ID stay consistent across syncs and refreshes. A feed (config + feed name)
+// keeps its ID as long as its definition is the same: a redefined feed gets a new
+// one, so that values of the old definition (maybe another unit) are never taken
+// for values of the new one. Topics, rounds and published data are keyed by name, never ID.
 package nodeconfig
 
 import (
@@ -94,6 +96,11 @@ type feedKey struct {
 	feed   string
 }
 
+type feedID struct {
+	id         int32
+	definition string
+}
+
 // storedFeed caches the definition's "type", parsed once in Set.
 type storedFeed struct {
 	Feed
@@ -114,7 +121,7 @@ type Store struct {
 	feeds   []storedFeed // ordered by ID
 
 	configIDs    map[string]int32
-	feedIDs      map[feedKey]int32
+	feedIDs      map[feedKey]feedID
 	nextConfigID int32
 	nextFeedID   int32
 }
@@ -122,7 +129,7 @@ type Store struct {
 func New() *Store {
 	return &Store{
 		configIDs: map[string]int32{},
-		feedIDs:   map[feedKey]int32{},
+		feedIDs:   map[feedKey]feedID{},
 	}
 }
 
@@ -214,15 +221,15 @@ func (s *Store) Set(entries []Entry) error {
 		})
 		for _, f := range e.Feeds {
 			key := feedKey{config: e.Name, feed: f.Name}
-			feedID, ok := s.feedIDs[key]
-			if !ok {
+			known, ok := s.feedIDs[key]
+			if !ok || known.definition != string(f.Definition) {
 				s.nextFeedID++
-				feedID = s.nextFeedID
-				s.feedIDs[key] = feedID
+				known = feedID{id: s.nextFeedID, definition: string(f.Definition)}
+				s.feedIDs[key] = known
 			}
 			definition := make(json.RawMessage, len(f.Definition))
 			copy(definition, f.Definition)
-			feed := Feed{ID: feedID, Name: f.Name, Definition: definition, ConfigID: id}
+			feed := Feed{ID: known.id, Name: f.Name, Definition: definition, ConfigID: id}
 			typ, hasType := FeedType(feed)
 			feeds = append(feeds, storedFeed{Feed: feed, typ: typ, hasType: hasType})
 		}

@@ -4,12 +4,14 @@ package fetcher
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
 	"bisonai.com/orakl/node/pkg/bus"
 	"bisonai.com/orakl/node/pkg/nodeconfig"
 	"bisonai.com/orakl/node/pkg/websocketfetcher"
+	"bisonai.com/orakl/node/pkg/websocketfetcher/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -128,4 +130,34 @@ func TestUpdateByAdminMessage(t *testing.T) {
 	resp := <-msg.Response
 	assert.True(t, resp.Success)
 	assert.Equal(t, "no changes, 1 pairs kept", resp.Args["summary"])
+}
+
+// Removing a bad source must take effect even if the exchange connections can't
+// be updated (or take long); pairs with a new source wait for them.
+func TestUpdateAppliesRemovalsBeforeConnections(t *testing.T) {
+	for _, k := range []string{"KAIA_WEBSOCKET_URL", "ETH_WEBSOCKET_URL", "BSC_WEBSOCKET_URL", "POLYGON_WEBSOCKET_URL"} {
+		t.Setenv(k, "ws://127.0.0.1:1")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app := newUpdateApp(t, ctx, updateEntry("A", 1000, "a0", "bad"), updateEntry("B", 1000, "b0"))
+	app.WebsocketFetcher.Close()
+	require.NoError(t, app.WebsocketFetcher.Init(ctx, websocketfetcher.WithConfigStore(app.Configs), websocketfetcher.WithLatestFeedDataMap(app.LatestFeedDataMap),
+		websocketfetcher.WithCexFactories(map[string]func(context.Context, ...common.FetcherOption) (common.FetcherInterface, error){
+			"binance": func(context.Context, ...common.FetcherOption) (common.FetcherInterface, error) {
+				return nil, errors.New("injected")
+			},
+		})))
+	app.WebsocketFetcher.Start(ctx)
+
+	b := updateEntry("B", 1000, "b0")
+	b.Feeds = append(b.Feeds, nodeconfig.FeedEntry{Name: "binance-b", Definition: json.RawMessage(`{"type":"wss","provider":"binance","base":"b","quote":"usdt"}`)})
+	require.NoError(t, app.Configs.Set([]nodeconfig.Entry{updateEntry("A", 1000, "a0"), b}))
+	_, err := app.update(ctx)
+	require.ErrorContains(t, err, "injected")
+	configs := app.Configs.Configs()
+	assert.Len(t, app.LocalAggregators[configs[0].ID].Feeds, 1)
+	assert.Len(t, app.Fetchers[configs[0].ID].Feeds, 1)
+	assert.Len(t, app.LocalAggregators[configs[1].ID].Feeds, 1, "keeps running as it was")
+	assert.True(t, app.LocalAggregators[configs[1].ID].isRunning)
 }
