@@ -36,12 +36,12 @@ type pendingPair struct {
 	// gained and dropped are the pairs whose values this one starts and stops to
 	// multiply by; both if it uses one in another way
 	gained, dropped []string
+	switchedAt      time.Time // zero: not yet
 }
 
-// pendingGroup is pairs that switch together, usually one: a pair that changes
-// how it uses the value of another changed pair must neither combine its old
-// settings with the other's new value nor the reverse, e.g. when both change the
-// direction of a rate.
+// pendingGroup is pairs that switch together, usually one: a pair must not combine
+// its old settings with the new value of another changed pair, e.g. when both
+// change the direction of a rate.
 type pendingGroup struct {
 	pairs    []*pendingPair
 	deadline time.Time
@@ -92,6 +92,10 @@ func (a *App) update(ctx context.Context) (string, error) {
 
 	// Pairs that miss nothing first: dropping a bad source or changing a setting
 	// must not depend on new connections.
+	changedPairs := make(map[string]*pendingPair, len(pairs))
+	for _, pair := range pairs {
+		changedPairs[pair.config.Name] = pair
+	}
 	var immediate, pending []*pendingGroup
 	for _, group := range a.groupPairs(pairs) {
 		if a.missesNothing(group) {
@@ -129,7 +133,7 @@ func (a *App) update(ctx context.Context) (string, error) {
 	for {
 		var waiting []*pendingGroup
 		for _, group := range pending {
-			if time.Now().Before(group.deadline) && !a.groupReady(group) {
+			if time.Now().Before(group.deadline) && !a.groupReady(group, changedPairs) {
 				waiting = append(waiting, group)
 				continue
 			}
@@ -169,28 +173,34 @@ func (a *App) update(ctx context.Context) (string, error) {
 	return updateSummary(added, changed, removed, connections, len(configs)), nil
 }
 
-// groupPairs puts pairs that must switch together into one group. A multiplier pair
-// that doesn't run yet has no old value to mix up: who needs it waits for its
-// first value instead (groupReady).
+// groupPairs puts pairs that must switch together into one group: a pair that has
+// to wait, and the changed pairs whose values it stops to use the way it does. A
+// pair that waits for nothing switches at once, before those. One that only starts
+// to use a value waits for the first new one (groupReady), so that the multiplier
+// pair doesn't wait for it.
 func (a *App) groupPairs(pairs []*pendingPair) []*pendingGroup {
 	groups := make(map[string]*pendingGroup, len(pairs))
 	for _, pair := range pairs {
 		groups[pair.config.Name] = &pendingGroup{pairs: []*pendingPair{pair}}
 	}
-	for _, pair := range pairs {
-		linked := pair.gained
-		if len(pair.gained) > 0 || len(a.newFeedsOf(pair)) > 0 {
-			// else it switches at once, before the dropped one
-			linked = append(slices.Clone(linked), pair.dropped...)
-		}
-		for _, name := range linked {
-			group, other := groups[pair.config.Name], groups[name]
-			if other == nil || other == group || !a.runs(name) {
+	// a merge can make a group wait that did not: repeat
+	for merged := true; merged; {
+		merged = false
+		for _, pair := range pairs {
+			group := groups[pair.config.Name]
+			if a.missesNothing(group) {
 				continue
 			}
-			group.pairs = append(group.pairs, other.pairs...)
-			for _, moved := range other.pairs {
-				groups[moved.config.Name] = group
+			for _, name := range pair.dropped {
+				other := groups[name]
+				if other == nil || other == group || !a.runs(name) {
+					continue
+				}
+				merged = true
+				group.pairs = append(group.pairs, other.pairs...)
+				for _, moved := range other.pairs {
+					groups[moved.config.Name] = group
+				}
 			}
 		}
 	}
@@ -292,6 +302,7 @@ func (a *App) switchGroup(ctx context.Context, group *pendingGroup) error {
 		}
 	}
 	for _, pair := range group.pairs {
+		pair.switchedAt = time.Now()
 		if err := a.startPair(ctx, pair); err != nil {
 			return err
 		}
@@ -373,11 +384,16 @@ func newFeeds(old *LocalAggregator, feeds []Feed) []Feed {
 }
 
 // groupReady reports whether the new aggregators of the group have data they can
-// use for every new feed, and every multiplier.
-func (a *App) groupReady(group *pendingGroup) bool {
+// use for every new feed, and every multiplier: of a pair that is in changed, a
+// value from after its switch.
+func (a *App) groupReady(group *pendingGroup, changed map[string]*pendingPair) bool {
 	now := time.Now()
 	for _, name := range group.awaited() {
-		if value, ok := a.LocalAggregateValueMap.Get(name); !ok || now.Sub(value.Timestamp) > multiplierMaxAge {
+		value, ok := a.LocalAggregateValueMap.Get(name)
+		if !ok || now.Sub(value.Timestamp) > multiplierMaxAge {
+			return false
+		}
+		if pair := changed[name]; pair != nil && (pair.switchedAt.IsZero() || !value.Timestamp.After(pair.switchedAt)) {
 			return false
 		}
 	}
