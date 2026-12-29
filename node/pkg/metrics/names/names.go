@@ -41,6 +41,7 @@ const (
 	ReporterReplacements    = "orakl_node_reporter_replacements_total"
 	ReporterStepDuration    = "orakl_node_reporter_submission_step_duration_seconds"
 	ReporterPriceAge        = "orakl_node_reporter_submission_price_age_seconds"
+	ReporterPrices          = "orakl_node_reporter_prices_total"
 
 	SignerRotationFailures = "orakl_node_signer_rotation_failures_total"
 

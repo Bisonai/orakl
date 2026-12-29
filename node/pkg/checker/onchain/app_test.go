@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/chain/utils"
 	kaia "github.com/kaiachain/kaia"
 	"github.com/kaiachain/kaia/blockchain/types"
 	"github.com/kaiachain/kaia/common"
@@ -80,7 +81,7 @@ func updateLog(addr common.Address, block uint64, index uint, answer *big.Int) t
 		Address:     addr,
 		BlockNumber: block,
 		Index:       index,
-		Topics:      []common.Hash{feedUpdatedTopic, common.BigToHash(new(big.Int).And(answer, maxUint256()))},
+		Topics:      []common.Hash{utils.FeedUpdatedTopic, common.BigToHash(new(big.Int).And(answer, maxUint256()))},
 	}
 }
 

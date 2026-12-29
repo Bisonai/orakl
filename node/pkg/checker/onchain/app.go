@@ -41,11 +41,7 @@ const (
 	minPollTimeout = 30 * time.Second
 )
 
-var (
-	feedUpdatedTopic = crypto.Keccak256Hash([]byte("FeedUpdated(int256)"))
-
-	errMissingEnv = errors.New("missing env")
-)
+var errMissingEnv = errors.New("missing env")
 
 // Config is the subset of an orakl-config feed entry the reader needs.
 type Config struct {
@@ -341,7 +337,7 @@ func (r *Reader) Poll(ctx context.Context) error {
 		FromBlock: new(big.Int).SetUint64(from),
 		ToBlock:   new(big.Int).SetUint64(head),
 		Addresses: addrs,
-		Topics:    [][]common.Hash{{feedUpdatedTopic}},
+		Topics:    [][]common.Hash{{utils.FeedUpdatedTopic}},
 	})
 	if err != nil {
 		rpcErrorsCounter.WithLabelValues("getLogs").Inc()
@@ -400,7 +396,7 @@ func (r *Reader) processLogs(logs []types.Log, times map[uint64]int64) {
 		return logs[i].Index < logs[j].Index
 	})
 	for _, l := range logs {
-		if l.Removed || len(l.Topics) < 2 || l.Topics[0] != feedUpdatedTopic {
+		if l.Removed || len(l.Topics) < 2 || l.Topics[0] != utils.FeedUpdatedTopic {
 			continue
 		}
 		f, ok := r.byAddress[l.Address]

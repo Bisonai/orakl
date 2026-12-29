@@ -194,13 +194,13 @@ func TestBatchesFinishSeparately(t *testing.T) {
 	assert.Equal(t, map[int64]int{120: MAX_REPORT_BATCH_SIZE, 100: 1}, count)
 }
 
-// Each batch is submitted with the time of its own oldest price.
-func TestBatchesCarryOldestPriceTime(t *testing.T) {
+// Each batch is submitted with the time of its own oldest price and its size.
+func TestBatchesCarryOldestPriceTimeAndCount(t *testing.T) {
 	a := NewNodeApp()
 	r, err := a.newReporter(context.Background(), 60000, []Config{{Name: "P0-B", SubmitInterval: interval(60000)}}, ReportJob)
 	require.NoError(t, err)
 	pairs := map[string]SubmissionData{}
-	for i := range 2 * MAX_REPORT_BATCH_SIZE {
+	for i := range MAX_REPORT_BATCH_SIZE + 7 {
 		name := fmt.Sprintf("P%d-B", i)
 		// all different, so the batches' oldest times differ too
 		pairs[name] = SubmissionData{Symbol: name, Value: 120, AggregateTime: int64(1000 + i)}
@@ -209,11 +209,13 @@ func TestBatchesCarryOldestPriceTime(t *testing.T) {
 		timestamps []*big.Int
 		oldest     time.Time
 		ok         bool
+		count      int
 	}
 	batches := make(chan batch, 2)
 	r.submit = func(ctx context.Context, _ string, args ...any) error {
 		oldest, ok := helper.OldestPrice(ctx)
-		batches <- batch{args[2].([]*big.Int), oldest, ok}
+		count, _ := helper.PriceCount(ctx)
+		batches <- batch{args[2].([]*big.Int), oldest, ok, count}
 		return nil
 	}
 
@@ -227,6 +229,7 @@ func TestBatchesCarryOldestPriceTime(t *testing.T) {
 			want = min(want, ts.Int64())
 		}
 		assert.Equal(t, time.UnixMilli(want), b.oldest)
+		assert.Equal(t, len(b.timestamps), b.count)
 	}
 }
 

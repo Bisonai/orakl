@@ -223,6 +223,7 @@ func (r *Reporter) report(ctx context.Context, pairs map[string]SubmissionData, 
 		go func() {
 			defer wg.Done()
 			submitCtx := helper.WithOldestPrice(ctx, oldestTime(batchTimestamps))
+			submitCtx = helper.WithPriceCount(submitCtx, len(batchFeedHashes))
 			err := r.submit(submitCtx, SUBMIT_WITH_PROOFS, batchFeedHashes, batchValues, batchTimestamps, batchProofs)
 			r.local.submitted.finish(submission, batchPairs, r.local.now(), err)
 			if err != nil {
