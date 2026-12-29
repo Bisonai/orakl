@@ -49,6 +49,16 @@ var (
 		Name: metricnames.P2PDroppedMessages,
 		Help: "Items inside dropped outbound pubsub RPCs, by kind: published messages, subscription changes, control messages",
 	}, []string{metricnames.KindLabel})
+	p2pRejectedMessages = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: metricnames.P2PRejectedMessages,
+		Help: "Received raft and aggregator messages this node didn't act on because of an implausible author, round or timestamp, by reason",
+	}, []string{metricnames.ReasonLabel})
+)
+
+// Reasons a received message is rejected.
+const (
+	// SentFrom isn't the signed author
+	P2PRejectedReasonAuthor = "author"
 )
 
 var (
@@ -82,6 +92,9 @@ func init() {
 	for _, kind := range []string{P2PDroppedKindPublish, P2PDroppedKindSubscription, P2PDroppedKindControl} {
 		p2pDroppedMessages.WithLabelValues(kind)
 	}
+	for _, reason := range []string{P2PRejectedReasonAuthor} {
+		p2pRejectedMessages.WithLabelValues(reason)
+	}
 }
 
 // RecordP2PDroppedRPC counts one dropped outbound RPC and the items it carried:
@@ -99,6 +112,9 @@ func RecordP2PDroppedRPC(publish, subscriptions, control int) {
 		p2pDroppedMessages.WithLabelValues(P2PDroppedKindControl).Add(float64(control))
 	}
 }
+
+// RecordP2PRejected counts one received message rejected for reason.
+func RecordP2PRejected(reason string) { p2pRejectedMessages.WithLabelValues(reason).Inc() }
 
 // RecordP2PLinkRepair counts one peer reconnected to repair a one-way link.
 func RecordP2PLinkRepair() { p2pLinkRepairs.Inc() }

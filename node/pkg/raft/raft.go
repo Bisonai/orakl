@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
@@ -18,6 +19,9 @@ import (
 )
 
 const HEARTBEAT_TIMEOUT = 100 * time.Millisecond
+
+// forgedLogSampler limits the warnings about forged messages, over all feeds.
+var forgedLogSampler = &zerolog.BurstSampler{Burst: 5, Period: time.Minute}
 
 // leaderClockEpoch gives leaderClock monotonic timestamps that fit in an atomic.
 var leaderClockEpoch = time.Now()
@@ -166,7 +170,8 @@ func (r *Raft) handleMessage(ctx context.Context, msg Message) error {
 // handleFrom handles a message published by author, the signed pubsub author.
 // Only a message whose SentFrom is its author counts as the leader being heard
 // (silence metrics, stickiness, liveness): another peer can't keep a leader
-// alive by naming it (#2782).
+// alive by naming it (#2782). A custom message whose SentFrom isn't its author is
+// dropped: its handler trusts SentFrom (#2870).
 func (r *Raft) handleFrom(ctx context.Context, msg Message, author string) error {
 	authentic := msg.SentFrom == author
 	// heartbeats record in handleHeartbeat, once validated
@@ -185,6 +190,12 @@ func (r *Raft) handleFrom(ctx context.Context, msg Message, author string) error
 	case ReplyVote:
 		return r.handleReplyVote(ctx, msg)
 	default:
+		if !authentic {
+			metrics.RecordP2PRejected(metrics.P2PRejectedReasonAuthor)
+			logger := log.Sample(forgedLogSampler)
+			logger.Warn().Str("Player", "Raft").Str("Topic", r.Topic.String()).Str("Type", string(msg.Type)).Str("Sender", msg.SentFrom).Str("Author", author).Msg("dropping message not signed by its sender")
+			return nil
+		}
 		return r.HandleCustomMessage(ctx, msg)
 	}
 }
