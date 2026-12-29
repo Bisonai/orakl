@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"os"
 	"regexp"
 	"strings"
 
@@ -364,27 +363,6 @@ func WithGasPrice(tx *types.Transaction, gasPrice *big.Int, reporter string, cha
 	return types.SignTx(unsigned, types.NewEIP155Signer(chainID), privateKey)
 }
 
-func SignTxByFeePayer(ctx context.Context, tx *types.Transaction, chainID *big.Int) (*types.Transaction, error) {
-	feePayer := strings.TrimPrefix(os.Getenv("TEST_FEE_PAYER_PK"), "0x")
-	feePayerPrivateKey, err := crypto.HexToECDSA(feePayer)
-	if err != nil {
-		return nil, err
-	}
-
-	feePayerPublicKey := feePayerPrivateKey.Public()
-	publicKeyECDSA, ok := feePayerPublicKey.(*ecdsa.PublicKey)
-	if !ok {
-		return nil, errorSentinel.ErrChainPubKeyToECDSAFail
-	}
-
-	updatedTx, err := UpdateFeePayer(tx, crypto.PubkeyToAddress(*publicKeyECDSA))
-	if err != nil {
-		return nil, err
-	}
-
-	return types.SignTxAsFeePayer(updatedTx, types.NewEIP155Signer(chainID), feePayerPrivateKey)
-}
-
 func SubmitRawTx(ctx context.Context, client ClientInterface, tx *types.Transaction) error {
 	log.Debug().Str("Player", "ChainHelper").Str("tx", tx.Hash().String()).Msg("submitting tx")
 	err := client.SendTransaction(ctx, tx)
@@ -431,34 +409,6 @@ func SubmitRawTxString(ctx context.Context, client ClientInterface, rawTx string
 	}
 
 	return SubmitRawTx(ctx, client, tx)
-}
-
-func UpdateFeePayer(tx *types.Transaction, feePayer common.Address) (*types.Transaction, error) {
-	from, err := tx.From()
-	if err != nil {
-		return nil, err
-	}
-
-	to := tx.To()
-	if to == nil {
-		return nil, errorSentinel.ErrChainEmptyToAddress
-	}
-
-	remap := map[types.TxValueKeyType]interface{}{
-		types.TxValueKeyNonce:    tx.Nonce(),
-		types.TxValueKeyGasPrice: tx.GasPrice(),
-		types.TxValueKeyGasLimit: tx.Gas(),
-		types.TxValueKeyTo:       *to,
-		types.TxValueKeyAmount:   tx.Value(),
-		types.TxValueKeyFrom:     from,
-		types.TxValueKeyData:     tx.Data(),
-		types.TxValueKeyFeePayer: feePayer,
-	}
-
-	newTx, err := types.NewTransactionWithMap(types.TxTypeFeeDelegatedSmartContractExecution, remap)
-
-	newTx.SetSignature(tx.GetTxInternalData().RawSignatureValues())
-	return newTx, err
 }
 
 func ReadContract(ctx context.Context, client ClientInterface, functionString string, contractAddress string, args ...interface{}) (interface{}, error) {

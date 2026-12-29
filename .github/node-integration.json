@@ -6,7 +6,6 @@
     "signer": true,
     "reporter": true,
     "eth_reporter": true,
-    "fee_payer": true,
     "env": {
       "REQUIRE_TEST_ENV": "1",
       "DATABASE_URL": "postgresql://postgres:postgres@localhost:5432/orakl-test?search_path=public",
