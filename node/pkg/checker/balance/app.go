@@ -2,12 +2,13 @@ package balance
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"os"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/checker"
 	"github.com/kaiachain/kaia/client"
 	"github.com/kaiachain/kaia/common"
 	"github.com/rs/zerolog/log"
@@ -20,7 +21,7 @@ func init() {
 func setUp() error {
 	jsonRpcUrl := os.Getenv("JSON_RPC_URL")
 	if jsonRpcUrl == "" {
-		return errors.New("JSON_RPC_URL not found")
+		return fmt.Errorf("%w: JSON_RPC_URL not found", checker.ErrConfig)
 	}
 
 	err := setClient(jsonRpcUrl)
@@ -32,7 +33,7 @@ func setUp() error {
 	wallets, err = ParseWallets(os.Getenv(EnvWallets))
 	if err != nil {
 		log.Error().Err(err).Msg("Error loading wallets")
-		return err
+		return fmt.Errorf("%w: %w", checker.ErrConfig, err)
 	}
 	registerWalletMetrics(wallets)
 	log.Info().Int("wallets", len(wallets)).Msg("Loaded balance wallets")

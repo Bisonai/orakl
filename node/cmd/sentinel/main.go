@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/rs/zerolog/log"
 
+	"bisonai.com/orakl/node/pkg/checker"
 	"bisonai.com/orakl/node/pkg/checker/balance"
 	"bisonai.com/orakl/node/pkg/checker/dal"
 	"bisonai.com/orakl/node/pkg/checker/health"
@@ -55,85 +55,29 @@ func main() {
 		}
 	}()
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		err := balance.Start(ctx)
-		if err != nil {
-			log.Error().Err(err).Msg("error starting balance checker")
-			os.Exit(1)
-		}
-	}()
-
-	log.Info().Msg("balance checker started")
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		err := health.Start(ctx)
-		if err != nil {
-			log.Error().Err(err).Msg("error starting health checker")
-			os.Exit(1)
-		}
-	}()
-
-	log.Info().Msg("health checker started")
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		err := signer.Start(ctx)
-		if err != nil {
-			log.Error().Err(err).Msg("error starting signer checker")
-			os.Exit(1)
-		}
-	}()
-
-	log.Info().Msg("signer checker started")
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		err := peers.Start()
-		if err != nil {
-			log.Error().Err(err).Msg("error starting peers checker")
-			os.Exit(1)
-		}
-	}()
-
-	log.Info().Msg("peers checker started")
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		err := dal.Start(ctx)
-		if err != nil {
-			log.Error().Err(err).Msg("error starting dal checker")
-			os.Exit(1)
-		}
-	}()
-
-	log.Info().Msg("dal checker started")
-
-	runOnchainChecker, _ := strconv.ParseBool(os.Getenv("RUN_ONCHAIN_CHECKER"))
-	if runOnchainChecker {
+	// A failing checker is restarted and counted (see checker.Run) and never
+	// stops the others; only a config error at startup exits.
+	run := func(name string, start func(context.Context) error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			// Exports on-chain feed state on /metrics; restart on setup failure
-			// (e.g. config fetch) instead of stopping the other checkers.
-			for {
-				if err := onchain.Start(ctx); err != nil {
-					log.Error().Err(err).Msg("on-chain checker stopped, restarting in 1m")
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(time.Minute):
-				}
+			if err := checker.Run(ctx, name, start); err != nil {
+				log.Error().Err(err).Str("checker", name).Msg("error starting checker")
+				os.Exit(1)
 			}
 		}()
-		log.Info().Msg("on-chain checker started")
+		log.Info().Str("checker", name).Msg("checker started")
+	}
+
+	run("balance", balance.Start)
+	run("health", health.Start)
+	run("signer", signer.Start)
+	run("peers", func(context.Context) error { return peers.Start() })
+	run(dal.CheckerName, dal.Start)
+
+	runOnchainChecker, _ := strconv.ParseBool(os.Getenv("RUN_ONCHAIN_CHECKER"))
+	if runOnchainChecker {
+		run(onchain.CheckerName, onchain.Start)
 	}
 
 	runPriceChecker, _ := strconv.ParseBool(os.Getenv("RUN_PRICE_CHECKER"))
@@ -152,20 +96,14 @@ func main() {
 			threshold = 0
 		}
 
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			err := price.Start(
+		run(price.CheckerName, func(ctx context.Context) error {
+			return price.Start(
 				ctx,
 				price.WithDalApiKey(dalApiKey),
 				price.WithTrackingPairs(trackingPairs),
 				price.WithpriceDiffThreshold(threshold),
 			)
-			if err != nil {
-				log.Error().Err(err).Msg("error starting price checker")
-				os.Exit(1)
-			}
-		}()
+		})
 	}
 
 	wg.Wait()

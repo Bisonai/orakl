@@ -33,6 +33,7 @@ type fakeClient struct {
 	rounds    map[common.Address]round
 	logsErr   error
 	lastQuery kaia.FilterQuery
+	blocks    uint64 // queried by FilterLogs
 }
 
 func (f *fakeClient) BlockNumber(context.Context) (*big.Int, error) {
@@ -41,6 +42,7 @@ func (f *fakeClient) BlockNumber(context.Context) (*big.Int, error) {
 
 func (f *fakeClient) FilterLogs(_ context.Context, q kaia.FilterQuery) ([]types.Log, error) {
 	f.lastQuery = q
+	f.blocks += q.ToBlock.Uint64() - q.FromBlock.Uint64() + 1
 	if f.logsErr != nil {
 		return nil, f.logsErr
 	}
@@ -193,8 +195,10 @@ func TestPollCapsBlockRange(t *testing.T) {
 	require.NoError(t, r.Poll(ctx))
 
 	fc.head = 100 + 5000
+	fc.blocks = 0
 	require.NoError(t, r.Poll(ctx))
-	assert.Equal(t, uint64(MaxBlockRange), fc.lastQuery.ToBlock.Uint64()-fc.lastQuery.FromBlock.Uint64()+1)
+	assert.Equal(t, uint64(MaxBlockRange), fc.blocks)
+	assert.Equal(t, uint64(pollChunk), fc.lastQuery.ToBlock.Uint64()-fc.lastQuery.FromBlock.Uint64()+1)
 	assert.Equal(t, fc.head, r.lastBlock)
 }
 

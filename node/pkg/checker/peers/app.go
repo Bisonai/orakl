@@ -2,9 +2,11 @@ package peers
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/checker"
 	"bisonai.com/orakl/node/pkg/utils/request"
 	"github.com/rs/zerolog/log"
 )
@@ -30,7 +32,7 @@ func setUp() error {
 	}
 
 	if os.Getenv("ORAKL_NODE_ADMIN_URL") == "" {
-		return errors.New("ORAKL_NODE_ADMIN_URL not found")
+		return fmt.Errorf("%w: ORAKL_NODE_ADMIN_URL not found", checker.ErrConfig)
 	}
 
 	return nil

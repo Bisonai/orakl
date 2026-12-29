@@ -9,9 +9,15 @@ const (
 	DefaultDalCheckInterval = 10 * time.Second
 
 	RestTimeout = 10 * time.Second
+
+	wsWriteTimeout = 5 * time.Second
 )
 
 var (
+	// resubscribeInterval is how often silent symbols are subscribed again
+	// (var so tests can shrink it).
+	resubscribeInterval = time.Minute
+
 	updateTimes = newUpdateTimes(apiV2)
 )
 

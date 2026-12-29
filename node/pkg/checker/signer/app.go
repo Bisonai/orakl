@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/checker"
 	"github.com/rs/zerolog/log"
 )
 
@@ -42,12 +43,12 @@ func setUp(ctx context.Context) error {
 
 	jsonRpcUrl = os.Getenv("JSON_RPC_URL")
 	if jsonRpcUrl == "" {
-		return errors.New("JSON_RPC_URL not found")
+		return fmt.Errorf("%w: JSON_RPC_URL not found", checker.ErrConfig)
 	}
 
 	submissionProxyContractAddr = os.Getenv("SUBMISSION_PROXY_CONTRACT")
 	if submissionProxyContractAddr == "" {
-		return errors.New("SUBMISSION_PROXY_CONTRACT not found")
+		return fmt.Errorf("%w: SUBMISSION_PROXY_CONTRACT not found", checker.ErrConfig)
 	}
 
 	return nil

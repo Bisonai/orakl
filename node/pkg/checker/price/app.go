@@ -3,6 +3,7 @@ package price
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"math/rand"
 	"strconv"
@@ -12,9 +13,13 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"bisonai.com/orakl/node/pkg/checker"
 	"bisonai.com/orakl/node/pkg/utils/proxyenv"
 	"bisonai.com/orakl/node/pkg/utils/request"
 )
+
+// CheckerName labels orakl_sentinel_checker_failures_total.
+const CheckerName = "price"
 
 // binanceEndpoint = best bid/ask, not last trade: DAL is order-book mid, and last
 // trade on coarse-tick pairs (KAIA tick ~0.36%) sits a tick or more off mid.
@@ -45,12 +50,12 @@ func Start(ctx context.Context, opts ...Option) error {
 	}
 
 	if len(app.trackingPairs) == 0 {
-		return errors.New("no tracking pairs provided")
+		return fmt.Errorf("%w: no tracking pairs provided", checker.ErrConfig)
 	}
 
 	entries, err := proxyenv.HTTP()
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", checker.ErrConfig, err)
 	}
 	for _, e := range entries {
 		app.proxies = append(app.proxies, e.URL())
@@ -88,14 +93,20 @@ func (a *App) process() error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		dalPrices, dalPriceFetchErr = a.collectDalPrices()
+		dalPriceFetchErr = checker.Safe(CheckerName, func() (err error) {
+			dalPrices, err = a.collectDalPrices()
+			return err
+		})()
 		log.Info().Int("len", len(dalPrices)).Msg("fetched dal prices")
 	}()
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		binancePrices, binancePriceFetchErr = a.collectBinancePrices()
+		binancePriceFetchErr = checker.Safe(CheckerName, func() (err error) {
+			binancePrices, err = a.collectBinancePrices()
+			return err
+		})()
 		log.Info().Int("len", len(binancePrices)).Msg("fetched binance prices")
 	}()
 

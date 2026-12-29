@@ -4,13 +4,14 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"net/http"
 	neturl "net/url"
 	"os"
 	"strings"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/checker"
 	"bisonai.com/orakl/node/pkg/secrets"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -68,7 +69,7 @@ func setUp() error {
 	raw, ok := selectHealthCheckJSON(chain)
 	if !ok {
 		log.Error().Str("chain", chain).Msg("Invalid chain")
-		return errors.New("invalid chain: " + chain)
+		return fmt.Errorf("%w: invalid chain %s", checker.ErrConfig, chain)
 	}
 	if err = json.Unmarshal(raw, &HealthCheckUrls); err != nil {
 		log.Error().Err(err).Msg("Failed to unmarshal healthcheck.json")

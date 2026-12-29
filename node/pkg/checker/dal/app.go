@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -17,8 +18,16 @@ import (
 	"bisonai.com/orakl/node/pkg/utils/configreload"
 	"bisonai.com/orakl/node/pkg/utils/request"
 	"bisonai.com/orakl/node/pkg/wss"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog/log"
 )
+
+// CheckerName labels orakl_sentinel_checker_failures_total.
+const CheckerName = "dal"
+
+// hup is registered once at process start, so SIGHUP is never fatal and a
+// restarted checker keeps receiving it.
+var hup = configreload.NotifyHUP()
 
 func (u *UpdateTimes) Store(symbol string, time time.Time) {
 	u.mu.Lock()
@@ -52,12 +61,12 @@ func Start(ctx context.Context) error {
 
 	chain := os.Getenv("CHAIN")
 	if chain == "" {
-		return errors.New("CHAIN not found")
+		return fmt.Errorf("%w: CHAIN not found", checker.ErrConfig)
 	}
 
 	key := secrets.GetSecret("DAL_API_KEY")
 	if key == "" {
-		return errors.New("DAL_API_KEY not found")
+		return fmt.Errorf("%w: DAL_API_KEY not found", checker.ErrConfig)
 	}
 
 	var endpoint, wsEndpoint string
@@ -86,12 +95,26 @@ func Start(ctx context.Context) error {
 		wsEndpoint = wsV2URL(v)
 	}
 
+	// Export 0 before the first success, so a checker that cannot start counts
+	// as unable to read the DAL.
+	restLastSuccessGauge.WithLabelValues(apiV2)
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup // config reloader and WebSocket
+	defer func() {
+		cancel()
+		wg.Wait()
+		resetSeries()
+	}()
+
 	configs, err := fetchConfigs()
 	if err != nil {
 		return err
 	}
 	expected := &expectedSymbols{}
 	expected.set(configs)
+	if len(expected.get()) == 0 {
+		return errors.New("feeds bundle has no feed to check")
+	}
 	// Follow config reloads (the DAL reloads the same bundle) so a feed
 	// removed from config is not reported missing until a restart.
 	reloader := configreload.New(configfetch.FeedsPath(configChain()), len(configs), func(c Config) string { return c.Name },
@@ -99,37 +122,126 @@ func Start(ctx context.Context) error {
 			expected.set(c)
 			return nil
 		}).Keep(configfetch.IsOnchain[Config])
-	go reloader.Run(ctx, configreload.Interval(), nil)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_ = checker.Run(ctx, CheckerName, func(ctx context.Context) error {
+			reloader.Run(ctx, configreload.Interval(), hup)
+			return nil
+		})
+	}()
 
-	names := make([]string, len(configs))
-	for i, c := range configs {
-		names[i] = c.Name
-	}
-	wsHelper, err := wss.NewWebsocketHelper(
-		ctx,
-		wss.WithEndpoint(wsEndpoint),
-		wss.WithSubscriptions([]interface{}{map[string]any{"id": 1, "method": "SUBSCRIBE", "params": names}}),
-		wss.WithRequestHeaders(map[string]string{"X-API-Key": key}),
-	)
-	if err != nil {
+	ws := &wsCheck{endpoint: wsEndpoint, key: key, wg: &wg}
+	if err := ws.follow(ctx, expected.get()); err != nil {
 		return err
 	}
-	go wsHelper.Run(ctx, handleWsMessageV2)
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	// Alerts: Prometheus rules on the exported orakl_dal_check_* metrics.
 	restSymbols := map[string]struct{}{}
-	for range ticker.C {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
 		current := expected.get()
+		if err := ws.follow(ctx, current); err != nil {
+			return err
+		}
 		if err := checkDal(restV2, endpoint, key, current, restSymbols); err != nil {
 			restErrorsCounter.WithLabelValues(restV2.name).Inc()
 			log.Error().Str("Player", "DalChecker").Err(err).Msg("error in checkDal")
 		}
 		updateTimes.exportLastUpdates(current)
 	}
+}
+
+// resetSeries drops what a stopped checker no longer updates, so it reads as
+// "DAL not checked" (last success ages) and not as every feed being stale.
+// Push times stay in updateTimes and are exported again after a restart.
+func resetSeries() {
+	for _, g := range []*prometheus.GaugeVec{restAggregateTimestampGauge, restDurationGauge, restEmptyFeedsGauge, restMissingFeedsGauge, wsLastPushGauge} {
+		g.Reset()
+	}
+}
+
+// wsCheck is the WebSocket subscription to the expected symbols.
+type wsCheck struct {
+	endpoint, key string
+	wg            *sync.WaitGroup
+
+	symbols      []string
+	helper       *wss.WebsocketHelper
+	stop         context.CancelFunc
+	subscribedAt time.Time
+}
+
+// follow reconnects with a new subscription when the expected symbols changed.
+// Otherwise it subscribes silent symbols again every resubscribeInterval: the
+// DAL ignores symbols it does not serve yet, e.g. when it reloads the config
+// later than the sentinel.
+func (w *wsCheck) follow(ctx context.Context, expected map[string]struct{}) error {
+	symbols := slices.Sorted(maps.Keys(expected))
+	if slices.Equal(symbols, w.symbols) {
+		if time.Since(w.subscribedAt) < resubscribeInterval {
+			return nil
+		}
+		w.subscribedAt = time.Now()
+		if silent := updateTimes.silent(symbols, resubscribeInterval); len(silent) > 0 {
+			writeCtx, cancel := context.WithTimeout(ctx, wsWriteTimeout)
+			defer cancel()
+			if err := w.helper.Write(writeCtx, subscribeMsg(silent)); err != nil {
+				log.Warn().Str("Player", "DalChecker").Err(err).Msg("failed to resubscribe silent symbols")
+			}
+		}
+		return nil
+	}
+
+	helper, err := wss.NewWebsocketHelper(
+		ctx,
+		wss.WithEndpoint(w.endpoint),
+		wss.WithSubscriptions([]interface{}{subscribeMsg(symbols)}),
+		wss.WithRequestHeaders(map[string]string{"X-API-Key": w.key}),
+	)
+	if err != nil {
+		return err
+	}
+	if w.stop != nil {
+		w.stop()
+	}
+	wsCtx, stop := context.WithCancel(ctx)
+	w.symbols, w.helper, w.stop, w.subscribedAt = symbols, helper, stop, time.Now()
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		_ = checker.Run(wsCtx, CheckerName, func(ctx context.Context) error {
+			helper.Run(ctx, func(ctx context.Context, msg map[string]interface{}) error {
+				return checker.Safe(CheckerName, func() error { return handleWsMessageV2(ctx, msg) })()
+			})
+			return nil
+		})
+	}()
 	return nil
+}
+
+func subscribeMsg(symbols []string) map[string]any {
+	return map[string]any{"id": 1, "method": "SUBSCRIBE", "params": symbols}
+}
+
+// silent returns the symbols without a push in the last d.
+func (u *UpdateTimes) silent(symbols []string, d time.Duration) []string {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+	var out []string
+	for _, s := range symbols {
+		if time.Since(u.lastUpdates[s]) > d {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // wsV2URL returns the /v2/ws URL for a DAL WebSocket URL ending in /v2/ws or
