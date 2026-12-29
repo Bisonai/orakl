@@ -60,7 +60,7 @@ const (
 	// written to its feed
 	PriceAccepted = "accepted"
 	// skipped by the contract: too old when mined, not newer than the feed's
-	// last one, or a bad proof
+	// last one, a bad proof, or an unknown feed
 	PriceSkipped = "skipped"
 )
 

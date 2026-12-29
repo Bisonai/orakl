@@ -349,7 +349,7 @@ func recordPrices(ctx context.Context, receipt *types.Receipt) {
 	}
 	event := log.Warn().Str("Player", "ChainHelper").Str("tx", receipt.TxHash.String()).Int("skipped", skipped).Int("total", total)
 	if at, ok := OldestPrice(ctx); ok {
-		// a bit more than when mined: the receipt is polled for
+		// now, not when mined: a bit more, or seconds more after a timeout
 		event = event.Dur("oldestPriceAgeMs", time.Since(at))
 	}
 	event.Msg("submission mined, but the contract skipped prices")
