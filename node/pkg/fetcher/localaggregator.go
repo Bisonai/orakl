@@ -11,6 +11,8 @@ import (
 
 	"bisonai.com/orakl/node/pkg/bus"
 	"bisonai.com/orakl/node/pkg/metrics"
+	"bisonai.com/orakl/node/pkg/nodeconfig"
+	"bisonai.com/orakl/node/pkg/websocketfetcher/common"
 	"github.com/montanaflynn/stats"
 	"github.com/rs/zerolog/log"
 )
@@ -79,8 +81,10 @@ func (c *LocalAggregator) Job(ctx context.Context) error {
 		return err
 	}
 
-	if len(feeds) < len(c.Feeds)/2 {
-		log.Debug().Str("Player", "LocalAggregator").Msg("not enough feeds")
+	// a one-feed config has a quorum of 0 but still needs its feed
+	enough := len(feeds) > 0 && len(feeds) >= len(c.Feeds)/2
+	c.noteQuorum(enough, len(feeds))
+	if !enough {
 		return nil
 	}
 
@@ -509,9 +513,20 @@ func (c *LocalAggregator) filterStaleFeeds(feeds []*FeedData) []*FeedData {
 		return feeds
 	}
 
-	if len(feeds) <= 1 {
+	if len(feeds) == 0 {
 		return feeds
 	}
+
+	// A lone exchange feed without a recent trade may be a quiet market on a
+	// healthy connection, which its data can't tell from a dead source: keep
+	// it, but log it. Polled and DEX feeds are re-read when quiet, so for
+	// them an old timestamp means the source stopped answering.
+	lone := len(feeds) == 1
+	if lone && feeds[0].Timestamp != nil && !feeds[0].Polled && !c.isDexFeed(feeds[0]) {
+		c.noteLoneFeedAge(feeds[0])
+		return feeds
+	}
+	c.loneFeedOld.Store(false)
 
 	// early returns above skip the age check, so they don't touch stale marks
 	stalePass := c.beginStaleFeedPass(feeds)
@@ -522,25 +537,28 @@ func (c *LocalAggregator) filterStaleFeeds(feeds []*FeedData) []*FeedData {
 	fresh := make([]*FeedData, 0, len(feeds))
 
 	for _, feed := range feeds {
-		// Event-driven feeds without volume (DEX swaps) can be quiet for long
-		// and are not subject to freshness filtering. Polled HTTP feeds are:
-		// their timestamp only advances on a successful fetch, so a failing
-		// source would otherwise keep voting with its last value.
-		if feed.Volume == 0 && !feed.Polled {
-			fresh = append(fresh, feed)
+		if feed.Timestamp == nil { // age unknown
+			stalePass.noteFeedStale(feed, 0, freshness)
 			continue
 		}
 
-		if feed.Timestamp == nil {
-			fresh = append(fresh, feed)
-			continue
-		}
-
-		// A book mid is a current price while the book is unchanged, so it
-		// gets the book age limit (selectMidPrices already enforced it).
 		limit := freshness
-		if feed.FromBook {
+		switch {
+		case c.isDexFeed(feed):
+			// swaps can be rare, but every successful poll advances the
+			// timestamp, also at an unchanged price
+			limit = max(freshness, DexMaxMissedPolls*common.GetDexPollInterval())
+		case feed.Volume == 0 && !feed.Polled:
+			// exchange feed without 24h volume: can be quiet for long
+			fresh = append(fresh, feed)
+			continue
+		case feed.FromBook:
+			// A book mid is a current price while the book is unchanged, so it
+			// gets the book age limit (selectMidPrices already enforced it).
 			limit = max(freshness, MidBookMaxAge)
+		case lone:
+			// polled: no other source to fall back on, so ride out short outages
+			limit = max(freshness, c.loneFeedMaxAge())
 		}
 
 		age := now.Sub(*feed.Timestamp)
@@ -552,4 +570,68 @@ func (c *LocalAggregator) filterStaleFeeds(feeds []*FeedData) []*FeedData {
 	}
 
 	return fresh
+}
+
+// isDexFeed reports whether the feed is a DEX pool, which its provider
+// re-reads every common.GetDexPollInterval.
+func (c *LocalAggregator) isDexFeed(feed *FeedData) bool {
+	if feed.Polled || feed.Volume != 0 {
+		return false
+	}
+	for _, f := range c.Feeds {
+		if f.ID == feed.FeedID {
+			typ, ok := nodeconfig.FeedType(f)
+			return ok && typ != common.WssFeedType
+		}
+	}
+	return false
+}
+
+// loneFeedMaxAge is the age limit of a polled feed that is the config's only
+// one. It lets the source recover at the second probe after its circuit
+// breaker opened: two cooldowns plus, for each failure that opens the breaker,
+// both probes and one spare, a fetch interval and a fully timed out request.
+func (c *LocalAggregator) loneFeedMaxAge() time.Duration {
+	attempt := time.Duration(c.FetchInterval)*time.Millisecond +
+		FetcherMaxRetries*(FetcherRequestTimeout+FetcherRetryMaxDelay)
+	return 2*CircuitBreakerCooldown + (CircuitBreakerThreshold+3)*attempt
+}
+
+// noteLoneFeedAge logs once when the only feed left is older than
+// loneFeedMaxAge although it is still used, and once when it updates again.
+func (c *LocalAggregator) noteLoneFeedAge(feed *FeedData) {
+	age := time.Since(*feed.Timestamp)
+	old := age > c.loneFeedMaxAge()
+	if c.loneFeedOld.Swap(old) == old {
+		return
+	}
+	if !old {
+		log.Info().Str("Player", "LocalAggregator").Str("config", c.Name).Int32("feedID", feed.FeedID).
+			Msg("only source of config updates again")
+		return
+	}
+	log.Warn().Str("Player", "LocalAggregator").Str("config", c.Name).Int32("feedID", feed.FeedID).
+		Dur("age", age).Float64("value", feed.Value).
+		Msg("only source of config has no recent update, still publishing its last value")
+}
+
+// noteQuorum logs once when the config stops having enough feeds and once
+// when it has them again. A config that never had them (start) logs nothing.
+// A loss within QuorumWarnInterval of the last logged one is logged only if it
+// outlasts the interval.
+func (c *LocalAggregator) noteQuorum(enough bool, feeds int) {
+	if !enough {
+		now := time.Now()
+		if now.UnixNano()-c.quorumWarnedAt.Load() >= int64(QuorumWarnInterval) && c.quorum.CompareAndSwap(quorumMet, quorumLost) {
+			c.quorumWarnedAt.Store(now.UnixNano())
+			log.Warn().Str("Player", "LocalAggregator").Str("config", c.Name).
+				Int("feeds", feeds).Int("configured", len(c.Feeds)).
+				Msg("not enough feeds, config stopped publishing")
+		}
+		return
+	}
+	if c.quorum.Swap(quorumMet) == quorumLost {
+		log.Info().Str("Player", "LocalAggregator").Str("config", c.Name).
+			Int("feeds", feeds).Msg("enough feeds again")
+	}
 }

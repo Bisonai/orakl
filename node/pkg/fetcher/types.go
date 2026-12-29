@@ -30,6 +30,11 @@ const (
 	MidHollowDropMinSources = 2
 	// MidBookMaxAge is how long an unchanged book still gives a usable mid.
 	MidBookMaxAge = 5 * time.Minute
+	// DexMaxMissedPolls is the age limit of a DEX feed, in poll intervals.
+	DexMaxMissedPolls = 10
+	// QuorumWarnInterval is the minimum time between two "stopped publishing"
+	// warnings of a config, for thin pairs that keep crossing the quorum.
+	QuorumWarnInterval = 30 * time.Minute
 	// PriceSourceMid selects book mid prices in Config.PriceSource.
 	PriceSourceMid = nodeconfig.PriceSourceMid
 )
@@ -104,6 +109,13 @@ type Fetcher struct {
 	fetchAtStart bool
 }
 
+// states of LocalAggregator.quorum; the zero value is "never met", quorumLost
+// means the loss was logged
+const (
+	quorumMet int32 = iota + 1
+	quorumLost
+)
+
 type LocalAggregator struct {
 	Config
 	Feeds []Feed
@@ -118,6 +130,10 @@ type LocalAggregator struct {
 	staleFeeds  staleFeedLog
 	frozenFeeds frozenFeedTracker
 	hollowFeeds hollowFeedLog
+	loneFeedOld atomic.Bool
+	quorum      atomic.Int32
+	// unix nanoseconds of the last logged loss
+	quorumWarnedAt atomic.Int64
 }
 
 type App struct {
