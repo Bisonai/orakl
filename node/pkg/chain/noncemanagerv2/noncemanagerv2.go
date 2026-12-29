@@ -27,20 +27,27 @@ type NonceManagerV2 struct {
 	// Starts at 1 so a zero-value Lease is never accepted.
 	gen uint64
 
-	// resetMu serializes Resets. Taken before mu, held across the lookup.
+	// resetMu serializes Resets: a slow one must not re-seed from an answer
+	// older than leases ended since. Taken before mu, held across the lookup.
 	resetMu sync.Mutex
-	// resetting is set while a Reset looks up the nonce; issued are the
-	// leases handed out meanwhile.
+	// resetting is set while a Reset looks up the nonce
 	resetting bool
-	issued    []*Lease
+	// open leases: not released or ended, or ended during the current lookup
+	open map[*Lease]struct{}
+	// skip holds the nonces the pool leaves out (see Reset)
+	skip map[uint64]bool
 }
 
 // Lease is a nonce handed out by Acquire. Pass it to Release only when the
-// tx using it was certainly not broadcast. A lease can be released once.
+// tx using it was certainly not broadcast. A lease can be released once. Pass
+// it to End, released or not, when done with the nonce.
 type Lease struct {
-	Nonce    uint64
-	gen      uint64 // guarded by NonceManagerV2.mu
-	released bool   // guarded by NonceManagerV2.mu
+	Nonce uint64
+	at    time.Time
+	// guarded by NonceManagerV2.mu
+	gen      uint64
+	released bool
+	ended    bool
 }
 
 const (
@@ -48,6 +55,10 @@ const (
 	minimumNoncePoolSize = 10
 	// resetTimeout bounds the nonce lookup of a Reset
 	resetTimeout = 3 * time.Second
+	// leaseMax is how long a lease is open at most. A submission holds a nonce
+	// for less than 30 s (delegator 10 s, mining 10 s, lookups after a timeout
+	// 9 s) unless the send hangs.
+	leaseMax = 30 * time.Second
 )
 
 func New(ctx context.Context, client utils.ClientInterface, wallet string) (*NonceManagerV2, error) {
@@ -75,6 +86,7 @@ func New(ctx context.Context, client utils.ClientInterface, wallet string) (*Non
 		wallet:    wallet,
 		next:      currentNonce,
 		gen:       1,
+		open:      map[*Lease]struct{}{},
 	}, nil
 }
 
@@ -89,22 +101,36 @@ func (m *NonceManagerV2) Acquire() *Lease {
 		return m.lease(nonce)
 	}
 
-	if len(m.noncePool) < minimumNoncePoolSize {
-		m.fillPool()
-	}
+	for {
+		if len(m.noncePool) < minimumNoncePoolSize {
+			m.fillPool()
+		}
 
-	nonce := <-m.noncePool
-	m.next = nonce + 1
-	return m.lease(nonce)
+		nonce := <-m.noncePool
+		m.next = nonce + 1
+		if !m.skip[nonce] {
+			return m.lease(nonce)
+		}
+	}
 }
 
 // lease must be called with mu held.
 func (m *NonceManagerV2) lease(nonce uint64) *Lease {
-	l := &Lease{Nonce: nonce, gen: m.gen}
-	if m.resetting {
-		m.issued = append(m.issued, l)
-	}
+	l := &Lease{Nonce: nonce, at: time.Now(), gen: m.gen}
+	m.open[l] = struct{}{}
 	return l
+}
+
+// End marks l as done: its tx is mined, given up, or was never sent. Until then
+// no Reset hands its nonce out again.
+func (m *NonceManagerV2) End(l *Lease) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	l.ended = true
+	if !m.resetting {
+		delete(m.open, l)
+	}
 }
 
 // Release hands back a nonce whose tx was never broadcast, so the next
@@ -115,10 +141,20 @@ func (m *NonceManagerV2) Release(l *Lease) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if l == nil || l.released || l.gen != m.gen || l.Nonce >= m.next {
+	if l == nil || l.released || l.gen != m.gen {
+		return
+	}
+	if l.Nonce >= m.next {
+		// not handed out yet in this generation: if skipped, no longer
+		if m.skip[l.Nonce] {
+			l.released = true
+			delete(m.skip, l.Nonce)
+			delete(m.open, l)
+		}
 		return
 	}
 	l.released = true
+	delete(m.open, l)
 
 	i, found := slices.BinarySearch(m.released, l.Nonce)
 	if found {
@@ -131,10 +167,15 @@ func (m *NonceManagerV2) Release(l *Lease) {
 // without mu, so Acquire and Release go on with the old pool meanwhile; if it
 // fails the old pool stays.
 //
-// A lease handed out during the lookup may be sent after the node answered, so
-// its nonce must not be handed out again: it moves to the new generation (and
-// can be released there), and the re-seeded nonces leave it out. One below the
-// answer is used already and stays behind, like leases from before the Reset.
+// The node may not know the tx of a lease open at any time during the lookup:
+// not sent yet, sent after it answered, or waiting behind a gap. The re-seeded
+// pool skips the nonces of these leases, and they move to the new generation,
+// so they can still be released. One below the answer is used already: the pool
+// never gets there, and it stays behind so that releasing it does nothing.
+//
+// A gap still heals: a nonce is skipped only while its lease is open. A lost
+// tx's lease ends at the latest when waiting for it times out, and counts as
+// ended after leaseMax if its holder hangs, so a later Reset hands it out.
 func (m *NonceManagerV2) Reset(ctx context.Context) error {
 	m.resetMu.Lock()
 	defer m.resetMu.Unlock()
@@ -149,37 +190,32 @@ func (m *NonceManagerV2) Reset(ctx context.Context) error {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	issued := m.issued
-	m.resetting, m.issued = false, nil
-	if err != nil {
-		return err
+	m.resetting = false
+	if err == nil {
+		m.flushPool()
+		m.released = nil
+		m.next = currentNonce
+		m.gen++
+		m.skip = map[uint64]bool{}
+		for i := uint64(0); i < poolSize; i++ {
+			m.noncePool <- currentNonce + i
+		}
 	}
 
-	m.flushPool()
-	m.released = nil
-	m.next = currentNonce
-	m.gen++
-
-	kept := map[uint64]bool{}
-	for _, l := range issued {
-		// the pool only reaches a nonce poolSize ahead much later
-		if l.released || l.Nonce < currentNonce || l.Nonce >= currentNonce+poolSize {
+	for l := range m.open {
+		if time.Since(l.at) > leaseMax {
+			delete(m.open, l)
 			continue
 		}
-		l.gen = m.gen
-		kept[l.Nonce] = true
-		m.next = max(m.next, l.Nonce+1)
-	}
-	for nonce := currentNonce; nonce < m.next; nonce++ {
-		if !kept[nonce] {
-			m.released = append(m.released, nonce)
+		if err == nil && l.Nonce >= currentNonce {
+			l.gen = m.gen
+			m.skip[l.Nonce] = true
+		}
+		if l.ended {
+			delete(m.open, l)
 		}
 	}
-
-	for i := uint64(0); i < poolSize; i++ {
-		m.noncePool <- m.next + i
-	}
-	return nil
+	return err
 }
 
 func (m *NonceManagerV2) fillPool() {

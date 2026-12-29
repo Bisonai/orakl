@@ -210,6 +210,8 @@ func (t *ChainHelper) MakeDirectTx(ctx context.Context, contractAddressHex strin
 		t.noncemanager.Release(lease)
 		return nil, err
 	}
+	// the lease isn't ended: only the caller knows when tx is sent, so the
+	// nonce manager takes it as open for its leaseMax
 	return tx, nil
 }
 
@@ -268,13 +270,12 @@ type buildClient struct {
 	utils.ClientInterface
 	purpose      string
 	gasPriceTook time.Duration
-	// price, if set, answers the next SuggestGasPrice without a lookup
+	// price, if set, answers SuggestGasPrice without a lookup
 	price *big.Int
 }
 
 func (c *buildClient) SuggestGasPrice(ctx context.Context) (*big.Int, error) {
 	if price := c.price; price != nil {
-		c.price = nil
 		return price, nil
 	}
 	start := time.Now()
@@ -367,22 +368,23 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 	// Look up the gas price before taking a nonce: txs with later nonces wait
 	// for this one, also while a lookup is slow, or if it fails.
 	build := &buildClient{ClientInterface: t.client, purpose: purpose}
-	price, err := build.SuggestGasPrice(ctx)
+	suggested, err := build.SuggestGasPrice(ctx)
 	if err != nil {
 		return err
 	}
+	build.price, build.gasPriceTook = suggested, 0 // not part of the build
 	// Gas price tracking (#3122) is for fee-delegated txs only: the fee
 	// payer pays. A direct tx, paid by the sending key (funded for occasional
 	// fallbacks), keeps the suggested price and is not replaced.
 	if t.delegatorUrl != "" {
 		start := time.Now()
-		price = t.prices.initialPrice(ctx, price)
+		build.price = t.prices.initialPrice(ctx, suggested)
 		submission.ObserveStep(purpose, submission.StepMarketPrice, time.Since(start))
 	}
-	build.price, build.gasPriceTook = price, 0 // not part of the build
 
 	start := time.Now()
 	lease := t.noncemanager.Acquire()
+	defer t.noncemanager.End(lease)
 	submission.ObserveStep(purpose, submission.StepNonce, time.Since(start))
 	nonce := lease.Nonce
 	log.Debug().Uint64("nonce", nonce).Msg("nonce")
@@ -406,6 +408,7 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 	}
 	submission.RecordSubmission(path, purpose)
 	if signed == nil {
+		build.price = suggested
 		start = time.Now()
 		signed, err = utils.MakeDirectTx(ctx, build, contractAddress, t.wallet, functionString, t.chainID, nonce, args...)
 		build.observeBuild(start)

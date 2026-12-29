@@ -256,7 +256,7 @@ func TestNonceKeptWhenReplacementRefused(t *testing.T) {
 	assert.Equal(t, uint64(101), h.noncemanager.Acquire().Nonce)
 }
 
-// Looking the gas price up first adds no lookup.
+// The gas price is looked up once, before the nonce is taken.
 func TestGasPriceLookups(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -264,7 +264,7 @@ func TestGasPriceLookups(t *testing.T) {
 		calls int
 	}{
 		{"delegated", nil, 1},
-		{"direct fallback", func(int32) bool { return true }, 2},
+		{"direct fallback", func(int32) bool { return true }, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, c := newStallTest(t)
@@ -273,4 +273,32 @@ func TestGasPriceLookups(t *testing.T) {
 			assert.Equal(t, tc.calls, c.gasCalls)
 		})
 	}
+}
+
+// While a submission runs a Reset doesn't hand out its nonce again; once it
+// failed, a Reset does.
+func TestResetDuringSubmission(t *testing.T) {
+	h, c := newStallTest(t)
+	sending, fail := make(chan struct{}), make(chan struct{})
+	c.onSend = func(call int) error {
+		if call == 1 {
+			close(sending)
+			<-fail
+			return errFakeRPC
+		}
+		return nil
+	}
+
+	lost := submitAsync(h)
+	<-sending
+	require.NoError(t, h.FlushNoncePool(context.Background()))
+	waiting := submitAsync(h)
+	require.Eventually(t, func() bool { return len(c.sendAttempts()) == 2 }, 5*time.Second, time.Millisecond)
+	close(fail)
+	require.ErrorIs(t, (<-lost).err, errFakeRPC)
+	require.NoError(t, h.FlushNoncePool(context.Background()))
+
+	require.NoError(t, submitTest(h))
+	require.NoError(t, (<-waiting).err)
+	assert.Equal(t, []uint64{100, 101, 100}, c.sendAttempts())
 }

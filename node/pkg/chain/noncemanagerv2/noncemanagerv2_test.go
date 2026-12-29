@@ -106,7 +106,8 @@ func TestDoubleReleaseAfterReissueIgnored(t *testing.T) {
 func TestReleaseAfterResetIgnored(t *testing.T) {
 	m, client := newTestManager(t, 10)
 	old := m.Acquire() // 10
-	_ = m.Acquire()    // 11
+	m.End(old)
+	m.End(m.Acquire()) // 11
 
 	client.setNonce(10)
 	require.NoError(t, m.Reset(context.Background()))
