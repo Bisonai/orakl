@@ -176,12 +176,13 @@ func TestCaughtUpLeaderDropsAllPricesForStaleRounds(t *testing.T) {
 	leader.Raft.LeaderID = self
 	leader.RoundID = 32 // triggered 31 and 32 before any reply
 
-	sendPriceData(t, ctx, leader, "ahead-peer", 31, 51)
+	// 31 and 32 stay in the window of rounds whose messages are handled
+	sendPriceData(t, ctx, leader, "ahead-peer", 31, 40)
 	sendPriceData(t, ctx, leader, self, 32, 32)
 	sendPriceData(t, ctx, leader, "old-peer", 32, 0)
 
 	leader.mu.RLock()
-	assert.Equal(t, int32(51), leader.RoundID)
+	assert.Equal(t, int32(40), leader.RoundID)
 	leader.mu.RUnlock()
 	leader.roundPrices.mu.Lock()
 	defer leader.roundPrices.mu.Unlock()

@@ -27,7 +27,10 @@ const (
 )
 
 // Limits the warnings about rejected messages, over all feeds.
-var roundLogSampler = &zerolog.BurstSampler{Burst: 5, Period: time.Minute}
+var (
+	roundLogSampler       = &zerolog.BurstSampler{Burst: 5, Period: time.Minute}
+	roundWindowLogSampler = &zerolog.BurstSampler{Burst: 5, Period: time.Minute}
+)
 
 // roundsEpoch is before the first round of any feed, and minRoundInterval is
 // shorter than any feed's aggregate interval.
@@ -48,6 +51,23 @@ func (n *Aggregator) plausibleRound(roundID int32, sender string) bool {
 	metrics.RecordP2PRejected(metrics.P2PRejectedReasonRound)
 	logger := log.Sample(roundLogSampler)
 	logger.Warn().Str("Player", "Aggregator").Str("Name", n.Name).Str("Sender", sender).Int32("RoundID", roundID).Msg("ignoring implausibly high round")
+	return false
+}
+
+// inRoundWindow reports whether msg's round is from roundHistory-1 before the
+// current round up to lookahead after it. State of other rounds would only be
+// pruned by the next accepted trigger, if any (#2869).
+func (n *Aggregator) inRoundWindow(roundID, lookahead int32, msg raft.Message) bool {
+	n.mu.RLock()
+	current := n.RoundID
+	n.mu.RUnlock()
+	// int64: no wrap around near the int32 limits
+	if diff := int64(roundID) - int64(current); diff > -roundHistory && diff <= int64(lookahead) {
+		return true
+	}
+	metrics.RecordP2PRejected(metrics.P2PRejectedReasonRoundWindow)
+	logger := log.Sample(roundWindowLogSampler)
+	logger.Warn().Str("Player", "Aggregator").Str("Name", n.Name).Str("Type", string(msg.Type)).Str("Sender", msg.SentFrom).Int32("RoundID", roundID).Int32("CurrentRoundID", current).Msg("ignoring message for a round too far from the current one")
 	return false
 }
 
@@ -277,6 +297,16 @@ func (n *Aggregator) HandlePriceDataMessage(ctx context.Context, msg raft.Messag
 	// before roundPrices.mu: LeaderJob holds n.mu while it publishes
 	staleThrough := n.catchUpToPeer(msg.SentFrom, priceDataMessage.LatestRoundID)
 
+	lookahead := int32(roundLookahead)
+	if n.Raft.GetRole() == raft.Leader {
+		// answers come after this node's own trigger: an early price would
+		// decide the round alone
+		lookahead = 0
+	}
+	if !n.inRoundWindow(priceDataMessage.RoundID, lookahead, msg) {
+		return nil
+	}
+
 	n.roundPrices.mu.Lock()
 	defer n.roundPrices.mu.Unlock()
 
@@ -458,6 +488,10 @@ func (n *Aggregator) HandleProofMessage(ctx context.Context, msg raft.Message) e
 	if proofMessage.Proof == nil {
 		log.Error().Str("Player", "Aggregator").Msg("invalid proof message")
 		return errorSentinel.ErrAggregatorEmptyProof
+	}
+
+	if !n.inRoundWindow(proofMessage.RoundID, roundLookahead, msg) {
+		return nil
 	}
 
 	n.roundProofs.mu.Lock()

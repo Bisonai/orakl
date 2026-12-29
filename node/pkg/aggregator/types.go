@@ -22,10 +22,12 @@ const (
 	AGREEMENT_QUORUM = 0.5
 
 	// roundHistory is how many rounds up to an accepted trigger's round keep
-	// their state when it prunes.
+	// their state when it prunes. Price data and proofs for rounds before that
+	// many up to the current one are ignored.
 	roundHistory = 10
 	// roundLookahead is how many rounds ahead of the current one keep their
 	// state when a trigger prunes (messages racing ahead of their trigger).
+	// Price data and proofs for later rounds are ignored.
 	roundLookahead = 2
 
 	Trigger   raft.MessageType = "trigger"

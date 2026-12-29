@@ -114,3 +114,58 @@ func TestFreshNodeCatchesUpYearsOfRounds(t *testing.T) {
 	assert.Equal(t, int32(years), currentRound(leader))
 	requireRoundsFixed(t, ctx, leader, years)
 }
+
+func sendProof(t *testing.T, ctx context.Context, agg *Aggregator, from string, round int32) {
+	t.Helper()
+	data, err := encodeInner(ProofMessage{RoundID: round, Value: 100, Proof: []byte{1}, Timestamp: time.Now()})
+	require.NoError(t, err)
+	require.NoError(t, agg.HandleProofMessage(ctx, raft.Message{Type: ProofMsg, SentFrom: from, Data: data}))
+}
+
+// Prices and proofs for rounds outside the window kept around the current
+// round leave no state, without any trigger pruning it, also on a leader that
+// caught up to a peer; rounds inside it are stored (#2869).
+func TestRoundStateBoundedUnderFlood(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, role := range []raft.RoleType{raft.Follower, raft.Leader} {
+		t.Run(string(role), func(t *testing.T) {
+			agg := newRoundTestAggregator(t, ctx, "FLOOD-"+string(role), nil)
+			agg.Raft.LeaderID = "leader-peer"
+			agg.RoundID = 1000
+			wantHigh := int32(1000 + roundLookahead)
+			if role == raft.Leader {
+				makeLeader(agg)
+				agg.peerRoundID = 990
+				wantHigh = 1000
+			}
+			for round := int32(1); round <= 3000; round++ {
+				sendPriceData(t, ctx, agg, "rogue-peer", round, 0)
+				sendProof(t, ctx, agg, "rogue-peer", round)
+			}
+			agg.roundPrices.mu.Lock()
+			defer agg.roundPrices.mu.Unlock()
+			agg.roundProofs.mu.Lock()
+			defer agg.roundProofs.mu.Unlock()
+			assert.LessOrEqual(t, len(agg.roundPrices.locked), roundHistory+roundLookahead, "price locks")
+			assert.LessOrEqual(t, len(agg.roundPrices.prices), roundHistory+roundLookahead, "prices")
+			assert.LessOrEqual(t, len(agg.roundProofs.proofs), roundHistory+roundLookahead, "proofs")
+			assert.Contains(t, agg.roundPrices.prices, wantHigh)
+			assert.Contains(t, agg.roundProofs.proofs, int32(1000+roundLookahead))
+		})
+	}
+}
+
+// A price for a round the leader hasn't triggered yet must not start (and so
+// decide) that round (#2869).
+func TestLeaderIgnoresPriceForUntriggeredRound(t *testing.T) {
+	t.Setenv("P2P_ENCODING", "json")
+	ctx := context.Background()
+	leader := newRoundTestAggregator(t, ctx, "EARLY-PRICE", nil)
+	makeLeader(leader)
+	leader.RoundID = 50
+	fixes := published(t, ctx, leader, PriceFix)
+	sendPriceData(t, ctx, leader, "rogue-peer", 51, 0)
+	_, ok := next(fixes, 2*maxLeaderMsgReceiveTimeout)
+	assert.False(t, ok, "price fix for a round not triggered yet")
+}

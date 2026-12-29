@@ -61,6 +61,9 @@ const (
 	P2PRejectedReasonAuthor = "author"
 	// a round no feed can have reached yet
 	P2PRejectedReasonRound = "round"
+	// price data or a proof for a round too far from the current one; a few are
+	// normal while a node catches up
+	P2PRejectedReasonRoundWindow = "round_window"
 )
 
 var (
@@ -94,7 +97,7 @@ func init() {
 	for _, kind := range []string{P2PDroppedKindPublish, P2PDroppedKindSubscription, P2PDroppedKindControl} {
 		p2pDroppedMessages.WithLabelValues(kind)
 	}
-	for _, reason := range []string{P2PRejectedReasonAuthor, P2PRejectedReasonRound} {
+	for _, reason := range []string{P2PRejectedReasonAuthor, P2PRejectedReasonRound, P2PRejectedReasonRoundWindow} {
 		p2pRejectedMessages.WithLabelValues(reason)
 	}
 }
