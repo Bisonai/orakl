@@ -107,6 +107,35 @@ func TestApp_Start_FewFailsKeepRunning(t *testing.T) {
 	requireKeepsRunning(t, app, 40*time.Second/scale)
 }
 
+// The outage counts from the first miss since the last reply: a miss long ago
+// must not let a few quick ones exit.
+func TestApp_Start_OutageRestartsAfterReply(t *testing.T) {
+	start := time.Now()
+	var mu sync.Mutex
+	late := map[string]int{} // misses after the recovery, per endpoint
+	app := newScaledApp(t, func(addr string, attempt int) PingerInterface {
+		miss := attempt == 0
+		if time.Since(start) > testOutage+100*time.Millisecond {
+			mu.Lock()
+			defer mu.Unlock()
+			if late[addr] < DefaultMaxFails {
+				late[addr]++
+				miss = true
+			}
+		}
+		if miss {
+			return &fakePinger{err: errors.New("network is unreachable")}
+		}
+		return &fakePinger{rtt: time.Millisecond}
+	})
+	app.interval = testInterval
+	app.minOutage = testOutage
+	requireKeepsRunning(t, app, 2*testOutage)
+	for _, addr := range testEndpoints {
+		assert.Equal(t, DefaultMaxFails, late[addr])
+	}
+}
+
 // A duplicate endpoint must not keep the watchdog from giving up.
 func TestApp_Start_DuplicateEndpointsShutDown(t *testing.T) {
 	app, _ := newTestApp(t, []string{"8.8.8.8", "1.1.1.1", "8.8.8.8"}, func() *fakePinger {
