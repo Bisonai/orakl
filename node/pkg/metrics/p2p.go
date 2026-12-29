@@ -59,6 +59,8 @@ var (
 const (
 	// SentFrom isn't the signed author
 	P2PRejectedReasonAuthor = "author"
+	// a round no feed can have reached yet
+	P2PRejectedReasonRound = "round"
 )
 
 var (
@@ -92,7 +94,7 @@ func init() {
 	for _, kind := range []string{P2PDroppedKindPublish, P2PDroppedKindSubscription, P2PDroppedKindControl} {
 		p2pDroppedMessages.WithLabelValues(kind)
 	}
-	for _, reason := range []string{P2PRejectedReasonAuthor} {
+	for _, reason := range []string{P2PRejectedReasonAuthor, P2PRejectedReasonRound} {
 		p2pRejectedMessages.WithLabelValues(reason)
 	}
 }

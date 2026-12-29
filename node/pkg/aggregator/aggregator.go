@@ -13,6 +13,7 @@ import (
 	"bisonai.com/orakl/node/pkg/utils/calculator"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
@@ -24,6 +25,31 @@ const (
 	joinTopicAttempts   = 40
 	joinTopicRetryDelay = 50 * time.Millisecond
 )
+
+// Limits the warnings about rejected messages, over all feeds.
+var roundLogSampler = &zerolog.BurstSampler{Burst: 5, Period: time.Minute}
+
+// roundsEpoch is before the first round of any feed, and minRoundInterval is
+// shorter than any feed's aggregate interval.
+var roundsEpoch = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+
+const minRoundInterval = 200 * time.Millisecond
+
+// plausibleRound reports whether a feed can have reached roundID by now, had it
+// run a round every minRoundInterval since roundsEpoch. The limit is absolute,
+// not relative to this node's round: a node that was down for long or lost its
+// state may be any number of rounds behind and must still catch up. It grows
+// faster than rounds do, so a feed moved right up to it by a bad message keeps
+// running, and it stays below MaxInt32 (where RoundID wraps around) until 2037.
+func (n *Aggregator) plausibleRound(roundID int32, sender string) bool {
+	if int64(roundID) <= int64(time.Since(roundsEpoch)/minRoundInterval) {
+		return true
+	}
+	metrics.RecordP2PRejected(metrics.P2PRejectedReasonRound)
+	logger := log.Sample(roundLogSampler)
+	logger.Warn().Str("Player", "Aggregator").Str("Name", n.Name).Str("Sender", sender).Int32("RoundID", roundID).Msg("ignoring implausibly high round")
+	return false
+}
 
 // NewAggregator builds an aggregator. rounds persists RoundID advances; nil
 // disables persistence (tests).
@@ -168,6 +194,12 @@ func (n *Aggregator) HandleTriggerMessage(ctx context.Context, msg raft.Message)
 		return errorSentinel.ErrAggregatorNonLeaderRaftMessage
 	}
 
+	// adopting it would be permanent: rounds never go down (#2711). This node's
+	// own round can only be that high from its stored state; it still leads then
+	if msg.SentFrom != n.Raft.GetHostId() && !n.plausibleRound(triggerMessage.RoundID, msg.SentFrom) {
+		return nil
+	}
+
 	// the leader's own trigger is its current round
 	currentRoundID := triggerMessage.RoundID
 	if msg.SentFrom != n.Raft.GetHostId() {
@@ -288,15 +320,15 @@ func (n *Aggregator) HandlePriceDataMessage(ctx context.Context, msg raft.Messag
 // a peer was ahead at; this leader's rounds up to it are stale (0: none),
 // whoever sent the message (also its own or an older node's price).
 //
-// Like a follower adopting an accepted trigger's RoundID, the jump has no
-// upper bound (#2711).
+// Like a follower with an accepted trigger's RoundID, it ignores a peerRoundID
+// that isn't plausible (#2884); the peer's price still counts.
 func (n *Aggregator) catchUpToPeer(sender string, peerRoundID int32) int32 {
 	if n.Raft.GetRole() != raft.Leader {
 		return 0
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if sender != n.Raft.GetHostId() && peerRoundID > n.RoundID {
+	if sender != n.Raft.GetHostId() && peerRoundID > n.RoundID && n.plausibleRound(peerRoundID, sender) {
 		log.Warn().Str("Player", "Aggregator").Str("Name", n.Name).Str("Sender", sender).Int32("RoundID", n.RoundID).Int32("PeerRoundID", peerRoundID).Msg("leader behind a peer, catching up")
 		n.RoundID = peerRoundID
 		n.rounds.Advance(n.Name, n.RoundID)

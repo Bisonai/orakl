@@ -3,6 +3,7 @@ package cluster_test
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -72,4 +73,20 @@ func TestForgedLeaderMessagesIgnored(t *testing.T) {
 	for _, s := range c.Submissions() {
 		assert.NotEqualValues(t, forgedValue, s.Value, "round %d: forged price signed", s.Round)
 	}
+}
+
+// A peer reporting a huge round doesn't stall the feed (#2884). MaxInt32-1 lets
+// the leader trigger MaxInt32 once, so every node adopts it before the leader
+// wraps around, and none is left on a normal round to bring it back.
+func TestHugeRoundFromPeerKeepsFeedRunning(t *testing.T) {
+	t.Parallel()
+	const feed = "feed-0"
+	c := cluster.Start(t, cluster.Options{Nodes: 2, Feeds: []string{feed}})
+	waitStable(c)
+	waitLed(t, c, time.Time{}, 2, 10*time.Second)
+	publish, rogueID := newRogue(t, c, feed)
+
+	publish(aggregator.PriceData, rogueID, aggregator.PriceDataMessage{RoundID: lastRound(c, feed), PriceData: -1, Timestamp: time.Now(), LatestRoundID: math.MaxInt32 - 1})
+	time.Sleep(time.Second) // a round in flight may still finish
+	waitLed(t, c, time.Now(), 3, 10*time.Second)
 }
