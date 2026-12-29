@@ -11,6 +11,8 @@ on:
       - "master"
       # Bot branch, address JSON only; may be deleted before `changes` fetches it.
       - "chore/collect-addresses"
+      # Written by an automated agent: `gate` runs without secrets, start this by hand after review.
+      - "ops-agent/**"
   workflow_dispatch:
     inputs:
       all:
