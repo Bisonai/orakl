@@ -2,6 +2,7 @@ package gateio
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,6 +62,9 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 }
 
 func (f *GateioFetcher) handleMessage(ctx context.Context, message map[string]any) error {
+	if message["event"] == "subscribe" && message["error"] != nil {
+		return f.handleSubscribeRejection(ctx, message)
+	}
 	if message["channel"] == BookTickerChannel {
 		return f.handleBookTicker(message)
 	}
@@ -85,6 +89,43 @@ func (f *GateioFetcher) handleMessage(ctx context.Context, message map[string]an
 	}
 
 	return nil
+}
+
+// handleSubscribeRejection logs a rejected subscribe and, if one unknown pair
+// caused it, subscribes the other pairs of the request again. Every resend has
+// fewer pairs than the rejected request, so repeated rejections come to an end.
+func (f *GateioFetcher) handleSubscribeRejection(ctx context.Context, message map[string]any) error {
+	rejection, err := common.MessageToStruct[SubscribeRejection](message)
+	if err != nil {
+		log.Error().Str("Player", "Gateio").Err(err).Msg("error in gateio.handleSubscribeRejection")
+		return err
+	}
+	log.Warn().Str("Player", "Gateio").
+		Str("channel", rejection.Channel).
+		Str("error", rejection.Error.Message).
+		Strs("pairs", rejection.Payload).
+		Msg("gateio rejected a subscription")
+
+	unknown, ok := strings.CutPrefix(rejection.Error.Message, unknownPairPrefix)
+	if !ok {
+		return nil
+	}
+	rest := slices.DeleteFunc(slices.Clone(rejection.Payload), func(pair string) bool { return pair == unknown })
+	if len(rest) == 0 || len(rest) == len(rejection.Payload) {
+		return nil
+	}
+
+	// resend on the connection the rejection came on
+	w, ok := wss.WriterFromContext(ctx)
+	if !ok {
+		return wss.ErrNoConnWriter
+	}
+	return w.Write(ctx, Subscription{
+		Time:    time.Now().Unix(),
+		Channel: rejection.Channel,
+		Event:   "subscribe",
+		Payload: rest,
+	})
 }
 
 func (f *GateioFetcher) handleBookTicker(message map[string]any) error {

@@ -27,6 +27,19 @@ type Response struct {
 	} `json:"result"`
 }
 
+// unknownPairPrefix is followed by the pair Gate.io does not know.
+const unknownPairPrefix = "unknown currency pair: "
+
+// SubscribeRejection is the reply to a rejected subscribe. No pair of the
+// request is subscribed; Payload echoes the pairs of the request.
+type SubscribeRejection struct {
+	Channel string   `json:"channel"`
+	Payload []string `json:"payload"`
+	Error   struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
 // BookTickerChannel pushes the best bid/ask on every change; t is in ms.
 const BookTickerChannel = "spot.book_ticker"
 
