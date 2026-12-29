@@ -267,9 +267,15 @@ type buildClient struct {
 	utils.ClientInterface
 	purpose      string
 	gasPriceTook time.Duration
+	// price, if set, answers the next SuggestGasPrice without a lookup
+	price *big.Int
 }
 
 func (c *buildClient) SuggestGasPrice(ctx context.Context) (*big.Int, error) {
+	if price := c.price; price != nil {
+		c.price = nil
+		return price, nil
+	}
 	start := time.Now()
 	price, err := c.ClientInterface.SuggestGasPrice(ctx)
 	c.gasPriceTook = time.Since(start)
@@ -357,6 +363,23 @@ func recordPrices(ctx context.Context, receipt *types.Receipt) {
 func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose, contractAddress, functionString string, args ...interface{}) (err error) {
 	defer func() { submission.RecordResult(purpose, err) }()
 
+	// Look up the gas price before taking a nonce: txs with later nonces wait
+	// for this one, also while a lookup is slow, or if it fails.
+	build := &buildClient{ClientInterface: t.client, purpose: purpose}
+	price, err := build.SuggestGasPrice(ctx)
+	if err != nil {
+		return err
+	}
+	// Gas price tracking (#3122) is for fee-delegated txs only: the fee
+	// payer pays. A direct tx, paid by the sending key (funded for occasional
+	// fallbacks), keeps the suggested price and is not replaced.
+	if t.delegatorUrl != "" {
+		start := time.Now()
+		price = t.prices.initialPrice(ctx, price)
+		submission.ObserveStep(purpose, submission.StepMarketPrice, time.Since(start))
+	}
+	build.price, build.gasPriceTook = price, 0 // not part of the build
+
 	start := time.Now()
 	lease := t.noncemanager.Acquire()
 	submission.ObserveStep(purpose, submission.StepNonce, time.Since(start))
@@ -366,29 +389,12 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 	// Release the nonce only on errors before SubmitRawTx (nothing sent; the
 	// delegator only signs). Send errors are ambiguous (the tx may be in the
 	// txpool, or the node rejected the nonce as too low), so keep them as is.
-	build := &buildClient{ClientInterface: t.client, purpose: purpose}
 	start = time.Now()
 	tx, err := utils.MakeFeeDelegatedTx(ctx, build, contractAddress, t.wallet, functionString, t.chainID, nonce, args...)
 	build.observeBuild(start)
 	if err != nil {
 		t.noncemanager.Release(lease)
 		return err
-	}
-
-	// Gas price tracking (#3122) is for fee-delegated txs only: the fee
-	// payer pays. A direct tx, paid by the sending key (funded for occasional
-	// fallbacks), keeps the suggested price and is not replaced.
-	if t.delegatorUrl != "" {
-		start = time.Now()
-		price := t.prices.initialPrice(ctx, tx.GasPrice())
-		submission.ObserveStep(purpose, submission.StepMarketPrice, time.Since(start))
-		if price.Cmp(tx.GasPrice()) != 0 {
-			tx, err = utils.WithGasPrice(tx, price, t.wallet, t.chainID)
-			if err != nil {
-				t.noncemanager.Release(lease)
-				return err
-			}
-		}
 	}
 
 	start = time.Now()

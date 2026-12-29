@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"time"
 
 	"bisonai.com/orakl/node/pkg/chain/utils"
 )
@@ -38,6 +39,8 @@ type Lease struct {
 const (
 	poolSize             = 100
 	minimumNoncePoolSize = 10
+	// resetTimeout bounds the nonce lookup of a Reset, which Acquire waits for
+	resetTimeout = 3 * time.Second
 )
 
 func New(ctx context.Context, client utils.ClientInterface, wallet string) (*NonceManagerV2, error) {
@@ -108,11 +111,15 @@ func (m *NonceManagerV2) Release(l *Lease) {
 	m.released = slices.Insert(m.released, i, l.Nonce)
 }
 
+// Reset re-seeds the pool from the account's pending nonce. If the lookup fails
+// or times out, the pool stays as it is.
 func (m *NonceManagerV2) Reset(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	currentNonce, err := utils.GetNonceFromPk(ctx, m.wallet, m.client)
+	lookupCtx, cancel := context.WithTimeout(ctx, resetTimeout)
+	defer cancel()
+	currentNonce, err := utils.GetNonceFromPk(lookupCtx, m.wallet, m.client)
 	if err != nil {
 		return err
 	}
