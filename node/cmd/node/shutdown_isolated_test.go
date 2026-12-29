@@ -73,6 +73,9 @@ func runIsolated(mode string) {
 		},
 		flushRounds: func(context.Context) error { fmt.Println("flush"); return nil },
 	}
+	if mode == "startup" || mode == "hang" {
+		isolatedExitTimeout = 500 * time.Millisecond
+	}
 	if mode != "startup" {
 		go handOverOnSignal(steps, isolated)
 	}

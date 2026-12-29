@@ -22,6 +22,7 @@ const (
 	scale          = 20
 	scaledTimeout  = DefaultTimeout / scale
 	scaledInterval = DefaultReconnectInterval / scale
+	scaledOutage   = DefaultMinOutage / scale
 )
 
 var testEndpoints = []string{"8.8.8.8", "1.1.1.1", "208.67.222.222"}
@@ -33,6 +34,7 @@ func newScaledApp(t *testing.T, mk func(addr string, attempt int) PingerInterfac
 	app, _ := newTestApp(t, testEndpoints, nil)
 	app.timeout = scaledTimeout
 	app.interval = scaledInterval
+	app.minOutage = scaledOutage
 	var mu sync.Mutex
 	attempts := map[string]int{}
 	app.newPinger = func(addr string, _ time.Duration) (PingerInterface, error) {
@@ -62,6 +64,7 @@ func TestApp_Start_SlowRepliesKeepRunning(t *testing.T) {
 		return &fakePinger{rtt: 20 * time.Millisecond << attempt}
 	})
 	app.interval = testInterval
+	app.minOutage = 0
 	requireKeepsRunning(t, app, 200*time.Millisecond)
 }
 
@@ -83,6 +86,25 @@ func TestApp_Start_ShortBlipKeepsRunning(t *testing.T) {
 			requireKeepsRunning(t, app, 20*time.Second/scale)
 		})
 	}
+}
+
+// An isolated node still gives up, about 35 s after losing its network.
+func TestApp_Start_IsolationShutsDown(t *testing.T) {
+	app := newScaledApp(t, func(string, int) PingerInterface { return &fakePinger{silent: true} })
+	elapsed := startWithDeadline(t, app, context.Background(), 60*time.Second/scale)
+	assert.GreaterOrEqual(t, elapsed, scaledOutage)
+}
+
+// A freeze longer than the outage bound loses only the pings in flight.
+func TestApp_Start_FewFailsKeepRunning(t *testing.T) {
+	app := newScaledApp(t, func(_ string, attempt int) PingerInterface {
+		if attempt < DefaultMaxFails-1 {
+			return &fakePinger{silent: true}
+		}
+		return &fakePinger{rtt: time.Millisecond}
+	})
+	app.minOutage = 0
+	requireKeepsRunning(t, app, 40*time.Second/scale)
 }
 
 // A duplicate endpoint must not keep the watchdog from giving up.

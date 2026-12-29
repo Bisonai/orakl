@@ -242,11 +242,19 @@ type shutdownSteps struct {
 	flushRounds     func(context.Context) error
 }
 
-// handOverOnSignal hands over and exits on SIGTERM/SIGINT.
+// handOverOnSignal hands over and exits on SIGTERM/SIGINT, or once isolated is
+// closed (see exitIsolated).
 func handOverOnSignal(steps shutdownSteps, isolated <-chan struct{}) {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
-	sig := <-sigCh
+	var sig os.Signal
+	select {
+	case sig = <-sigCh:
+	case <-isolated:
+		log.Error().Msg("network lost, handing over")
+		handOver(steps)
+		os.Exit(1) // restart the container
+	}
 	log.Info().Str("signal", sig.String()).Msg("shutting down, handing over")
 	go func() {
 		sig := <-sigCh
@@ -260,7 +268,17 @@ func handOverOnSignal(steps shutdownSteps, isolated <-chan struct{}) {
 	os.Exit(0)
 }
 
+// isolatedExitTimeout bounds exitIsolated, just above the hand-over's 13 s.
+// Variable for tests.
+var isolatedExitTimeout = 15 * time.Second
+
+// exitIsolated restarts a node that lost its network: handOverOnSignal hands
+// over and exits. It exits by itself if that hangs or, during startup, isn't
+// running yet. A hand-over already started by a signal has time to finish.
 func exitIsolated(isolated chan<- struct{}) {
+	close(isolated)
+	time.Sleep(isolatedExitTimeout)
+	log.Error().Dur("timeout", isolatedExitTimeout).Msg("network lost, exiting without a finished hand-over")
 	os.Exit(1)
 }
 
