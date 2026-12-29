@@ -37,3 +37,9 @@ func TestRecordP2PPublished(t *testing.T) {
 	assert.Equal(t, float64(1), testutil.ToFloat64(p2pPublishedMessages.WithLabelValues("TEST-B")))
 	assert.Equal(t, float64(7), testutil.ToFloat64(p2pPublishedBytes.WithLabelValues("TEST-B")))
 }
+
+func TestRecordP2PRejected(t *testing.T) {
+	before := testutil.ToFloat64(p2pRejectedMessages.WithLabelValues(P2PRejectedReasonAuthor))
+	RecordP2PRejected(P2PRejectedReasonAuthor)
+	assert.Equal(t, before+1, testutil.ToFloat64(p2pRejectedMessages.WithLabelValues(P2PRejectedReasonAuthor)))
+}

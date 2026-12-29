@@ -22,11 +22,20 @@ const (
 	AGREEMENT_QUORUM = 0.5
 
 	// roundHistory is how many rounds up to an accepted trigger's round keep
-	// their state when it prunes.
+	// their state when it prunes. Price data and proofs for rounds before that
+	// many up to the current one are ignored.
 	roundHistory = 10
 	// roundLookahead is how many rounds ahead of the current one keep their
 	// state when a trigger prunes (messages racing ahead of their trigger).
+	// Price data and proofs for later rounds are ignored.
 	roundLookahead = 2
+
+	// MaxFutureTimestamp is how far a round's timestamp (the leader's clock) may
+	// be ahead of this node's clock to be signed here or delivered by the DAL.
+	// Consumers only take newer timestamps, so it is also the longest one bad
+	// timestamp can block a feed. Generous for NTP-synced clocks: refusing a
+	// leader's rounds costs its feeds this node's proof.
+	MaxFutureTimestamp = time.Minute
 
 	Trigger   raft.MessageType = "trigger"
 	PriceData raft.MessageType = "priceData"
@@ -202,7 +211,8 @@ type Aggregator struct {
 	Signer  *helper.Signer
 
 	// Now, if set before Run, replaces time.Now for the timestamp of the
-	// rounds this node triggers as leader (tests: clock offset).
+	// rounds this node triggers as leader and for checking those it signs
+	// (tests: clock offset).
 	Now func() time.Time
 
 	// rounds persists every RoundID advance (nil: not persisted)

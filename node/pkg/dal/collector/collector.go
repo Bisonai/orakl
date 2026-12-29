@@ -22,7 +22,10 @@ import (
 	"bisonai.com/orakl/node/pkg/utils/pool"
 	kaiacommon "github.com/kaiachain/kaia/common"
 	"github.com/kaiachain/kaia/crypto"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/redis/go-redis/v9"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
@@ -47,6 +50,14 @@ const (
 var ResubscribeGrace = 30 * time.Second
 
 type Config = types.Config
+
+var futureDataTotal = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "dal_future_data_total",
+	Help: "Data dropped because its timestamp is too far in the future",
+})
+
+// futureLogSampler limits the warnings about such data, over all symbols.
+var futureLogSampler = &zerolog.BurstSampler{Burst: 5, Period: time.Minute}
 
 // HistoryRecorder receives every value that replaces LatestData. Record is
 // called under the collector lock, so it must be cheap and never call back.
@@ -381,6 +392,13 @@ func (c *Collector) processIncomingData(ctx context.Context, data *aggregator.Su
 	case <-ctx.Done():
 		return
 	default:
+		// once delivered, it would block all normal data until its time comes (#2840)
+		if ahead := time.Until(data.GlobalAggregate.Timestamp); ahead > aggregator.MaxFutureTimestamp {
+			futureDataTotal.Inc()
+			logger := log.Sample(futureLogSampler)
+			logger.Warn().Str("Player", "DalCollector").Str("Symbol", data.Symbol).Dur("ahead", ahead).Msg("dropping data from the future")
+			return
+		}
 		// cheap early reject before verification; re-checked under the lock below
 		key, ok := c.claim(data)
 		if !ok {
