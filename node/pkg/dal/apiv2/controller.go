@@ -26,6 +26,14 @@ import (
 
 const shutdownTimeout = 3 * time.Second
 
+// Vars so tests can lower them.
+var (
+	readHeaderTimeout = 10 * time.Second
+	// idleTimeout must exceed the upstream keep-alive of a reverse proxy in front
+	// (commonly up to 2 min), else a request can hit a connection being closed.
+	idleTimeout = 3 * time.Minute
+)
+
 const (
 	wsPingInterval = 30 * time.Second
 	wsPingTimeout  = 10 * time.Second
@@ -72,6 +80,10 @@ func Start(ctx context.Context, opts ...ServerV2Option) error {
 	}
 	httpServer := &http.Server{
 		Handler: wsServer,
+		// no ReadTimeout/WriteTimeout: responses may be slow. /v2/ws is unaffected,
+		// a hijacked connection has its deadlines cleared.
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
 		// not cancelled by ctx, so Shutdown lets in-flight requests finish
 		BaseContext: func(_ net.Listener) context.Context {
 			return context.WithoutCancel(ctx)
