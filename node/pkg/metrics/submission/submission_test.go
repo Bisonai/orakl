@@ -35,9 +35,19 @@ func TestRecordDelegatorError(t *testing.T) {
 func TestRegisteredWithZeroSeries(t *testing.T) {
 	RecordSubmission(PathDelegated, PurposeSubmit)
 
-	n, err := testutil.GatherAndCount(prometheus.DefaultGatherer, "orakl_node_reporter_submissions_total", "orakl_node_reporter_submission_results_total", "orakl_node_reporter_delegator_errors_total")
+	n, err := testutil.GatherAndCount(prometheus.DefaultGatherer, "orakl_node_reporter_submissions_total", "orakl_node_reporter_submission_results_total", "orakl_node_reporter_delegator_errors_total", "orakl_node_reporter_prices_total")
 	require.NoError(t, err)
-	assert.Equal(t, 2*3+2*3+2*3, n)
+	assert.Equal(t, 2*3+2*3+2*3+2, n)
+}
+
+func TestRecordPrices(t *testing.T) {
+	accepted, skipped := prices.WithLabelValues(PriceAccepted), prices.WithLabelValues(PriceSkipped)
+	acceptedBefore, skippedBefore := testutil.ToFloat64(accepted), testutil.ToFloat64(skipped)
+
+	RecordPrices(33, 17)
+
+	assert.Equal(t, acceptedBefore+33, testutil.ToFloat64(accepted))
+	assert.Equal(t, skippedBefore+17, testutil.ToFloat64(skipped))
 }
 
 func TestRecordResult(t *testing.T) {

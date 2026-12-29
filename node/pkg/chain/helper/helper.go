@@ -308,6 +308,53 @@ func OldestPrice(ctx context.Context) (time.Time, bool) {
 	return at, ok
 }
 
+type priceCountKey struct{}
+
+// WithPriceCount attaches the number of prices in a submission to ctx, so the
+// ones the contract skipped are counted once it is mined. Without it (signer
+// rotation) nothing is.
+func WithPriceCount(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, priceCountKey{}, n)
+}
+
+// PriceCount returns the number attached by WithPriceCount.
+func PriceCount(ctx context.Context) (int, bool) {
+	n, ok := ctx.Value(priceCountKey{}).(int)
+	return n, ok
+}
+
+// skippedWarnMin is how many prices of one tx must be skipped to log it. A
+// single one is normal: a deviation submission just updated the same feed.
+const skippedWarnMin = 10
+
+// recordPrices counts the accepted and skipped prices of a mined, successful
+// submission. The contract skips a price without failing the tx; each accepted
+// one leaves a FeedUpdated log in receipt.
+func recordPrices(ctx context.Context, receipt *types.Receipt) {
+	total, ok := PriceCount(ctx)
+	if !ok {
+		return
+	}
+	accepted := 0
+	for _, l := range receipt.Logs {
+		if len(l.Topics) > 0 && l.Topics[0] == utils.FeedUpdatedTopic {
+			accepted++
+		}
+	}
+	accepted = min(accepted, total) // a counter can't go down
+	skipped := total - accepted
+	submission.RecordPrices(accepted, skipped)
+	if skipped < skippedWarnMin {
+		return
+	}
+	event := log.Warn().Str("Player", "ChainHelper").Str("tx", receipt.TxHash.String()).Int("skipped", skipped).Int("total", total)
+	if at, ok := OldestPrice(ctx); ok {
+		// a bit more than when mined: the receipt is polled for
+		event = event.Dur("oldestPriceAgeMs", time.Since(at))
+	}
+	event.Msg("submission mined, but the contract skipped prices")
+}
+
 // submitDelegatedFallbackDirect sends a fee-delegated tx, or a direct tx paid
 // by t's key when the delegator is unset or fails. Each attempt is counted by
 // path and purpose once the path is known (before build/broadcast), and by
@@ -422,6 +469,7 @@ func (t *ChainHelper) checkTimedOut(ctx context.Context, tx *types.Transaction, 
 			log.Error().Str("Player", "ChainHelper").Str("tx", tx.Hash().String()).Msg("tx failed")
 			return errorSentinel.ErrChainTransactionFail
 		}
+		recordPrices(ctx, receipt)
 		return nil
 	}
 

@@ -25,6 +25,10 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// FeedUpdatedTopic is topic 0 of FeedUpdated(int256 indexed answer), which a
+// feed contract emits once per accepted price.
+var FeedUpdatedTopic = crypto.Keccak256Hash([]byte("FeedUpdated(int256)"))
+
 func MakePayload(tx *types.Transaction) (SignInsertPayload, error) {
 	rawFrom, err := tx.From()
 	if err != nil {

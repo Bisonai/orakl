@@ -55,6 +55,15 @@ const (
 	ReasonInvalidResponse = "invalid_response"
 )
 
+// What became of a price in a mined submission.
+const (
+	// written to its feed
+	PriceAccepted = "accepted"
+	// skipped by the contract: too old when mined, not newer than the feed's
+	// last one, or a bad proof
+	PriceSkipped = "skipped"
+)
+
 // Steps of one submission, in order. Failed ones are observed too.
 const (
 	// waiting for a nonce (held up while the nonce pool is reset)
@@ -105,6 +114,10 @@ var (
 		Help:    "Age of the oldest price in a submission right before its transaction is sent; the contract skips prices that are too old when mined, without failing the transaction",
 		Buckets: stepBuckets,
 	})
+	prices = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: metricnames.ReporterPrices,
+		Help: "Prices in mined, not reverted submissions, by result (accepted = the feed was updated, skipped = the contract ignored it: too old when mined, not newer than the last one, or a bad proof); prices of a failed or unconfirmed transaction are not counted",
+	}, []string{metricnames.ResultLabel})
 )
 
 // Register adds the collectors to the default registry with every series at 0,
@@ -112,7 +125,10 @@ var (
 // startup of anything that sends, before the first send.
 func Register() {
 	registerOnce.Do(func() {
-		prometheus.MustRegister(submissions, results, delegatorErrors, replacements, stepDuration, priceAge)
+		prometheus.MustRegister(submissions, results, delegatorErrors, replacements, stepDuration, priceAge, prices)
+		for _, result := range []string{PriceAccepted, PriceSkipped} {
+			prices.WithLabelValues(result)
+		}
 		for _, step := range []string{StepNonce, StepGasPrice, StepBuild, StepMarketPrice, StepSign, StepSend, StepMine} {
 			stepDuration.WithLabelValues(step)
 		}
@@ -158,6 +174,13 @@ func ObserveStep(purpose, step string, took time.Duration) {
 func ObservePriceAge(age time.Duration) {
 	Register()
 	priceAge.Observe(age.Seconds())
+}
+
+// RecordPrices counts the prices of one mined submission.
+func RecordPrices(accepted, skipped int) {
+	Register()
+	prices.WithLabelValues(PriceAccepted).Add(float64(accepted))
+	prices.WithLabelValues(PriceSkipped).Add(float64(skipped))
 }
 
 // RecordDelegatorError counts one failed delegator sign request.

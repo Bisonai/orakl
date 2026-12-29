@@ -374,6 +374,7 @@ func (t *ChainHelper) sendAndWait(ctx context.Context, purpose string, tx *types
 				log.Error().Str("tx", receipt.TxHash.String()).Msg("tx failed")
 				return errorSentinel.ErrChainTransactionFail
 			}
+			recordPrices(ctx, receipt)
 			return nil
 		}
 		if polls < replaceAfterPolls {
