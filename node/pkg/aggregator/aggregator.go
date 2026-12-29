@@ -30,6 +30,7 @@ const (
 var (
 	roundLogSampler       = &zerolog.BurstSampler{Burst: 5, Period: time.Minute}
 	roundWindowLogSampler = &zerolog.BurstSampler{Burst: 5, Period: time.Minute}
+	futureLogSampler      = &zerolog.BurstSampler{Burst: 5, Period: time.Minute}
 )
 
 // roundsEpoch is before the first round of any feed, and minRoundInterval is
@@ -451,6 +452,14 @@ func (n *Aggregator) HandlePriceFixMessage(ctx context.Context, msg raft.Message
 	if msg.SentFrom != currentLeader {
 		log.Debug().Str("Player", "Aggregator").Str("Sender", msg.SentFrom).Str("CurrentLeader", currentLeader).Str("Me", n.Raft.GetHostId()).Msg("price fix message sent from non-leader")
 		return errorSentinel.ErrAggregatorNonLeaderRaftMessage
+	}
+
+	// signed, it would block every later price until its time comes (#2840)
+	if ahead := priceFixMessage.Timestamp.Sub(n.now()); ahead > MaxFutureTimestamp {
+		metrics.RecordP2PRejected(metrics.P2PRejectedReasonTimestamp)
+		logger := log.Sample(futureLogSampler)
+		logger.Warn().Str("Player", "Aggregator").Str("Name", n.Name).Str("Sender", msg.SentFrom).Int32("RoundID", priceFixMessage.RoundID).Dur("ahead", ahead).Msg("not signing price fix from the future")
+		return nil
 	}
 
 	n.roundPriceFixes.mu.Lock()

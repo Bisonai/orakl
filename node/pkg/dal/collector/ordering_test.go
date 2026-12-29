@@ -224,3 +224,36 @@ func TestDeliveredDataRecordedInHistory(t *testing.T) {
 
 	assert.Equal(t, []recorded{{"A-B", 100, t1.UnixMilli()}, {"A-B", 100, t1.Add(time.Second).UnixMilli()}}, h.rows)
 }
+
+// A verified message stamped far in the future is not delivered and doesn't
+// block the normal ones after it; ordinary clock skew is accepted (#2840).
+func TestFutureTimestampDoesNotFreezeSymbol(t *testing.T) {
+	c, _ := newTestCollector(t, "A-B")
+	f := &fakeOutgoing{entered: make(chan int64, 4)}
+	c.toOutgoing = f.convert
+	h := &fakeHistory{}
+	c.SetHistory(h)
+	ctx := context.Background()
+	now := time.Now()
+
+	var want []string
+	for _, tc := range []struct {
+		ts        time.Time
+		delivered bool
+	}{
+		{now.Add(-time.Second), true},
+		{now.Add(time.Hour), false},
+		{now, true},
+		{now.Add(10 * time.Second), true},
+	} {
+		c.processIncomingData(ctx, submission("A-B", tc.ts, nil))
+		if tc.delivered {
+			want = append(want, strconv.FormatInt(tc.ts.UnixMilli(), 10))
+		}
+	}
+	assert.Equal(t, want, drain(c.OutgoingStream["A-B"]))
+	assert.Len(t, h.rows, len(want))
+	latest, err := c.GetLatestData("A-B")
+	require.NoError(t, err)
+	assert.Equal(t, want[len(want)-1], latest.AggregateTime)
+}

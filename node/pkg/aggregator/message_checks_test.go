@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/chain/helper"
 	"bisonai.com/orakl/node/pkg/raft"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -168,4 +169,38 @@ func TestLeaderIgnoresPriceForUntriggeredRound(t *testing.T) {
 	sendPriceData(t, ctx, leader, "rogue-peer", 51, 0)
 	_, ok := next(fixes, 2*maxLeaderMsgReceiveTimeout)
 	assert.False(t, ok, "price fix for a round not triggered yet")
+}
+
+// A follower doesn't sign a round stamped far in the future, but signs one
+// from a leader with ordinary clock skew, and the next normal round (#2840).
+func TestFollowerRefusesFarFutureTimestamp(t *testing.T) {
+	t.Setenv("P2P_ENCODING", "json")
+	ctx := context.Background()
+	signer, err := helper.NewSigner(ctx, helper.WithSignerPk("27894b84849f129e08f37634be4e8ccc4c7267d824eb8cfd285185854ba5b78d"))
+	require.NoError(t, err)
+	agg := newRoundTestAggregator(t, ctx, "FUTURE-FIX", nil)
+	agg.Signer = signer
+	agg.Raft.LeaderID = "leader-peer"
+	agg.RoundID = 50
+	proofs := published(t, ctx, agg, ProofMsg)
+
+	for _, tc := range []struct {
+		name  string
+		round int32
+		ahead time.Duration
+		signs bool
+	}{
+		{"an hour ahead", 50, time.Hour, false},
+		{"seconds ahead", 51, 10 * time.Second, true},
+		{"on time", 52, 0, true},
+	} {
+		data, err := encodeInner(PriceFixMessage{RoundID: tc.round, PriceData: 100, Timestamp: time.Now().Add(tc.ahead)})
+		require.NoError(t, err)
+		require.NoError(t, agg.HandlePriceFixMessage(ctx, raft.Message{Type: PriceFix, SentFrom: "leader-peer", Data: data}))
+		msg, ok := next(proofs, 300*time.Millisecond)
+		assert.Equal(t, tc.signs, ok, tc.name)
+		if ok {
+			assert.Equal(t, tc.round, messageRound(t, msg), tc.name)
+		}
+	}
 }

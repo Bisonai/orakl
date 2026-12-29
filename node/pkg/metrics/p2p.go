@@ -64,6 +64,8 @@ const (
 	// price data or a proof for a round too far from the current one; a few are
 	// normal while a node catches up
 	P2PRejectedReasonRoundWindow = "round_window"
+	// a price fix stamped in the future
+	P2PRejectedReasonTimestamp = "timestamp"
 )
 
 var (
@@ -97,7 +99,7 @@ func init() {
 	for _, kind := range []string{P2PDroppedKindPublish, P2PDroppedKindSubscription, P2PDroppedKindControl} {
 		p2pDroppedMessages.WithLabelValues(kind)
 	}
-	for _, reason := range []string{P2PRejectedReasonAuthor, P2PRejectedReasonRound, P2PRejectedReasonRoundWindow} {
+	for _, reason := range []string{P2PRejectedReasonAuthor, P2PRejectedReasonRound, P2PRejectedReasonRoundWindow, P2PRejectedReasonTimestamp} {
 		p2pRejectedMessages.WithLabelValues(reason)
 	}
 }

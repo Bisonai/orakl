@@ -30,6 +30,13 @@ const (
 	// Price data and proofs for later rounds are ignored.
 	roundLookahead = 2
 
+	// MaxFutureTimestamp is how far a round's timestamp (the leader's clock) may
+	// be ahead of this node's clock to be signed here or delivered by the DAL.
+	// Consumers only take newer timestamps, so it is also the longest one bad
+	// timestamp can block a feed. Generous for NTP-synced clocks: refusing a
+	// leader's rounds costs its feeds this node's proof.
+	MaxFutureTimestamp = time.Minute
+
 	Trigger   raft.MessageType = "trigger"
 	PriceData raft.MessageType = "priceData"
 	PriceFix  raft.MessageType = "priceFix"
@@ -204,7 +211,8 @@ type Aggregator struct {
 	Signer  *helper.Signer
 
 	// Now, if set before Run, replaces time.Now for the timestamp of the
-	// rounds this node triggers as leader (tests: clock offset).
+	// rounds this node triggers as leader and for checking those it signs
+	// (tests: clock offset).
 	Now func() time.Time
 
 	// rounds persists every RoundID advance (nil: not persisted)
