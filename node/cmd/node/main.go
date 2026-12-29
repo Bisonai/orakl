@@ -108,6 +108,7 @@ func main() {
 		os.Exit(1)
 	}
 
+	isolated := make(chan struct{}) // closed once the network watchdog gives up
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -116,7 +117,7 @@ func main() {
 		}()
 		time.Sleep(10 * time.Second) // give some buffer until the app is ready
 		ping.Run(ctx)
-		os.Exit(1)
+		exitIsolated(isolated)
 	}()
 
 	wg.Add(1)
@@ -163,7 +164,7 @@ func main() {
 		closeHost:       helperApp.CloseHost,
 		waitAggregators: a.WaitStopped,
 		flushRounds:     a.FlushRounds,
-	})
+	}, isolated)
 
 	wg.Add(1)
 	go func() {
@@ -241,11 +242,19 @@ type shutdownSteps struct {
 	flushRounds     func(context.Context) error
 }
 
-// handOverOnSignal hands over and exits on SIGTERM/SIGINT.
-func handOverOnSignal(steps shutdownSteps) {
+// handOverOnSignal hands over and exits on SIGTERM/SIGINT, or once isolated is
+// closed (see exitIsolated).
+func handOverOnSignal(steps shutdownSteps, isolated <-chan struct{}) {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
-	sig := <-sigCh
+	var sig os.Signal
+	select {
+	case sig = <-sigCh:
+	case <-isolated:
+		log.Error().Msg("network lost, handing over")
+		handOver(steps)
+		os.Exit(1) // restart the container
+	}
 	log.Info().Str("signal", sig.String()).Msg("shutting down, handing over")
 	go func() {
 		sig := <-sigCh
@@ -257,6 +266,20 @@ func handOverOnSignal(steps shutdownSteps) {
 	// consistent on exit, and a round advanced after the flush is covered by
 	// the stored+2 restart gap
 	os.Exit(0)
+}
+
+// isolatedExitTimeout bounds exitIsolated, just above the hand-over's 13 s.
+// Variable for tests.
+var isolatedExitTimeout = 15 * time.Second
+
+// exitIsolated restarts a node that lost its network: handOverOnSignal hands
+// over and exits. It exits by itself if that hangs or, during startup, isn't
+// running yet. A hand-over already started by a signal has time to finish.
+func exitIsolated(isolated chan<- struct{}) {
+	close(isolated)
+	time.Sleep(isolatedExitTimeout)
+	log.Error().Dur("timeout", isolatedExitTimeout).Msg("network lost, exiting without a finished hand-over")
+	os.Exit(1)
 }
 
 // handOver gives up every feed this node leads, so peers take over within

@@ -1,6 +1,7 @@
 package ping
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sync/atomic"
@@ -8,6 +9,8 @@ import (
 	"time"
 
 	probing "github.com/prometheus-community/pro-bing"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,6 +18,7 @@ import (
 const (
 	testTimeout  = 50 * time.Millisecond
 	testInterval = 10 * time.Millisecond
+	testOutage   = 400 * time.Millisecond
 )
 
 // fakePinger replaces probing.Pinger so tests need no ICMP or privileges.
@@ -48,6 +52,7 @@ func newTestApp(t *testing.T, endpoints []string, mk func() *fakePinger) (*App, 
 	require.NoError(t, err)
 	app.timeout = testTimeout
 	app.interval = testInterval
+	app.minOutage = testOutage
 	runs := &atomic.Int64{}
 	app.newPinger = func(string, time.Duration) (PingerInterface, error) {
 		runs.Add(1)
@@ -107,8 +112,10 @@ func TestApp_Start_ShutdownOnAllFailures(t *testing.T) {
 		return &fakePinger{err: errors.New("ping failed")}
 	})
 
-	startWithDeadline(t, app, context.Background(), 2*time.Second)
+	elapsed := startWithDeadline(t, app, context.Background(), 2*time.Second)
 
+	// each ping fails at once, so the fails alone would exit much sooner
+	assert.GreaterOrEqual(t, elapsed, testOutage)
 	for _, addr := range endpoints {
 		assert.GreaterOrEqual(t, app.FailCount[addr], DefaultMaxFails)
 	}
@@ -148,14 +155,14 @@ func (zeroRecvPinger) Statistics() *probing.Statistics {
 	return &probing.Statistics{PacketsSent: 1}
 }
 
-// All endpoints silent: Start returns within ~MaxFails x (timeout + interval).
+// All endpoints silent: Start returns within ~minOutage, rounded up to a ping.
 func TestApp_Start_AllSilentShutsDown(t *testing.T) {
 	endpoints := []string{"8.8.8.8", "1.1.1.1", "208.67.222.222"}
 	app, _ := newTestApp(t, endpoints, func() *fakePinger {
 		return &fakePinger{silent: true}
 	})
 
-	limit := DefaultMaxFails*(testTimeout+testInterval) + time.Second
+	limit := testOutage + 2*(testTimeout+testInterval) + time.Second
 	elapsed := startWithDeadline(t, app, context.Background(), 5*time.Second)
 
 	assert.Less(t, elapsed, limit)
@@ -189,9 +196,9 @@ func TestApp_ProcessResult_FirstSampleNotFailure(t *testing.T) {
 	app.processResult(PingResult{Address: "8.8.8.8", Success: true, Delay: 22 * time.Millisecond})
 	assert.Equal(t, 0, app.FailCount["8.8.8.8"])
 
-	// Well above threshold: counted.
+	// Well above threshold: slow, still not a failure.
 	app.processResult(PingResult{Address: "8.8.8.8", Success: true, Delay: 200 * time.Millisecond})
-	assert.Equal(t, 1, app.FailCount["8.8.8.8"])
+	assert.Equal(t, 0, app.FailCount["8.8.8.8"])
 }
 
 // Jitter on sub-ms/low-ms endpoints stays under the absolute floor, while
@@ -200,20 +207,25 @@ func TestApp_ProcessResult_LowRTTFloor(t *testing.T) {
 	app, err := New(WithEndpoints([]string{"8.8.8.8", "1.1.1.1"}))
 	require.NoError(t, err)
 
+	var logs bytes.Buffer
+	saved := log.Logger
+	log.Logger = zerolog.New(&logs)
+	defer func() { log.Logger = saved }()
+
 	// GKE-like sub-ms RTT: ~0.4 ms with jitter.
 	for _, d := range []time.Duration{400, 380, 490, 900, 2000} {
 		app.processResult(PingResult{Address: "8.8.8.8", Success: true, Delay: d * time.Microsecond})
-		assert.Equal(t, 0, app.FailCount["8.8.8.8"], "delay %dus", d)
+		assert.NotContains(t, logs.String(), "above threshold", "delay %dus", d)
 	}
 	// Low-ms RTT: ~2 ms with a jitter to 6 ms.
 	for _, d := range []time.Duration{2, 2, 6, 2} {
 		app.processResult(PingResult{Address: "1.1.1.1", Success: true, Delay: d * time.Millisecond})
-		assert.Equal(t, 0, app.FailCount["1.1.1.1"], "delay %dms", d)
+		assert.NotContains(t, logs.String(), "above threshold", "delay %dms", d)
 	}
 
-	// Beyond EWMA + floor: counted as slow.
+	// Beyond EWMA + floor: logged as slow.
 	app.processResult(PingResult{Address: "8.8.8.8", Success: true, Delay: 10 * time.Millisecond})
-	assert.Equal(t, 1, app.FailCount["8.8.8.8"])
+	assert.Contains(t, logs.String(), "above threshold")
 }
 
 // ctx cancel: no panic, and Start returns only after all ping goroutines end.

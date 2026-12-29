@@ -2,6 +2,7 @@ package ping
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strconv"
 	"sync"
@@ -14,15 +15,24 @@ import (
 const (
 	DefaultAlpha             = 0.3
 	DefaultThresholdFactor   = 1.3
-	DefaultMaxFails          = 2
 	DefaultBufferSize        = 500
 	DefaultReconnectInterval = 2 * time.Second
+	// DefaultMaxFails is the least consecutive unanswered pings before giving
+	// up. A process freeze loses at most the ping in flight, however long it
+	// lasts, so outage time alone must not count.
+	DefaultMaxFails = 5
+	// DefaultMinOutage is the least time without a reply, from the first
+	// unanswered ping, before giving up. Peers replace an unreachable leader
+	// within seconds and count a silent peer out after 10 s
+	// (raft.DefaultPeerSilenceTimeout), so exiting sooner speeds up no
+	// failover; it only restarts nodes on blips. With DefaultTimeout and
+	// DefaultReconnectInterval, a node exits about 35 s after losing its network.
+	DefaultMinOutage = 30 * time.Second
 	// DefaultTimeout bounds a single ping attempt; a reply that does not arrive
 	// within it counts as a failure.
 	DefaultTimeout = 3 * time.Second
 	// DefaultMinThresholdMargin is the least an RTT must exceed the average by
-	// to count as slow, so normal jitter on sub-ms/low-ms endpoints is not a
-	// failure.
+	// to be logged as slow, so normal jitter on sub-ms/low-ms endpoints is not.
 	DefaultMinThresholdMargin = 5 * time.Millisecond
 )
 
@@ -91,8 +101,11 @@ type App struct {
 	ThresholdFactor float64
 	Endpoints       []PingEndpoint
 	ResultsBuffer   chan PingResult
-	FailCount       map[string]int
+	FailCount       map[string]int // consecutive pings without a reply
 
+	failingSince map[string]time.Time // first of the FailCount failures
+
+	minOutage time.Duration
 	timeout   time.Duration
 	interval  time.Duration
 	newPinger pingerFactory
@@ -139,10 +152,12 @@ func (app *App) runOnce(ctx context.Context, addr string) (result PingResult, ok
 
 func New(opts ...AppOption) (*App, error) {
 	app := &App{
-		RTTAvg:    make(map[string]float64),
-		FailCount: make(map[string]int),
-		timeout:   DefaultTimeout,
-		interval:  DefaultReconnectInterval,
+		RTTAvg:       make(map[string]float64),
+		FailCount:    make(map[string]int),
+		failingSince: make(map[string]time.Time),
+		minOutage:    DefaultMinOutage,
+		timeout:      DefaultTimeout,
+		interval:     DefaultReconnectInterval,
 	}
 
 	c := AppConfig{
@@ -165,7 +180,15 @@ func New(opts ...AppOption) (*App, error) {
 
 	app.newPinger = newProbingPinger(!withoutPrivileged)
 
+	if len(c.Endpoints) == 0 {
+		return nil, errors.New("no ping endpoints")
+	}
+	seen := make(map[string]bool)
 	for _, addr := range c.Endpoints {
+		if seen[addr] {
+			continue
+		}
+		seen[addr] = true
 		// Validate the address up front, as before.
 		if _, err := probing.NewPinger(addr); err != nil {
 			return nil, err
@@ -233,8 +256,8 @@ func (app *App) Start(ctx context.Context) {
 
 			// Check shutdown condition
 			failedCount := 0
-			for _, count := range app.FailCount {
-				if count >= DefaultMaxFails {
+			for addr, count := range app.FailCount {
+				if count >= DefaultMaxFails && time.Since(app.failingSince[addr]) >= app.minOutage {
 					failedCount++
 				}
 			}
@@ -250,15 +273,19 @@ func (app *App) Start(ctx context.Context) {
 func (app *App) processResult(result PingResult) {
 	if !result.Success {
 		log.Warn().Str("endpoint", result.Address).Msg("ping failed")
+		if app.FailCount[result.Address] == 0 {
+			app.failingSince[result.Address] = time.Now()
+		}
 		app.FailCount[result.Address]++
 		return
 	}
+	// Any reply, however slow, shows the network works.
+	app.FailCount[result.Address] = 0
 
 	avg, seen := app.RTTAvg[result.Address]
 	if !seen {
 		// The first sample only initialises the average.
 		app.RTTAvg[result.Address] = float64(result.Delay)
-		app.FailCount[result.Address] = 0
 		log.Debug().Str("endpoint", result.Address).Dur("delay", result.Delay).Msg("ping OK")
 		return
 	}
@@ -272,9 +299,7 @@ func (app *App) processResult(result PingResult) {
 			Dur("delay", result.Delay).
 			Dur("threshold", threshold).
 			Msg("ping success but above threshold")
-		app.FailCount[result.Address]++
 	} else {
 		log.Debug().Str("endpoint", result.Address).Dur("delay", result.Delay).Msg("ping OK")
-		app.FailCount[result.Address] = 0
 	}
 }
