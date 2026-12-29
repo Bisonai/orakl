@@ -108,6 +108,7 @@ func main() {
 		os.Exit(1)
 	}
 
+	isolated := make(chan struct{}) // closed once the network watchdog gives up
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -116,7 +117,7 @@ func main() {
 		}()
 		time.Sleep(10 * time.Second) // give some buffer until the app is ready
 		ping.Run(ctx)
-		os.Exit(1)
+		exitIsolated(isolated)
 	}()
 
 	wg.Add(1)
@@ -163,7 +164,7 @@ func main() {
 		closeHost:       helperApp.CloseHost,
 		waitAggregators: a.WaitStopped,
 		flushRounds:     a.FlushRounds,
-	})
+	}, isolated)
 
 	wg.Add(1)
 	go func() {
@@ -242,7 +243,7 @@ type shutdownSteps struct {
 }
 
 // handOverOnSignal hands over and exits on SIGTERM/SIGINT.
-func handOverOnSignal(steps shutdownSteps) {
+func handOverOnSignal(steps shutdownSteps, isolated <-chan struct{}) {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
 	sig := <-sigCh
@@ -257,6 +258,10 @@ func handOverOnSignal(steps shutdownSteps) {
 	// consistent on exit, and a round advanced after the flush is covered by
 	// the stored+2 restart gap
 	os.Exit(0)
+}
+
+func exitIsolated(isolated chan<- struct{}) {
+	os.Exit(1)
 }
 
 // handOver gives up every feed this node leads, so peers take over within
