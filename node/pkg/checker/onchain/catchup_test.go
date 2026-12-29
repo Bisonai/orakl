@@ -2,12 +2,16 @@ package onchain
 
 import (
 	"context"
+	"fmt"
 	"math/big"
 	"testing"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/checker"
 	kaia "github.com/kaiachain/kaia"
 	"github.com/kaiachain/kaia/blockchain/types"
+	"github.com/kaiachain/kaia/common"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,6 +22,7 @@ import (
 type slowClient struct {
 	*fakeClient
 	headerDelay time.Duration
+	callDelay   time.Duration
 	hang        func(kaia.CallMsg) bool
 }
 
@@ -35,7 +40,12 @@ func (s *slowClient) CallContract(ctx context.Context, call kaia.CallMsg, block 
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	return s.fakeClient.CallContract(ctx, call, block)
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(s.callDelay):
+		return s.fakeClient.CallContract(ctx, call, block)
+	}
 }
 
 // 1000 blocks need ~625 ms of header reads, a poll gets 300 ms.
@@ -133,4 +143,118 @@ func TestPollPanicIsError(t *testing.T) {
 
 	r.deleteMetrics()
 	assert.Zero(t, testutil.CollectAndCount(updatedGauge))
+}
+
+// nilTimeClient returns headers whose use panics, for several blocks at once.
+type nilTimeClient struct{ *fakeClient }
+
+func (nilTimeClient) HeaderByNumber(context.Context, *big.Int) (*types.Header, error) {
+	return &types.Header{}, nil
+}
+
+func runStart(ctx context.Context, r *Reader, configs []Config) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		done <- checker.Safe(CheckerName, func() error { return r.start(ctx, "/mainnet_feeds.json", configs) })()
+	}()
+	return done
+}
+
+// A panic while a lock is held must reach the supervisor, not deadlock.
+func TestPanicUnderLockStopsStart(t *testing.T) {
+	t.Setenv(IntervalEnv, "20ms")
+	t.Setenv("CONFIG_RELOAD_INTERVAL", "0")
+
+	t.Run("processLogs", func(t *testing.T) {
+		r, fc, btc, _ := setup(t)
+		fc.logs = []types.Log{updateLog(btc, 100, 0, big.NewInt(1))}
+		orig := updatesCounter
+		updatesCounter = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "no_labels"}, nil) // WithLabelValues(name) panics
+		done := runStart(context.Background(), r, []Config{{Name: "TEST-BTC"}})
+		select {
+		case err := <-done:
+			updatesCounter = orig
+			require.ErrorContains(t, err, "panic")
+			assert.Zero(t, testutil.CollectAndCount(updatedGauge))
+			assert.Positive(t, panics(t))
+		case <-time.After(5 * time.Second):
+			t.Fatal("start hangs")
+		}
+	})
+
+	t.Run("blockTimes", func(t *testing.T) {
+		r, fc, _, _ := setup(t)
+		r.client = nilTimeClient{fc}
+		logs := make([]types.Log, 20)
+		for i := range logs {
+			logs[i].BlockNumber = uint64(i)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := r.blockTimes(context.Background(), logs)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			require.ErrorContains(t, err, "panic")
+		case <-time.After(5 * time.Second):
+			t.Fatal("blockTimes hangs")
+		}
+	})
+}
+
+// panics returns the exported panic count of the onchain checker.
+func panics(t *testing.T) float64 {
+	t.Helper()
+	mfs, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, mf := range mfs {
+		if mf.GetName() != "orakl_sentinel_checker_failures_total" {
+			continue
+		}
+		for _, m := range mf.Metric {
+			labels := map[string]string{}
+			for _, l := range m.Label {
+				labels[l.GetName()] = l.GetValue()
+			}
+			if labels["checker"] == CheckerName && labels["reason"] == "panic" {
+				return m.GetCounter().GetValue()
+			}
+		}
+	}
+	return 0
+}
+
+// Loading takes ~1.5 s, one ApplyConfigs gets 300 ms.
+func TestStartSlowRPCNeedsSeveralDeadlines(t *testing.T) {
+	t.Setenv(IntervalEnv, "20ms")
+	t.Setenv("CONFIG_RELOAD_INTERVAL", "0")
+	r, fc, _, _ := setup(t)
+	configs := make([]Config, 200)
+	for i := range configs {
+		addr := common.BigToAddress(big.NewInt(int64(i + 1)))
+		configs[i].Name = fmt.Sprintf("TEST-%d", i)
+		fc.feeds[hashOf(configs[i].Name)] = addr
+		fc.rounds[addr] = round{answer: 1, updatedAt: 1_700_000_000}
+	}
+	r.client = &slowClient{fakeClient: fc, callDelay: 30 * time.Millisecond}
+	r.applyTimeout = 300 * time.Millisecond
+	lastPollSuccessGauge.Set(0)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := runStart(ctx, r, configs)
+	deadline := time.After(30 * time.Second)
+	for testutil.ToFloat64(lastPollSuccessGauge) == 0 {
+		select {
+		case err := <-done:
+			t.Fatalf("start gave up: %v", err)
+		case <-deadline:
+			t.Fatal("never polled")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	assert.Equal(t, 200, testutil.CollectAndCount(updatedGauge), "all feeds seeded")
+	cancel()
+	require.NoError(t, <-done)
 }

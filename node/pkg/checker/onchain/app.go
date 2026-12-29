@@ -5,6 +5,7 @@ package onchain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -115,7 +116,11 @@ func Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("fetch feed config: %w", err)
 	}
+	return r.start(ctx, path, configs)
+}
 
+// start loads configs, follows their reloads and polls until ctx is done.
+func (r *Reader) start(ctx context.Context, path string, configs []Config) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() {
@@ -123,8 +128,18 @@ func Start(ctx context.Context) error {
 		wg.Wait()
 		r.deleteMetrics()
 	}()
-	if err := r.ApplyConfigs(ctx, configs); err != nil {
-		return err
+	// A slow RPC may need more than one deadline: go on while each attempt gets
+	// further (a restart would begin from scratch).
+	for {
+		before := r.progress(configs)
+		err := r.ApplyConfigs(ctx, configs)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, context.DeadlineExceeded) || r.progress(configs) == before {
+			return err
+		}
+		log.Warn().Str("Player", "OnchainChecker").Err(err).Msg("loading feeds is slow, continuing")
 	}
 
 	reloader := configreload.New(path, len(configs), func(c Config) string { return c.Name }, r.ApplyConfigs)
@@ -142,6 +157,19 @@ func Start(ctx context.Context) error {
 
 	r.run(ctx, interval, pollTimeout(interval))
 	return nil
+}
+
+// progress counts the resolved addresses and seeded feeds.
+func (r *Reader) progress(configs []Config) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := len(r.addrCache)
+	for _, c := range configs {
+		if _, seeded := answers.get(c.Name); seeded {
+			n++
+		}
+	}
+	return n
 }
 
 // pollTimeout bounds one Poll (all of its RPC calls) so a hung call cannot
@@ -209,7 +237,7 @@ func NewReader(c chainClient, proxy common.Address) (*Reader, error) {
 // are skipped; feeds that disappeared from the config are dropped. Resolved
 // addresses are cached, so a reload only queries new names and feeds without a
 // value yet. It fails if no feed is registered (there would be nothing to
-// monitor) or after applyTimeout; a retry seeds what is left.
+// monitor) or after applyTimeout; calling it again continues where it stopped.
 func (r *Reader) ApplyConfigs(ctx context.Context, configs []Config) error {
 	ctx, cancel := context.WithTimeout(ctx, r.applyTimeout)
 	defer cancel()
@@ -231,6 +259,11 @@ func (r *Reader) ApplyConfigs(ctx context.Context, configs []Config) error {
 				return fmt.Errorf("resolve %s: %w", cfg.Name, err)
 			}
 			addrs[i] = addr
+			if addr != (common.Address{}) { // may be registered later
+				r.mu.Lock()
+				r.addrCache[cfg.Name] = addr
+				r.mu.Unlock()
+			}
 			return nil
 		}))
 	}
@@ -257,9 +290,6 @@ func (r *Reader) ApplyConfigs(ctx context.Context, configs []Config) error {
 	r.mu.Lock()
 	prev := r.byAddress
 	r.byAddress = next
-	for _, f := range next {
-		r.addrCache[f.name] = f.address
-	}
 	r.mu.Unlock()
 
 	for addr, f := range prev {
@@ -409,10 +439,12 @@ func (r *Reader) pollRange(ctx context.Context, addrs []common.Address, from, to
 		return err
 	}
 
-	r.mu.Lock()
-	r.processLogs(logs, times)
-	r.lastBlock = to
-	r.mu.Unlock()
+	func() {
+		r.mu.Lock()
+		defer r.mu.Unlock() // a panic must not leave r locked for deleteMetrics
+		r.processLogs(logs, times)
+		r.lastBlock = to
+	}()
 
 	lastBlockGauge.Set(float64(to))
 	return nil
@@ -433,8 +465,9 @@ func (r *Reader) blockTimes(ctx context.Context, logs []types.Log) (map[uint64]i
 			if err != nil {
 				return err
 			}
+			at := h.Time.Int64() // may panic: not under mu
 			mu.Lock()
-			times[n] = h.Time.Int64()
+			times[n] = at
 			mu.Unlock()
 			return nil
 		}))
