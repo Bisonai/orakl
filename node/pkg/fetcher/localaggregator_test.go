@@ -69,7 +69,7 @@ func TestFilterStaleFeeds_DisabledWhenNegative(t *testing.T) {
 	assert.Equal(t, len(feeds), len(result), "negative freshness should return all feeds")
 }
 
-func TestFilterStaleFeeds_SingleFeedAlwaysReturned(t *testing.T) {
+func TestFilterStaleFeeds_SingleExchangeFeedAlwaysReturned(t *testing.T) {
 	la := newLocalAggregatorWithFreshness(intPtr(60000)) // 60 seconds
 
 	old := time.Now().Add(-5 * time.Minute)
@@ -145,7 +145,7 @@ func TestFilterStaleFeeds_AllStale(t *testing.T) {
 	assert.Equal(t, 0, len(result), "all stale feeds should be filtered out")
 }
 
-func TestFilterStaleFeeds_NilTimestampPassesThrough(t *testing.T) {
+func TestFilterStaleFeeds_NilTimestampExcluded(t *testing.T) {
 	la := newLocalAggregatorWithFreshness(intPtr(60000)) // 60 seconds
 
 	now := time.Now()
@@ -154,15 +154,14 @@ func TestFilterStaleFeeds_NilTimestampPassesThrough(t *testing.T) {
 
 	feeds := []*FeedData{
 		{FeedID: 1, Value: 100.0, Volume: 1, Timestamp: &fresh},
-		{FeedID: 2, Value: 101.0, Volume: 1, Timestamp: nil},   // nil timestamp should pass
+		{FeedID: 2, Value: 101.0, Volume: 1, Timestamp: nil},    // age unknown
 		{FeedID: 3, Value: 102.0, Volume: 1, Timestamp: &stale}, // stale
 	}
 
 	result := la.filterStaleFeeds(feeds)
-	assert.Equal(t, 2, len(result), "fresh + nil timestamp feeds should be returned")
-	for _, feed := range result {
-		assert.Contains(t, []int32{1, 2}, feed.FeedID)
-	}
+	assert.Equal(t, 1, len(result), "only the fresh feed should be returned")
+	assert.Equal(t, int32(1), result[0].FeedID)
+	assert.Empty(t, la.filterStaleFeeds(feeds[1:2]), "also as the only feed")
 }
 
 func TestFilterStaleFeeds_BoundaryExactlyAtThreshold(t *testing.T) {
@@ -317,10 +316,10 @@ func TestFilterStaleFeeds_EventDrivenZeroVolumeStillExempt(t *testing.T) {
 
 	now := time.Now()
 	fresh := now.Add(-5 * time.Second)
-	quiet := now.Add(-30 * time.Minute) // DEX pool without swaps
+	quiet := now.Add(-30 * time.Minute) // no trades
 
 	feeds := []*FeedData{
-		{FeedID: 1, Value: 1.00, Volume: 0, Timestamp: &quiet},               // DEX: not polled
+		{FeedID: 1, Value: 1.00, Volume: 0, Timestamp: &quiet},               // wss without volume
 		{FeedID: 2, Value: 1.01, Volume: 0, Timestamp: &fresh, Polled: true}, // HTTP fresh
 		{FeedID: 3, Value: 1.02, Volume: 5, Timestamp: &quiet},               // wss with volume: stale
 	}
@@ -330,14 +329,14 @@ func TestFilterStaleFeeds_EventDrivenZeroVolumeStillExempt(t *testing.T) {
 	for _, f := range result {
 		ids = append(ids, f.FeedID)
 	}
-	assert.ElementsMatch(t, []int32{1, 2}, ids, "DEX feed stays exempt, fresh HTTP kept, stale volume feed dropped")
+	assert.ElementsMatch(t, []int32{1, 2}, ids, "wss feed without volume stays exempt, fresh HTTP kept, stale volume feed dropped")
 }
 
-func TestFilterStaleFeeds_PolledSingleFeedUnchanged(t *testing.T) {
+func TestFilterStaleFeeds_PolledSingleFeedLongerLimit(t *testing.T) {
 	la := newLocalAggregatorWithFreshness(intPtr(60000))
-	stale := time.Now().Add(-10 * time.Minute)
+	stale := time.Now().Add(-9 * time.Minute)
 	feeds := []*FeedData{{FeedID: 1, Value: 200, Volume: 0, Timestamp: &stale, Polled: true}}
-	assert.Len(t, la.filterStaleFeeds(feeds), 1, "single-feed configs skip the filter, as before")
+	assert.Len(t, la.filterStaleFeeds(feeds), 1, "a lone polled feed gets LoneFeedMaxAge, not feedDataFreshness")
 }
 
 func TestFilterStaleFeeds_PolledFlagSurvivesCollectCopies(t *testing.T) {

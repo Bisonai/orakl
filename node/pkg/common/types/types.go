@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/rs/zerolog/log"
 )
 
 type Proxy struct {
@@ -126,6 +128,10 @@ func (m *LatestFeedDataMap) SetLatestFeedData(feedData []*FeedData) error {
 	defer m.Mu.Unlock()
 	for _, data := range feedData {
 		if data == nil {
+			continue
+		}
+		if data.Timestamp == nil {
+			log.Warn().Int32("feedID", data.FeedID).Msg("skipping feed data without timestamp")
 			continue
 		}
 

@@ -66,3 +66,19 @@ func TestSetLatestFeedData_BookOnlyReplacesOlderBookOnly(t *testing.T) {
 	require.NoError(t, m.SetLatestFeedData([]*FeedData{second, first}))
 	assert.Same(t, second, m.FeedDataMap[1], "older book-only is dropped")
 }
+
+func TestSetLatestFeedData_SkipsNilTimestamp(t *testing.T) {
+	m := newMap()
+	now := time.Now()
+	require.NotPanics(t, func() {
+		require.NoError(t, m.SetLatestFeedData([]*FeedData{{FeedID: 1, Value: 1}, {FeedID: 1, Value: 2}}))
+	})
+	assert.NotContains(t, m.FeedDataMap, int32(1))
+
+	good := &FeedData{FeedID: 1, Value: 3, Timestamp: at(now)}
+	require.NoError(t, m.SetLatestFeedData([]*FeedData{{FeedID: 1, Value: 1}, good}))
+	require.NotPanics(t, func() {
+		require.NoError(t, m.SetLatestFeedData([]*FeedData{{FeedID: 1, Value: 4}}))
+	})
+	assert.Same(t, good, m.FeedDataMap[1], "a valid entry is kept")
+}
