@@ -526,6 +526,7 @@ func (c *LocalAggregator) filterStaleFeeds(feeds []*FeedData) []*FeedData {
 		c.noteLoneFeedAge(feeds[0])
 		return feeds
 	}
+	c.loneFeedOld.Store(false)
 
 	// early returns above skip the age check, so they don't touch stale marks
 	stalePass := c.beginStaleFeedPass(feeds)
@@ -557,7 +558,7 @@ func (c *LocalAggregator) filterStaleFeeds(feeds []*FeedData) []*FeedData {
 			limit = max(freshness, MidBookMaxAge)
 		case lone:
 			// polled: no other source to fall back on, so ride out short outages
-			limit = max(freshness, LoneFeedMaxAge)
+			limit = max(freshness, c.loneFeedMaxAge())
 		}
 
 		age := now.Sub(*feed.Timestamp)
@@ -586,11 +587,21 @@ func (c *LocalAggregator) isDexFeed(feed *FeedData) bool {
 	return false
 }
 
+// loneFeedMaxAge is the age limit of a polled feed that is the config's only
+// one. It lets the source recover at the second probe after its circuit
+// breaker opened: two cooldowns plus, for each failure that opens the breaker
+// both probes and one spare, a fetch interval and a fully timed out request.
+func (c *LocalAggregator) loneFeedMaxAge() time.Duration {
+	attempt := time.Duration(c.FetchInterval)*time.Millisecond +
+		FetcherMaxRetries*(FetcherRequestTimeout+FetcherRetryMaxDelay)
+	return 2*CircuitBreakerCooldown + (CircuitBreakerThreshold+3)*attempt
+}
+
 // noteLoneFeedAge logs once when the only feed left is older than
-// LoneFeedMaxAge although it is still used, and once when it updates again.
+// loneFeedMaxAge although it is still used, and once when it updates again.
 func (c *LocalAggregator) noteLoneFeedAge(feed *FeedData) {
 	age := time.Since(*feed.Timestamp)
-	old := age > LoneFeedMaxAge
+	old := age > c.loneFeedMaxAge()
 	if c.loneFeedOld.Swap(old) == old {
 		return
 	}
@@ -606,9 +617,13 @@ func (c *LocalAggregator) noteLoneFeedAge(feed *FeedData) {
 
 // noteQuorum logs once when the config stops having enough feeds and once
 // when it has them again. A config that never had them (start) logs nothing.
+// A loss within QuorumWarnInterval of the last logged one is logged only if it
+// outlasts the interval.
 func (c *LocalAggregator) noteQuorum(enough bool, feeds int) {
 	if !enough {
-		if c.quorum.CompareAndSwap(quorumMet, quorumLost) {
+		now := time.Now()
+		if now.UnixNano()-c.quorumWarnedAt.Load() >= int64(QuorumWarnInterval) && c.quorum.CompareAndSwap(quorumMet, quorumLost) {
+			c.quorumWarnedAt.Store(now.UnixNano())
 			log.Warn().Str("Player", "LocalAggregator").Str("config", c.Name).
 				Int("feeds", feeds).Int("configured", len(c.Feeds)).
 				Msg("not enough feeds, config stopped publishing")

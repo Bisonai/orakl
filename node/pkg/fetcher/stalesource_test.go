@@ -19,8 +19,8 @@ import (
 
 const (
 	defHTTP = `{"url":"http://localhost","reducers":[{"function":"PARSE","args":["price"]}]}`
-	defWss  = `{"type":"wss","provider":"bithumb"}`
-	defDex  = `{"type":"UniswapPool","chainId":"8217"}`
+	defWss  = `{"type":"wss","provider":"test"}`
+	defDex  = `{"type":"UniswapPool","chainId":"1"}`
 )
 
 // jobAggregator builds a runnable aggregator with one feed (ID 1, 2, ...) per
@@ -57,8 +57,8 @@ func setFeed(la *LocalAggregator, id int32, volume float64, age time.Duration, p
 	la.latestFeedDataMap.FeedDataMap[id] = &FeedData{FeedID: id, Value: 100, Volume: volume, Timestamp: timePtr(time.Now().Add(-age)), Polled: polled}
 }
 
-// A lone HTTP source (equity feeds): a closed market keeps answering with the
-// same price and keeps publishing; a dead source stops.
+// A lone HTTP source that keeps answering with the same price keeps publishing;
+// a dead source stops.
 func TestJob_LonePolledSource(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"price": 200}`))
@@ -156,7 +156,8 @@ func TestJob_LogsQuorumTransitions(t *testing.T) {
 	assert.False(t, publishes())
 	assert.NotContains(t, buf.String(), below, "no data yet after a start")
 
-	for i := 1; i <= 2; i++ {
+	// a pair that keeps crossing the quorum logs one loss and one recovery
+	for range 3 {
 		setFeed(la, 1, 10, 0, false)
 		setFeed(la, 2, 10, 0, false)
 		for range 3 {
@@ -167,9 +168,16 @@ func TestJob_LogsQuorumTransitions(t *testing.T) {
 		for range 3 {
 			assert.False(t, publishes())
 		}
-		assert.Equal(t, i, strings.Count(buf.String(), below))
-		assert.Equal(t, i-1, strings.Count(buf.String(), met))
 	}
+	assert.Equal(t, 1, strings.Count(buf.String(), below))
+	assert.Equal(t, 1, strings.Count(buf.String(), met))
+
+	// the unlogged loss is logged once it outlasts the interval
+	la.quorumWarnedAt.Store(time.Now().Add(-QuorumWarnInterval).UnixNano())
+	for range 3 {
+		assert.False(t, publishes())
+	}
+	assert.Equal(t, 2, strings.Count(buf.String(), below))
 }
 
 // The quorum is half of the feeds rounded down: one live source of three is
@@ -180,4 +188,60 @@ func TestJob_QuorumRoundsDown(t *testing.T) {
 	setFeed(la, 2, 10, 5*time.Minute, false)
 	setFeed(la, 3, 10, 5*time.Minute, false)
 	assert.True(t, publishes())
+}
+
+// A lone HTTP source that fails until the second probe after its circuit
+// breaker opened never stops the pair, at the slowest failures.
+func TestJob_LonePolledSourceRecoversAtSecondProbe(t *testing.T) {
+	for _, interval := range []time.Duration{2 * time.Second, 10 * time.Second, time.Minute} {
+		t.Run(interval.String(), func(t *testing.T) {
+			la, publishes := jobAggregator(t, time.Minute, defHTTP)
+			la.FetchInterval = int32(interval.Milliseconds())
+			breakers := newCircuitBreakerMap()
+			// every try times out, with the retry delay at its cap
+			const request = FetcherMaxRetries * (FetcherRequestTimeout + FetcherRetryMaxDelay)
+
+			var age time.Duration
+			pass := func(d time.Duration) { // moves the clock: ages the feed and the cooldown
+				age += d
+				if b := breakers.breakers[1]; b != nil {
+					b.openUntil = b.openUntil.Add(-d)
+				}
+				setFeed(la, 1, 0, age, true)
+				require.True(t, publishes(), "stopped after %s", age)
+			}
+			for opened := 0; ; {
+				pass(interval)
+				if breakers.isOpen(1) {
+					continue
+				}
+				pass(request)
+				if opened == 2 {
+					break // the second probe answers
+				}
+				if breakers.recordFailure(1, "feed") {
+					opened++
+				}
+			}
+			assert.Greater(t, age, 2*CircuitBreakerCooldown)
+
+			setFeed(la, 1, 0, la.loneFeedMaxAge()+time.Second, true)
+			assert.False(t, publishes())
+		})
+	}
+}
+
+// The warning is per spell as the only feed.
+func TestJob_LoneFeedWarnsAgainAfterPeer(t *testing.T) {
+	buf := captureLogs(t)
+	la, publishes := jobAggregator(t, time.Minute, defWss, defWss)
+	for i := 1; i <= 2; i++ {
+		setFeed(la, 1, 10, 45*time.Minute, false)
+		assert.True(t, publishes())
+		assert.Equal(t, i, strings.Count(buf.String(), "only source of config has no recent update"))
+
+		setFeed(la, 2, 10, 0, false)
+		assert.True(t, publishes())
+		delete(la.latestFeedDataMap.FeedDataMap, 2)
+	}
 }

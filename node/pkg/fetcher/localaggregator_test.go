@@ -336,7 +336,7 @@ func TestFilterStaleFeeds_PolledSingleFeedLongerLimit(t *testing.T) {
 	la := newLocalAggregatorWithFreshness(intPtr(60000))
 	stale := time.Now().Add(-9 * time.Minute)
 	feeds := []*FeedData{{FeedID: 1, Value: 200, Volume: 0, Timestamp: &stale, Polled: true}}
-	assert.Len(t, la.filterStaleFeeds(feeds), 1, "a lone polled feed gets LoneFeedMaxAge, not feedDataFreshness")
+	assert.Len(t, la.filterStaleFeeds(feeds), 1, "a lone polled feed gets loneFeedMaxAge, not feedDataFreshness")
 }
 
 func TestFilterStaleFeeds_PolledFlagSurvivesCollectCopies(t *testing.T) {
