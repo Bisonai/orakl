@@ -177,7 +177,7 @@ jobs:
         run: |
           cfg=$(jq -ce --arg n "$COMPONENT" '.[] | select(.name == $n)' ../.github/node-integration.json)
           jq -r '.env // {} | to_entries[] | "\(.key)=\(.value)"' <<<"$cfg" >> "$GITHUB_ENV"
-          for k in migrate docker signer reporter eth_reporter fee_payer; do
+          for k in migrate docker signer reporter eth_reporter; do
             echo "${k}=$(jq -r --arg k "$k" '.[$k] // ""' <<<"$cfg")" >> "$GITHUB_OUTPUT"
           done
           jq -r '.run' <<<"$cfg" > "$RUNNER_TEMP/run.sh"
@@ -198,7 +198,6 @@ jobs:
           SIGNER_PK: ${{ steps.cfg.outputs.signer == 'true' && secrets.TEST_DELEGATOR_REPORTER_PK || '' }}
           KAIA_REPORTER_PK: ${{ steps.cfg.outputs.reporter == 'true' && secrets.TEST_DELEGATOR_REPORTER_PK || '' }}
           ETH_REPORTER_PK: ${{ steps.cfg.outputs.eth_reporter == 'true' && secrets.TEST_DELEGATOR_REPORTER_PK || '' }}
-          TEST_FEE_PAYER_PK: ${{ steps.cfg.outputs.fee_payer == 'true' && secrets.DELEGATOR_FEEPAYER_PK || '' }}
         run: bash -e "$RUNNER_TEMP/run.sh"
       - name: Build image
         if: steps.cfg.outputs.docker != ''

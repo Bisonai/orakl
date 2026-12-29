@@ -146,9 +146,6 @@ KAIA_REPORTER_PK=<Your Reporter PK>
 # tx submission wallet for `eth_helper`
 ETH_REPORTER_PK=<Reporter PK>
 
-# Referenced from test code, EOA of fee payer
-TEST_FEE_PAYER_PK=<Your Test Fee Payer PK>
-
 # Required for secure connection
 PRIVATE_NETWORK_SECRET=<Your Private Network Secret>
 

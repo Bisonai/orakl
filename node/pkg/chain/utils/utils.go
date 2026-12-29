@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"os"
 	"regexp"
 	"strings"
 
@@ -362,27 +361,6 @@ func WithGasPrice(tx *types.Transaction, gasPrice *big.Int, reporter string, cha
 		return nil, fmt.Errorf("can't reprice tx type %s", tx.Type())
 	}
 	return types.SignTx(unsigned, types.NewEIP155Signer(chainID), privateKey)
-}
-
-func SignTxByFeePayer(ctx context.Context, tx *types.Transaction, chainID *big.Int) (*types.Transaction, error) {
-	feePayer := strings.TrimPrefix(os.Getenv("TEST_FEE_PAYER_PK"), "0x")
-	feePayerPrivateKey, err := crypto.HexToECDSA(feePayer)
-	if err != nil {
-		return nil, err
-	}
-
-	feePayerPublicKey := feePayerPrivateKey.Public()
-	publicKeyECDSA, ok := feePayerPublicKey.(*ecdsa.PublicKey)
-	if !ok {
-		return nil, errorSentinel.ErrChainPubKeyToECDSAFail
-	}
-
-	updatedTx, err := UpdateFeePayer(tx, crypto.PubkeyToAddress(*publicKeyECDSA))
-	if err != nil {
-		return nil, err
-	}
-
-	return types.SignTxAsFeePayer(updatedTx, types.NewEIP155Signer(chainID), feePayerPrivateKey)
 }
 
 func SubmitRawTx(ctx context.Context, client ClientInterface, tx *types.Transaction) error {

@@ -220,11 +220,6 @@ func (t *ChainHelper) MakeFeeDelegatedTx(ctx context.Context, contractAddressHex
 	return utils.MakeFeeDelegatedTx(ctx, t.client, contractAddressHex, t.wallet, functionString, t.chainID, nonce, args...)
 }
 
-// SignTxByFeePayer: used for testing purpose
-func (t *ChainHelper) SignTxByFeePayer(ctx context.Context, tx *types.Transaction) (*types.Transaction, error) {
-	return utils.SignTxByFeePayer(ctx, tx, t.chainID)
-}
-
 func (t *ChainHelper) ReadContract(ctx context.Context, contractAddressHex string, functionString string, args ...interface{}) (interface{}, error) {
 	return utils.ReadContract(ctx, t.client, functionString, contractAddressHex, args...)
 }
