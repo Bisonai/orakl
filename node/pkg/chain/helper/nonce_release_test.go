@@ -101,10 +101,14 @@ func TestSubmitDelegatedReleasesNonceOnDelegatedBuildError(t *testing.T) {
 	assert.Equal(t, []uint64{100}, client.sent)
 }
 
-func TestSubmitDirectNeedsNoSecondGasPrice(t *testing.T) {
-	// a second lookup, while the nonce is held, would fail
+func TestSubmitDelegatedReleasesNonceOnFallbackBuildError(t *testing.T) {
+	// call 1 = fee-delegated build ok, call 2 = direct fallback build fails
 	h, client := newNonceTestHelper(t, 2)
 	ctx := context.Background()
+
+	err := h.SubmitDelegatedFallbackDirect(ctx, "0x1234", testSubmitFunc, big.NewInt(1))
+	require.ErrorIs(t, err, errFakeRPC)
+	assert.Empty(t, client.sent)
 
 	_ = h.SubmitDelegatedFallbackDirect(ctx, "0x1234", testSubmitFunc, big.NewInt(1))
 	assert.Equal(t, []uint64{100}, client.sent)
@@ -164,7 +168,8 @@ func TestSubmitDelegatedCountsResult(t *testing.T) {
 		{"mined", func(h *ChainHelper, c *nonceFakeClient) { h.client = &minedFakeClient{c, 1} }, nil, submission.ResultOK},
 		{"reverted", func(h *ChainHelper, c *nonceFakeClient) { h.client = &minedFakeClient{c, 0} }, nil, submission.ResultFailed},
 		{"send error", nil, nil, submission.ResultFailed},
-		{"gas price error", nil, []int{1}, submission.ResultFailed},
+		{"delegated build error", nil, []int{1}, submission.ResultFailed},
+		{"fallback build error", nil, []int{2}, submission.ResultFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, client := newNonceTestHelper(t, tc.failGasCalls...)

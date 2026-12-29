@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math/big"
 	"os"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -210,8 +209,6 @@ func (t *ChainHelper) MakeDirectTx(ctx context.Context, contractAddressHex strin
 		t.noncemanager.Release(lease)
 		return nil, err
 	}
-	// the lease isn't ended: only the caller knows when tx is sent, so the
-	// nonce manager takes it as open for its leaseMax
 	return tx, nil
 }
 
@@ -270,12 +267,13 @@ type buildClient struct {
 	utils.ClientInterface
 	purpose      string
 	gasPriceTook time.Duration
-	// price, if set, answers SuggestGasPrice without a lookup
+	// price, if set, answers the next SuggestGasPrice without a lookup
 	price *big.Int
 }
 
 func (c *buildClient) SuggestGasPrice(ctx context.Context) (*big.Int, error) {
 	if price := c.price; price != nil {
+		c.price = nil
 		return price, nil
 	}
 	start := time.Now()
@@ -368,31 +366,29 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 	// Look up the gas price before taking a nonce: txs with later nonces wait
 	// for this one, also while a lookup is slow, or if it fails.
 	build := &buildClient{ClientInterface: t.client, purpose: purpose}
-	suggested, err := build.SuggestGasPrice(ctx)
+	price, err := build.SuggestGasPrice(ctx)
 	if err != nil {
 		return err
 	}
-	build.price, build.gasPriceTook = suggested, 0 // not part of the build
 	// Gas price tracking (#3122) is for fee-delegated txs only: the fee
 	// payer pays. A direct tx, paid by the sending key (funded for occasional
 	// fallbacks), keeps the suggested price and is not replaced.
 	if t.delegatorUrl != "" {
 		start := time.Now()
-		build.price = t.prices.initialPrice(ctx, suggested)
+		price = t.prices.initialPrice(ctx, price)
 		submission.ObserveStep(purpose, submission.StepMarketPrice, time.Since(start))
 	}
+	build.price, build.gasPriceTook = price, 0 // not part of the build
 
 	start := time.Now()
 	lease := t.noncemanager.Acquire()
-	defer t.noncemanager.End(lease)
 	submission.ObserveStep(purpose, submission.StepNonce, time.Since(start))
 	nonce := lease.Nonce
 	log.Debug().Uint64("nonce", nonce).Msg("nonce")
 
-	// Release the nonce on errors before the send (nothing sent; the delegator
-	// only signs) and if the node refused the tx (nonceUnused). Other send
-	// errors are ambiguous (the tx may be in the txpool, or the node rejected
-	// the nonce as too low), so keep them as is.
+	// Release the nonce only on errors before SubmitRawTx (nothing sent; the
+	// delegator only signs). Send errors are ambiguous (the tx may be in the
+	// txpool, or the node rejected the nonce as too low), so keep them as is.
 	start = time.Now()
 	tx, err := utils.MakeFeeDelegatedTx(ctx, build, contractAddress, t.wallet, functionString, t.chainID, nonce, args...)
 	build.observeBuild(start)
@@ -408,7 +404,6 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 	}
 	submission.RecordSubmission(path, purpose)
 	if signed == nil {
-		build.price = suggested
 		start = time.Now()
 		signed, err = utils.MakeDirectTx(ctx, build, contractAddress, t.wallet, functionString, t.chainID, nonce, args...)
 		build.observeBuild(start)
@@ -450,30 +445,7 @@ func (t *ChainHelper) submitDelegatedFallbackDirect(ctx context.Context, purpose
 	if at, ok := OldestPrice(ctx); ok {
 		submission.ObservePriceAge(time.Since(at))
 	}
-	err = t.sendAndWait(ctx, purpose, signed, reprice)
-	// a node's error is returned for the first send only, never for a
-	// replacement: no version of the tx is in the txpool
-	if err != nil && nonceUnused(err) {
-		t.noncemanager.Release(lease)
-	}
-	return err
-}
-
-// nonceRejections are kaia txpool errors, besides txpoolRejections, for a tx
-// the node did not accept.
-var nonceRejections = []string{
-	"invalid gas price. it must be set to value greater than or equal to basefee",
-	"invalid fee payer",
-	"txpool is full",
-}
-
-// nonceUnused reports whether err, from sending a tx, means the node did not
-// accept it, so its nonce can be used again. Anything else may have left the
-// tx in the txpool (e.g. a timeout) or means the nonce is used ("nonce too
-// low", same nonce in the txpool, "known transaction").
-func nonceUnused(err error) bool {
-	msg := strings.ToLower(err.Error())
-	return txpoolRejected(err) || slices.ContainsFunc(nonceRejections, func(r string) bool { return strings.Contains(msg, r) })
+	return t.sendAndWait(ctx, purpose, signed, reprice)
 }
 
 // checkTimedOut refines err, the result of sending tx, if tx was accepted but

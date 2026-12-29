@@ -129,8 +129,8 @@ func TestSubmitObservesSteps(t *testing.T) {
 		want      []uint64
 	}{
 		{"delegated", func(t *testing.T) string { return echoDelegator(t, nil) }, submission.PurposeSubmit, []uint64{1, 1, 1, 1, 1, 1, 1}},
-		{"direct fallback: built twice", func(t *testing.T) string { return echoDelegator(t, fail) }, submission.PurposeSubmit, []uint64{1, 1, 2, 1, 1, 1, 1}},
-		{"no delegator: nothing to sign", func(*testing.T) string { return "" }, submission.PurposeSubmit, []uint64{1, 1, 2, 0, 0, 1, 1}},
+		{"direct fallback: built twice", func(t *testing.T) string { return echoDelegator(t, fail) }, submission.PurposeSubmit, []uint64{1, 2, 2, 1, 1, 1, 1}},
+		{"no delegator: nothing to sign", func(*testing.T) string { return "" }, submission.PurposeSubmit, []uint64{1, 2, 2, 0, 0, 1, 1}},
 		{"rotation", func(t *testing.T) string { return echoDelegator(t, nil) }, submission.PurposeRotate, []uint64{0, 0, 0, 0, 0, 0, 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
