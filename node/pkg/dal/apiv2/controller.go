@@ -29,8 +29,13 @@ const shutdownTimeout = 3 * time.Second
 // Vars so tests can lower them.
 var (
 	readHeaderTimeout = 10 * time.Second
-	// idleTimeout must exceed the upstream keep-alive of a reverse proxy in front
-	// (commonly up to 2 min), else a request can hit a connection being closed.
+	// readTimeout bounds headers and body: an announced body that never arrives
+	// would hold the connection. It does not bound the handler (net/http clears
+	// the read deadline once the body is read).
+	readTimeout = 30 * time.Second
+	// idleTimeout must exceed the upstream keep-alive of the reverse proxy in
+	// front (defaults range from about 1 to 10+ min), else a request can hit a
+	// connection being closed.
 	idleTimeout = 3 * time.Minute
 )
 
@@ -80,9 +85,10 @@ func Start(ctx context.Context, opts ...ServerV2Option) error {
 	}
 	httpServer := &http.Server{
 		Handler: wsServer,
-		// no ReadTimeout/WriteTimeout: responses may be slow. /v2/ws is unaffected,
-		// a hijacked connection has its deadlines cleared.
+		// no WriteTimeout: responses may be slow. /v2/ws is unaffected, a hijacked
+		// connection has its deadlines cleared.
 		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
 		IdleTimeout:       idleTimeout,
 		// not cancelled by ctx, so Shutdown lets in-flight requests finish
 		BaseContext: func(_ net.Listener) context.Context {

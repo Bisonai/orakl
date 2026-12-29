@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,12 +25,12 @@ import (
 	"nhooyr.io/websocket/wsjson"
 )
 
-// startServer runs Start with short timeouts and returns its address.
+// startServer runs Start with short timeouts (read bounds headers and body) and returns its address.
 // testSymbol's proof is proof.
-func startServer(t *testing.T, readHeader, idle time.Duration, proof string) string {
+func startServer(t *testing.T, read, idle time.Duration, proof string) string {
 	t.Helper()
-	oldReadHeader, oldIdle := readHeaderTimeout, idleTimeout
-	readHeaderTimeout, idleTimeout = readHeader, idle
+	oldReadHeader, oldRead, oldIdle := readHeaderTimeout, readTimeout, idleTimeout
+	readHeaderTimeout, readTimeout, idleTimeout = read, read, idle
 
 	ctx, cancel := context.WithCancel(context.Background())
 	store, err := keystore.Open(ctx, filepath.Join(t.TempDir(), "dal.db"))
@@ -57,7 +58,7 @@ func startServer(t *testing.T, readHeader, idle time.Duration, proof string) str
 		cancel()
 		assert.NoError(t, <-done)
 		_ = store.Close()
-		readHeaderTimeout, idleTimeout = oldReadHeader, oldIdle
+		readHeaderTimeout, readTimeout, idleTimeout = oldReadHeader, oldRead, oldIdle
 	})
 
 	addr := "127.0.0.1:" + port
@@ -122,6 +123,56 @@ func TestIdleKeepAliveClosed(t *testing.T) {
 	getFeeds(t, conn)
 	readFeeds(t, r)
 	requireClosed(t, conn, r)
+}
+
+// A request whose announced body never arrives is closed, with or without a valid key.
+func TestUnfinishedBodyClosed(t *testing.T) {
+	addr := startServer(t, 200*time.Millisecond, time.Minute, "0xp")
+	for _, framing := range []string{"Content-Length: 100", "Transfer-Encoding: chunked"} {
+		for _, target := range []string{"/", "/version", "/nope", "/v2/symbols", "/v2/feeds\nX-API-Key: " + namedKey} {
+			path, header, _ := strings.Cut(target, "\n")
+			if header != "" {
+				header += "\r\n"
+			}
+			t.Run(framing+" "+path, func(t *testing.T) {
+				conn := dialTCP(t, addr)
+				_, err := io.WriteString(conn, "GET "+path+" HTTP/1.1\r\nHost: dal\r\n"+header+framing+"\r\n\r\n")
+				require.NoError(t, err)
+				requireClosed(t, conn, conn)
+			})
+		}
+	}
+}
+
+// net/http's ReadTimeout does not cancel a handler that outlives it, and the
+// connection stays reusable.
+func TestSlowHandlerNotCancelled(t *testing.T) {
+	s := newV2Server(t)
+	s.server.mux.HandleFunc("GET /v2/slow", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+			w.WriteHeader(http.StatusInternalServerError)
+		case <-time.After(900 * time.Millisecond):
+		}
+	})
+	srv := httptest.NewUnstartedServer(s.server)
+	srv.Config.ReadTimeout = 300 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+	for name, body := range map[string]string{"no body": "", "body": "Content-Length: 2\r\n\r\n{}"} {
+		t.Run(name, func(t *testing.T) {
+			conn := dialTCP(t, srv.Listener.Addr().String())
+			r := bufio.NewReader(conn)
+			if body == "" {
+				body = "\r\n"
+			}
+			for range 2 {
+				_, err := io.WriteString(conn, "GET /v2/slow HTTP/1.1\r\nHost: dal\r\nX-API-Key: "+namedKey+"\r\n"+body)
+				require.NoError(t, err)
+				readFeeds(t, r)
+			}
+		})
+	}
 }
 
 // A keep-alive connection idle for longer than readHeaderTimeout is still reusable.
@@ -194,8 +245,7 @@ func TestSubscribeSentWithUpgrade(t *testing.T) {
 	}
 }
 
-// Reverse proxies commonly reuse idle upstream connections for up to 2 min;
-// closing first would fail the request sent on one.
+// Many reverse proxies reuse idle upstream connections for up to 2 min; closing first would fail the request sent on one.
 func TestIdleTimeoutOutlivesProxyKeepAlive(t *testing.T) {
 	assert.Greater(t, idleTimeout, 2*time.Minute)
 }
