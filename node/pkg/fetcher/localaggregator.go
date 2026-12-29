@@ -589,7 +589,7 @@ func (c *LocalAggregator) isDexFeed(feed *FeedData) bool {
 
 // loneFeedMaxAge is the age limit of a polled feed that is the config's only
 // one. It lets the source recover at the second probe after its circuit
-// breaker opened: two cooldowns plus, for each failure that opens the breaker
+// breaker opened: two cooldowns plus, for each failure that opens the breaker,
 // both probes and one spare, a fetch interval and a fully timed out request.
 func (c *LocalAggregator) loneFeedMaxAge() time.Duration {
 	attempt := time.Duration(c.FetchInterval)*time.Millisecond +
