@@ -21,6 +21,10 @@ const shutdownTimeout = 5 * time.Second
 var (
 	readTimeout = 30 * time.Second
 	idleTimeout = 3 * time.Minute
+	// writeTimeout bounds a whole reply, from the request's headers on, so it
+	// must exceed readTimeout and a slow metrics scrape. It does not apply to
+	// streams: handleStream sets its own deadline before each write.
+	writeTimeout = time.Minute
 )
 
 // Run serves until ctx is done, then closes all streams and returns.
@@ -53,6 +57,7 @@ func Run(ctx context.Context, cfg Config) error {
 		Handler:           NewServer(hub, cfg),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
 		// streams end when ctx is done, so Shutdown does not wait on them
 		BaseContext: func(net.Listener) context.Context { return ctx },
@@ -60,7 +65,7 @@ func Run(ctx context.Context, cfg Config) error {
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", promhttp.Handler())
 	metricsMux.HandleFunc("GET /version", buildinfo.HTTPHandler)
-	metrics := &http.Server{Handler: metricsMux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: readTimeout, IdleTimeout: idleTimeout}
+	metrics := &http.Server{Handler: metricsMux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: readTimeout, WriteTimeout: writeTimeout, IdleTimeout: idleTimeout}
 
 	var wg sync.WaitGroup
 	errc := make(chan error, 2)

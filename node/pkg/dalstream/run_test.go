@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,14 +25,16 @@ func freeAddr(t *testing.T) string {
 }
 
 // startRun runs Run with the given timeouts against a fake DAL serving A-B.
-func startRun(t *testing.T, read, idle, ping time.Duration) Config {
+func startRun(t *testing.T, read, write, idle, ping time.Duration) (Config, *fakeDAL) {
 	t.Helper()
-	oldRead, oldIdle := readTimeout, idleTimeout
-	readTimeout, idleTimeout = read, idle
+	oldRead, oldWrite, oldIdle := readTimeout, writeTimeout, idleTimeout
+	readTimeout, writeTimeout, idleTimeout = read, write, idle
 
-	dal := httptest.NewServer(newFakeDAL("A-B"))
+	fake := newFakeDAL("A-B")
+	dal := httptest.NewServer(fake)
 	cfg := testConfig()
 	cfg.DALURL, cfg.Addr, cfg.MetricsAddr, cfg.PingInterval = dal.URL, freeAddr(t), freeAddr(t), ping
+	cfg.WriteTimeout = 100 * time.Millisecond // the streams' own deadline: expires between their writes
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, cfg) }()
@@ -38,7 +42,7 @@ func startRun(t *testing.T, read, idle, ping time.Duration) Config {
 		cancel()
 		assert.NoError(t, <-done)
 		dal.Close()
-		readTimeout, idleTimeout = oldRead, oldIdle
+		readTimeout, writeTimeout, idleTimeout = oldRead, oldWrite, oldIdle
 	})
 	for _, addr := range []string{cfg.Addr, cfg.MetricsAddr} {
 		waitFor(t, 5*time.Second, addr, func() bool {
@@ -49,7 +53,18 @@ func startRun(t *testing.T, read, idle, ping time.Duration) Config {
 			return err == nil
 		})
 	}
-	return cfg
+	return cfg, fake
+}
+
+// openStreamAB opens a stream of A-B once dal-stream knows the symbol.
+func openStreamAB(t *testing.T, cfg Config) *sseReader {
+	t.Helper()
+	var r *sseReader
+	waitFor(t, 5*time.Second, "symbols", func() bool {
+		r, _ = openStream(t, "http://"+cfg.Addr+"/stream?symbols=A-B", nil)
+		return r != nil
+	})
+	return r
 }
 
 // Both servers close an idle keep-alive connection and one whose announced body never arrives.
@@ -62,7 +77,7 @@ func TestHeldConnectionsClosed(t *testing.T) {
 		"unfinished body": {200 * time.Millisecond, time.Minute, "Content-Length: 100\r\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			cfg := startRun(t, tc.read, tc.idle, time.Minute)
+			cfg, _ := startRun(t, tc.read, time.Minute, tc.idle, time.Minute)
 			for addr, path := range map[string]string{cfg.Addr: "/health", cfg.MetricsAddr: "/version"} {
 				conn, err := net.Dial("tcp", addr)
 				require.NoError(t, err)
@@ -80,14 +95,50 @@ func TestHeldConnectionsClosed(t *testing.T) {
 	}
 }
 
-// A stream, silent for longer than both timeouts between pings, is not cut.
+// Both servers close a client that sends requests but never reads the replies.
+func TestNeverReadingClientClosed(t *testing.T) {
+	cfg, _ := startRun(t, time.Minute, 300*time.Millisecond, time.Minute, time.Minute)
+	for addr, path := range map[string]string{cfg.Addr: "/health", cfg.MetricsAddr: "/metrics"} {
+		t.Run(path, func(t *testing.T) {
+			conn, err := net.Dial("tcp", addr)
+			require.NoError(t, err)
+			defer conn.Close()
+			require.NoError(t, conn.(*net.TCPConn).SetReadBuffer(4096))
+			requests := strings.Repeat("GET "+path+" HTTP/1.1\r\nHost: dal\r\n\r\n", 1000)
+			require.NoError(t, conn.SetWriteDeadline(time.Now().Add(20*time.Second)))
+			for err == nil {
+				_, err = io.WriteString(conn, requests)
+			}
+			require.NotErrorIs(t, err, os.ErrDeadlineExceeded, "connection not closed by the server")
+		})
+	}
+}
+
+// A stream silent for longer than every timeout still delivers the next price.
+func TestSilentStreamGetsNextPrice(t *testing.T) {
+	const timeout = 200 * time.Millisecond
+	cfg, fake := startRun(t, timeout, timeout, timeout, time.Minute)
+	r := openStreamAB(t, cfg)
+	waitFor(t, 5*time.Second, "upstream subscription", func() bool { return fake.isSubscribed("A-B") })
+	upstream := <-fake.connected
+	for i, price := range []string{"100000000", "200000000"} {
+		time.Sleep(4 * timeout)
+		send(t, upstream, msg("A-B", price, int64(i+1)))
+		// the first event may be an empty snapshot
+		for {
+			ev, ok := r.next(t, 5*time.Second)
+			require.True(t, ok, "price %s not delivered", price)
+			if _, ok := ev.Data.D["A-B"]; ok {
+				break
+			}
+		}
+	}
+}
+
+// A stream, silent for longer than every timeout between pings, is not cut.
 func TestStreamOutlivesTimeouts(t *testing.T) {
-	cfg := startRun(t, 200*time.Millisecond, 200*time.Millisecond, 600*time.Millisecond)
-	var r *sseReader
-	waitFor(t, 5*time.Second, "symbols", func() bool {
-		r, _ = openStream(t, "http://"+cfg.Addr+"/stream?symbols=A-B", nil)
-		return r != nil
-	})
+	cfg, _ := startRun(t, 200*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond, 600*time.Millisecond)
+	r := openStreamAB(t, cfg)
 	for pings := 0; pings < 3; {
 		select {
 		case line := <-r.lines:
