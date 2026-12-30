@@ -67,6 +67,12 @@ func NewCompatible(ctx context.Context, endpoint string, player string, opts ...
 }
 
 func (f *UpbitFetcher) handleMessage(ctx context.Context, message map[string]interface{}) error {
+	if message["error"] != nil {
+		log.Warn().Str("Player", f.player).
+			Any("error", message["error"]).
+			Msg("exchange returned an error response")
+		return nil
+	}
 	if message["ty"] == common.SimpleOrderbookType {
 		book, err := common.MessageToStruct[common.SimpleOrderbook](message)
 		if err != nil {

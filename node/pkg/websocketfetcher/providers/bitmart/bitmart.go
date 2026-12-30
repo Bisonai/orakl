@@ -65,6 +65,12 @@ func (f *BitmartFetcher) handleMessage(ctx context.Context, message map[string]a
 		return err
 	}
 	if response.Table != "spot/ticker" {
+		if message["errorCode"] != nil {
+			log.Warn().Str("Player", "Bitmart").
+				Any("code", message["errorCode"]).
+				Any("message", message["errorMessage"]).
+				Msg("bitmart returned an error response")
+		}
 		return nil
 	}
 

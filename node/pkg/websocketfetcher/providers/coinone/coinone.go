@@ -64,6 +64,13 @@ func (c *CoinoneFetcher) handleMessage(ctx context.Context, message map[string]a
 	}
 
 	if raw.ResponseType != "DATA" {
+		if message["response_type"] == "ERROR" {
+			log.Warn().Str("Player", "Coinone").
+				Any("code", message["error_code"]).
+				Any("message", message["message"]).
+				Any("field", message["field"]).
+				Msg("coinone returned an error response")
+		}
 		return nil
 	}
 	feedDataList, err := DataToFeedData(raw.Data, c.FeedMap)

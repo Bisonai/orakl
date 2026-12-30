@@ -62,6 +62,12 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 }
 
 func (f *BitstampFetcher) handleMessage(ctx context.Context, message map[string]any) error {
+	if message["event"] == "bts:error" {
+		log.Warn().Str("Player", "Bitstamp").
+			Any("data", message["data"]).
+			Msg("bitstamp returned an error response")
+		return nil
+	}
 	if channel, _ := message["channel"].(string); strings.HasPrefix(channel, OrderBookChannel) {
 		return f.handleOrderBook(message)
 	}

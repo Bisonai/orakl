@@ -68,6 +68,13 @@ func (f *BingxFetcher) handleMessage(ctx context.Context, message map[string]any
 			return err
 		}
 	} else {
+		if code, ok := message["code"].(float64); ok && code != 0 && message["data"] == nil {
+			log.Warn().Str("Player", "Bingx").
+				Any("code", message["code"]).
+				Any("message", message["msg"]).
+				Msg("bingx returned an error response")
+			return nil
+		}
 		if _, exists := message["data"]; !exists {
 			return nil
 		}

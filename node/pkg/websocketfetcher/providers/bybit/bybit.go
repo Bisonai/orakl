@@ -67,6 +67,11 @@ func (f *BybitFetcher) handleMessage(ctx context.Context, message map[string]any
 	}
 
 	if response.Topic == nil {
+		if message["success"] == false {
+			log.Warn().Str("Player", "Bybit").
+				Any("message", message["ret_msg"]).
+				Msg("bybit returned an error response")
+		}
 		return nil
 	}
 	if strings.HasPrefix(*response.Topic, OrderbookTopic) {

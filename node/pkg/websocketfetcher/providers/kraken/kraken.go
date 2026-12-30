@@ -58,6 +58,11 @@ func (f *KrakenFetcher) handleMessage(ctx context.Context, message map[string]an
 	}
 
 	if raw.Channel != "ticker" {
+		if message["success"] == false {
+			log.Warn().Str("Player", "Kraken").
+				Any("error", message["error"]).
+				Msg("kraken returned an error response")
+		}
 		return nil
 	}
 

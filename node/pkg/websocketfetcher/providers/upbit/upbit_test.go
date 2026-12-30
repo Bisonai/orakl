@@ -64,3 +64,23 @@ func TestHandleMessage_UnknownMarketBook(t *testing.T) {
 	assert.Error(t, f.handleMessage(context.Background(), msg))
 	assert.Len(t, buf, 0)
 }
+
+// also covers bithumb, which uses this fetcher
+func TestHandleMessage_ErrorResponse(t *testing.T) {
+	f, buf := newTestFetcher()
+	handle(t, f, `{"error":{"name":"NO_CODES","message":"codes field not exists."}}`)
+	assert.Len(t, buf, 0)
+
+	handle(t, f, tickerMsg)
+	assert.Len(t, buf, 1, "prices still pass")
+}
+
+func TestHandleMessage_InvalidCode(t *testing.T) {
+	f, buf := newTestFetcher()
+	for _, raw := range []string{`{"status":"UP"}`, `{"ty":"ticker","cd":"KRW"}`, `{"ty":"orderbook"}`} {
+		var msg map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &msg))
+		assert.Error(t, f.handleMessage(context.Background(), msg), raw)
+	}
+	assert.Len(t, buf, 0)
+}

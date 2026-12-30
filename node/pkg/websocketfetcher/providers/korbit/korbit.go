@@ -49,7 +49,13 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 
 func (k *KorbitFetcher) handleMessage(ctx context.Context, message map[string]any) error {
 	// skip control messages (success/fail responses)
-	if _, hasStatus := message["status"]; hasStatus {
+	if status, hasStatus := message["status"]; hasStatus {
+		if status != "success" {
+			log.Warn().Str("Player", "Korbit").
+				Any("code", message["code"]).
+				Any("message", message["message"]).
+				Msg("korbit returned an error response")
+		}
 		return nil
 	}
 

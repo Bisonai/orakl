@@ -44,6 +44,13 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 }
 
 func (c *CoinbaseFetcher) handleMessage(ctx context.Context, message map[string]any) error {
+	if message["type"] == "error" {
+		log.Warn().Str("Player", "Coinbase").
+			Any("message", message["message"]).
+			Any("reason", message["reason"]).
+			Msg("coinbase returned an error response")
+		return nil
+	}
 	ticker, err := common.MessageToStruct[Ticker](message)
 	if err != nil {
 		return err

@@ -49,6 +49,11 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 func (b *BinanceFetcher) handleMessage(ctx context.Context, message map[string]any) error {
 	combined, err := common.MessageToStruct[CombinedMessage](message)
 	if err != nil || combined.Data == nil {
+		if message["error"] != nil || message["msg"] != nil {
+			log.Warn().Str("Player", "Binance").
+				Any("response", message).
+				Msg("binance returned an error response")
+		}
 		return nil // subscription result etc.
 	}
 
