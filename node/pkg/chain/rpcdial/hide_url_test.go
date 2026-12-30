@@ -78,8 +78,7 @@ func TestErrorsHideURL(t *testing.T) {
 		"dropped": {func(t *testing.T) string {
 			return serve(t, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
 		}, "EOF"},
-		"status echoing the path":  {reply(http.StatusNotFound, "", "Cannot POST /v1/"+fakeKey+"?auth="+fakeKey), "404 Not Found Cannot POST"},
-		"status echoing the key":   {reply(http.StatusUnauthorized, "", "bad key "+fakeKey+", see docs"), "401 Unauthorized bad key ***, see docs"},
+		"status, body kept":        {reply(http.StatusTooManyRequests, "", "slow down, see /docs"), "429 Too Many Requests slow down, see /docs"},
 		"redirect 302":             {reply(http.StatusFound, "http://host.invalid/v1/"+fakeKey, ""), "302"},
 		"redirect 307":             {reply(http.StatusTemporaryRedirect, "http://host.invalid/v1/"+fakeKey, ""), "307"},
 		"redirect to a broken url": {reply(http.StatusFound, "http://host.invalid:"+fakeKey+"/", ""), "302"},
@@ -126,24 +125,71 @@ func TestErrorChainKept(t *testing.T) {
 	assert.ErrorAs(t, blockNumber(context.Background(), "http://"+closedAddr(t)+"/"+fakeKey), &uerr)
 }
 
-// The server must still get the full path, query, credentials and body.
+func TestIPv6Zone(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := blockNumber(ctx, "http://[fe80::1%25eth0]:8551/v1/"+fakeKey)
+	assertNoKey(t, err)
+	assert.ErrorIs(t, err, context.Canceled) // the URL is valid: only ctx fails
+	assert.ErrorContains(t, err, "http://[fe80::1%25eth0]:8551")
+}
+
+// The server must still get the full path, query, headers, credentials and
+// body, over one kept-alive connection.
 func TestRequestUnchanged(t *testing.T) {
-	type seen struct{ uri, host, user, pass, body string }
-	got := make(chan seen, 1)
+	type seen struct{ uri, host, user, pass, body, custom, conn string }
+	got := make(chan seen, 2)
 	base := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		user, pass, _ := r.BasicAuth()
 		body, _ := io.ReadAll(r.Body)
-		got <- seen{r.RequestURI, r.Host, user, pass, string(body)}
+		got <- seen{r.RequestURI, r.Host, user, pass, string(body), r.Header.Get("X-Custom"), r.RemoteAddr}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":"0x1"}`)
 	})
 	host := strings.TrimPrefix(base, "http://")
 
-	require.NoError(t, blockNumber(context.Background(), "http://user:p%40ss@"+host+"/v1/a%2Fb/"+fakeKey+"?auth="+fakeKey+"&x=1"))
+	c, err := DialContext(context.Background(), "http://user:p%40ss@"+host+"/v1/a%2Fb/"+fakeKey+"?auth="+fakeKey+"&x=1")
+	require.NoError(t, err)
+	defer c.Close()
+	c.SetHeader("X-Custom", "v")
+	var res string
+	require.NoError(t, c.Call(&res, "klay_blockNumber"))
 	s := <-got
 	assert.Equal(t, "/v1/a%2Fb/"+fakeKey+"?auth="+fakeKey+"&x=1", s.uri)
 	assert.Equal(t, host, s.host)
 	assert.Equal(t, "user", s.user)
 	assert.Equal(t, "p@ss", s.pass)
 	assert.Contains(t, s.body, "klay_blockNumber")
+	assert.Equal(t, "v", s.custom)
+
+	// a header set by the caller wins over the userinfo, as in http.Client
+	c.SetHeader("Authorization", "Bearer t")
+	require.NoError(t, c.Call(&res, "klay_blockNumber"))
+	s2 := <-got
+	assert.Empty(t, s2.user)
+	assert.Equal(t, s.conn, s2.conn)
+}
+
+// The request DialContext's client sends keeps GetBody (HTTP/2 GOAWAY replay)
+// and the caller's context (deadline).
+func TestEndpointKeepsGetBody(t *testing.T) {
+	base := &captureRoundTripper{}
+	u, err := url.Parse("https://example.com/v1/" + fakeKey)
+	require.NoError(t, err)
+	hc := &http.Client{Transport: endpointRoundTripper{base: getBodyRoundTripper{base: base}, endpoint: u}}
+	req := newKaiaStyleRequest(t, []byte(`{"id":1}`))
+	resp, err := hc.Do(req)
+	require.NoError(t, err)
+	resp.Body.Close()
+
+	assert.Equal(t, u.String(), base.got.URL.String())
+	assert.Equal(t, req.Context(), base.got.Context())
+	assert.Equal(t, req.ContentLength, base.got.ContentLength)
+	require.NotNil(t, base.got.GetBody)
+	for range 2 {
+		r, err := base.got.GetBody()
+		require.NoError(t, err)
+		body, _ := io.ReadAll(r)
+		assert.Equal(t, `{"id":1}`, string(body))
+	}
 }

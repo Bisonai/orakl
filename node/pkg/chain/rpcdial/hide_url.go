@@ -1,19 +1,9 @@
 package rpcdial
 
 import (
-	"bytes"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
-	"strings"
-)
-
-const (
-	redacted = "***"
-	// minSecretLen: shorter URL parts ("v1", "rpc") are ordinary words
-	minSecretLen = 8
-	maxErrorBody = 64 << 10
 )
 
 var (
@@ -35,7 +25,8 @@ func (rt endpointRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 	u := *rt.endpoint
 	u.User = nil
 	out.URL = &u
-	if user := rt.endpoint.User; user != nil { // http.Client does this for a URL it knows
+	// http.Client does this for a URL it knows
+	if user := rt.endpoint.User; user != nil && out.Header.Get("Authorization") == "" {
 		pass, _ := user.Password()
 		out.SetBasicAuth(user.Username(), pass)
 	}
@@ -44,35 +35,9 @@ func (rt endpointRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 		return nil, err
 	}
 	resp.Request = req
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		// Without Location a redirect is returned as a plain non-2xx reply. It was
-		// never useful (a POST is followed as a GET) and its target may quote the key.
-		resp.Header.Del("Location")
-		// the rpc client puts this body in its error
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-		resp.Body.Close()
-		body = []byte(rt.redactor().Replace(string(body)))
-		resp.Body = io.NopCloser(bytes.NewReader(body))
-		resp.ContentLength = int64(len(body))
-	}
+	// Without Location http.Client returns a redirect as a plain non-2xx reply.
+	// Its target may quote the key, and following is no use: 301-303 become a GET
+	// without the JSON-RPC body, 307/308 are not followed without GetBody.
+	resp.Header.Del("Location")
 	return resp, nil
-}
-
-// redactor masks what a server may echo of the endpoint: the request path with
-// query, and each longer path segment and query value.
-func (rt endpointRoundTripper) redactor() *strings.Replacer {
-	var pairs []string
-	if uri := rt.endpoint.RequestURI(); len(uri) >= minSecretLen {
-		pairs = append(pairs, uri, "/"+redacted)
-	}
-	parts := strings.Split(rt.endpoint.Path, "/")
-	for name, values := range rt.endpoint.Query() {
-		parts = append(append(parts, name), values...)
-	}
-	for _, p := range parts {
-		if len(p) >= minSecretLen {
-			pairs = append(pairs, p, redacted)
-		}
-	}
-	return strings.NewReplacer(pairs...)
 }

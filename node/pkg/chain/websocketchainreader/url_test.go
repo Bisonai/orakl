@@ -69,6 +69,25 @@ func TestHideUrlParseError(t *testing.T) {
 	assertNoKey(t, hideUrl(err))
 }
 
+// Calls after a dial over http quote no URL either.
+func TestCallErrorKeepsKeySecret(t *testing.T) {
+	for name, dialer := range map[string]func(string) chainDialer{"evm": dialEvm, "kaia": dialKaia} {
+		t.Run(name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x1"}`))
+			}))
+			defer s.Close()
+			c, _, err := dialer(s.URL + "/v3/" + fakeKey)(context.Background())
+			require.NoError(t, err)
+			defer c.Close()
+			s.Close()
+			_, err = c.BlockNumber(context.Background())
+			assertNoKey(t, err)
+		})
+	}
+}
+
 // http endpoints cannot subscribe, but reads on the four required chains work.
 func TestRequiredChainsReadOverHttp(t *testing.T) {
 	serve := func(chainId string) string {
