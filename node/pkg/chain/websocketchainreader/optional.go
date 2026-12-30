@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"bisonai.com/orakl/node/pkg/chain/eth_client"
+	"bisonai.com/orakl/node/pkg/chain/rpcdial"
 	"bisonai.com/orakl/node/pkg/chain/utils"
 	"github.com/kaiachain/kaia"
 	"github.com/kaiachain/kaia/blockchain/types"
-	"github.com/kaiachain/kaia/client"
 	"github.com/kaiachain/kaia/common"
 	"github.com/rs/zerolog/log"
 )
@@ -131,7 +131,7 @@ func dialKaia(rawurl string) chainDialer {
 		if err := checkRpcUrl(rawurl); err != nil {
 			return nil, "", err
 		}
-		c, err := client.DialContext(ctx, rawurl)
+		c, err := rpcdial.DialClient(ctx, rawurl)
 		if err != nil {
 			return nil, "", hideUrl(err)
 		}

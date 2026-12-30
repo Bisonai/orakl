@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/chain/rpcdial"
 	"bisonai.com/orakl/node/pkg/checker"
-	"github.com/kaiachain/kaia/client"
 	"github.com/kaiachain/kaia/common"
 	"github.com/rs/zerolog/log"
 )
@@ -43,7 +43,7 @@ func setUp() error {
 
 func setClient(jsonRpcUrl string) error {
 	var err error
-	kaiaClient, err = client.Dial(jsonRpcUrl)
+	kaiaClient, err = rpcdial.DialClient(context.Background(), jsonRpcUrl)
 	if err != nil {
 		log.Error().Err(err).Msg("Error connecting to kaia client")
 		return err

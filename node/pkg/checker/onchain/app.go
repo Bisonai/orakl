@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/chain/rpcdial"
 	"bisonai.com/orakl/node/pkg/chain/utils"
 	"bisonai.com/orakl/node/pkg/checker"
 	"bisonai.com/orakl/node/pkg/utils/configfetch"
@@ -20,7 +21,6 @@ import (
 	kaia "github.com/kaiachain/kaia"
 	"github.com/kaiachain/kaia/accounts/abi"
 	"github.com/kaiachain/kaia/blockchain/types"
-	"github.com/kaiachain/kaia/client"
 	"github.com/kaiachain/kaia/common"
 	"github.com/kaiachain/kaia/common/math"
 	"github.com/kaiachain/kaia/crypto"
@@ -103,7 +103,7 @@ func Start(ctx context.Context) error {
 		chain = "kairos"
 	}
 
-	c, err := client.Dial(rpcURL)
+	c, err := rpcdial.DialClient(ctx, rpcURL)
 	if err != nil {
 		return fmt.Errorf("dial rpc: %w", err)
 	}

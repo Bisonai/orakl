@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/chain/rpcdial"
 	"github.com/kaiachain/kaia"
 	"github.com/kaiachain/kaia/accounts/abi"
 	"github.com/kaiachain/kaia/client"
@@ -17,7 +18,7 @@ import (
 )
 
 func ExtractExpirationFromContract(ctx context.Context, jsonrpc string, submissionProxy string, signer string) (*time.Time, error) {
-	kaiaClient, err := client.Dial(jsonrpc)
+	kaiaClient, err := rpcdial.DialClient(ctx, jsonrpc)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +45,7 @@ func ExtractExpirationFromContract(ctx context.Context, jsonrpc string, submissi
 }
 
 func GetSignerAddresses(ctx context.Context, jsonrpc string, submissionProxy string) ([]string, error) {
-	kaiaClient, err := client.Dial(jsonrpc)
+	kaiaClient, err := rpcdial.DialClient(ctx, jsonrpc)
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to connect to Kaia client")
 		return nil, err
