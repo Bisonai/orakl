@@ -1,9 +1,5 @@
 [
   {
-    "name": "orakl-api",
-    "url": "http://orakl-api.orakl.svc.cluster.local:3030/api/v1/"
-  },
-  {
     "name": "orakl-boot-api",
     "url": "http://61.109.239.218:5050/api/v1/"
   },
@@ -12,27 +8,11 @@
     "url": "https://dal.mainnet.orakl.network/"
   },
   {
-    "name": "orakl-request-response-core",
-    "url": "http://orakl-request-response-core.orakl.svc.cluster.local:8080/"
-  },
-  {
     "name": "orakl-node",
     "url": "http://orakl-node.orakl.svc.cluster.local:3030/api/v1/"
   },
   {
-    "name": "orakl-vrf-core",
-    "url": "http://orakl-vrf-core.orakl.svc.cluster.local:8080/"
-  },
-  {
     "name": "redis-node-master",
     "url": "redis://redis-node-master.redis.svc.cluster.local:6379"
-  },
-  {
-    "name": "redis-request-response-master",
-    "url": "redis://redis-request-response-master.redis.svc.cluster.local:6379"
-  },
-  {
-    "name": "redis-vrf-master",
-    "url": "redis://redis-vrf-master.redis.svc.cluster.local:6379"
   }
 ]
