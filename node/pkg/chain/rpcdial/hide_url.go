@@ -38,6 +38,12 @@ func (rt endpointRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 	// Without Location http.Client returns a redirect as a plain non-2xx reply.
 	// Its target may quote the key, and following is no use: 301-303 become a GET
 	// without the JSON-RPC body, 307/308 are not followed without GetBody.
-	resp.Header.Del("Location")
+	// The rpc client puts the body in its error, and that often quotes the target too.
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		resp.Header.Del("Location")
+		resp.Body.Close()
+		resp.Body = http.NoBody
+		resp.ContentLength = 0
+	}
 	return resp, nil
 }

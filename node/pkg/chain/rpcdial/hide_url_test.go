@@ -79,8 +79,9 @@ func TestErrorsHideURL(t *testing.T) {
 			return serve(t, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
 		}, "EOF"},
 		"status, body kept":        {reply(http.StatusTooManyRequests, "", "slow down, see /docs"), "429 Too Many Requests slow down, see /docs"},
-		"redirect 302":             {reply(http.StatusFound, "http://host.invalid/v1/"+fakeKey, ""), "302"},
-		"redirect 307":             {reply(http.StatusTemporaryRedirect, "http://host.invalid/v1/"+fakeKey, ""), "307"},
+		"redirect 301":             {reply(http.StatusMovedPermanently, "/v2/"+fakeKey, `<a href="/v2/`+fakeKey+`">`), "301"},
+		"redirect 302":             {reply(http.StatusFound, "http://host.invalid/v1/"+fakeKey, "Found http://host.invalid/v1/"+fakeKey), "302"},
+		"redirect 307":             {reply(http.StatusTemporaryRedirect, "/v2/"+fakeKey, "see /v2/"+fakeKey), "307"},
 		"redirect to a broken url": {reply(http.StatusFound, "http://host.invalid:"+fakeKey+"/", ""), "302"},
 	} {
 		t.Run(name, func(t *testing.T) {
