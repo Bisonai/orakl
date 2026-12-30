@@ -1,7 +1,10 @@
 package hub
 
 import (
+	"bufio"
 	"encoding/json"
+	"net"
+	"net/http"
 	"sort"
 	"strings"
 
@@ -36,13 +39,36 @@ type ListResultV2 struct {
 	Subscriptions []string `json:"subscriptions"`
 }
 
-// AddClientV2 registers a /v2/ws client.
-func (h *Hub) AddClientV2(client *websocket.Conn) {
+// hijackRecorder keeps the connection websocket.Accept takes over.
+type hijackRecorder struct {
+	http.ResponseWriter
+	conn net.Conn
+}
+
+func (r *hijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(r.ResponseWriter).Hijack()
+	r.conn = conn
+	return conn, rw, err
+}
+
+// AcceptV2 upgrades a /v2/ws request and registers the client.
+func (h *Hub) AcceptV2(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
+	rec := &hijackRecorder{ResponseWriter: w}
+	client, err := websocket.Accept(rec, r, nil)
+	if err != nil {
+		return nil, err
+	}
+	h.addClientV2(client, rec.conn)
+	return client, nil
+}
+
+func (h *Hub) addClientV2(client *websocket.Conn, conn net.Conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if _, ok := h.Clients[client]; !ok {
 		h.Clients[client] = make(map[string]struct{})
 	}
+	h.conns[client] = conn
 	h.senderLocked(client)
 }
 

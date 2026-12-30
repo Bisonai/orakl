@@ -16,6 +16,17 @@ import (
 
 const shutdownTimeout = 5 * time.Second
 
+// As the DAL server (dal/apiv2), for the same reasons; neither ends a stream.
+// Vars so tests can lower them.
+var (
+	readTimeout = 30 * time.Second
+	idleTimeout = 3 * time.Minute
+	// writeTimeout bounds a whole reply, from the request's headers on, so it
+	// must exceed readTimeout and a slow metrics scrape. It does not apply to
+	// streams: handleStream sets its own deadline before each write.
+	writeTimeout = time.Minute
+)
+
 // Run serves until ctx is done, then closes all streams and returns.
 func Run(ctx context.Context, cfg Config) error {
 	if err := cfg.Validate(); err != nil {
@@ -45,13 +56,16 @@ func Run(ctx context.Context, cfg Config) error {
 	public := &http.Server{
 		Handler:           NewServer(hub, cfg),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
 		// streams end when ctx is done, so Shutdown does not wait on them
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", promhttp.Handler())
 	metricsMux.HandleFunc("GET /version", buildinfo.HTTPHandler)
-	metrics := &http.Server{Handler: metricsMux, ReadHeaderTimeout: 10 * time.Second}
+	metrics := &http.Server{Handler: metricsMux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: readTimeout, WriteTimeout: writeTimeout, IdleTimeout: idleTimeout}
 
 	var wg sync.WaitGroup
 	errc := make(chan error, 2)
