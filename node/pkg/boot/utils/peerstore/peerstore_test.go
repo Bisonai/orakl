@@ -159,3 +159,10 @@ func TestOpenFromEnv(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.Close())
 }
+
+func TestOpenUsesOneConnection(t *testing.T) {
+	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	assert.Equal(t, 1, s.db.Stats().MaxOpenConnections)
+}
