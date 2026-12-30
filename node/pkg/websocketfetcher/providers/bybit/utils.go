@@ -13,6 +13,9 @@ func ResponseToFeedData(data Response, feedMap map[string][]int32) ([]*common.Fe
 		return nil, fmt.Errorf("feed not found")
 	}
 
+	if data.Timestamp == nil {
+		return nil, fmt.Errorf("missing timestamp for %s", data.Data.Symbol)
+	}
 	timestamp := time.UnixMilli(*data.Timestamp)
 	value, err := common.PriceStringToFloat64(data.Data.Price)
 	if err != nil {

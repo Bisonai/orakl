@@ -58,6 +58,14 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 }
 
 func (f *BitgetFetcher) handleMessage(ctx context.Context, message map[string]any) error {
+	if message["event"] == "error" {
+		log.Warn().Str("Player", "Bitget").
+			Any("code", message["code"]).
+			Any("message", message["msg"]).
+			Any("arg", message["arg"]).
+			Msg("bitget returned an error response")
+		return nil
+	}
 	if arg, ok := message["arg"].(map[string]any); ok && arg["channel"] == BooksChannel {
 		return f.handleBooks(message)
 	}

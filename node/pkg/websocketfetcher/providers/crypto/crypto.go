@@ -76,6 +76,12 @@ func (f *CryptoDotComFetcher) handleMessage(ctx context.Context, message map[str
 	}
 
 	if response.Result.Channel != "ticker" {
+		if response.Code != 0 {
+			log.Warn().Str("Player", "CryptoDotCom").
+				Any("code", message["code"]).
+				Any("message", message["message"]).
+				Msg("cryptodotcom returned an error response")
+		}
 		return nil
 	}
 

@@ -78,6 +78,12 @@ func (f *XtFetcher) handleMessage(ctx context.Context, message map[string]any) e
 		return f.handleDepth(message)
 	}
 	if raw.Topic != "ticker" {
+		if code, ok := message["code"].(float64); ok && code != 0 {
+			log.Warn().Str("Player", "Xt").
+				Any("code", message["code"]).
+				Any("message", message["msg"]).
+				Msg("xt returned an error response")
+		}
 		return nil
 	}
 

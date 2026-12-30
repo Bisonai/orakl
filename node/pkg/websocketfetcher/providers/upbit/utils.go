@@ -16,6 +16,9 @@ func ResponseToFeedData(data Response, feedMap map[string][]int32) ([]*common.Fe
 	volume := data.AccTradeVolume24h
 
 	splitted := strings.Split(data.Code, "-")
+	if len(splitted) != 2 {
+		return nil, fmt.Errorf("unexpected ticker code %q", data.Code)
+	}
 	base := splitted[1]
 	quote := splitted[0]
 

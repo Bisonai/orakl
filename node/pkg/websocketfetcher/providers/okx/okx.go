@@ -49,6 +49,13 @@ func New(ctx context.Context, opts ...common.FetcherOption) (common.FetcherInter
 }
 
 func (f *OkxFetcher) handleMessage(ctx context.Context, message map[string]any) error {
+	if message["event"] == "error" {
+		log.Warn().Str("Player", "Okx").
+			Any("code", message["code"]).
+			Any("message", message["msg"]).
+			Msg("okx returned an error response")
+		return nil
+	}
 	if arg, ok := message["arg"].(map[string]any); ok && arg["channel"] == BboChannel {
 		return f.handleBbo(message)
 	}

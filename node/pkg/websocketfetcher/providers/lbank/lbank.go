@@ -115,6 +115,11 @@ func (f *LbankFetcher) handleMessage(ctx context.Context, message map[string]any
 		return f.handleDepth(message)
 	}
 	if response.Type != "tick" {
+		if message["status"] == "error" {
+			log.Warn().Str("Player", "Lbank").
+				Any("message", message["message"]).
+				Msg("lbank returned an error response")
+		}
 		return nil
 	}
 	feedDataList, err := ResponseToFeedData(response, f.FeedMap)

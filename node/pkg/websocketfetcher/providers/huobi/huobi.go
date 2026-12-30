@@ -70,6 +70,12 @@ func (f *HuobiFetcher) handleMessage(ctx context.Context, message map[string]any
 		}
 
 		if _, exists := message["tick"]; !exists {
+			if message["status"] == "error" {
+				log.Warn().Str("Player", "Huobi").
+					Any("code", message["err-code"]).
+					Any("message", message["err-msg"]).
+					Msg("huobi returned an error response")
+			}
 			return nil
 		}
 
