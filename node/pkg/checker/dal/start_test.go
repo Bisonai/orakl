@@ -23,6 +23,8 @@ type fakeDal struct {
 	mu     sync.Mutex
 	bundle string
 	known  map[string]bool
+	mute   bool // reply to SUBSCRIBE but push nothing
+	conns  int
 }
 
 func (f *fakeDal) set(bundle string, known ...string) {
@@ -41,6 +43,9 @@ func (f *fakeDal) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.CloseNow() }()
+	f.mu.Lock()
+	f.conns++
+	f.mu.Unlock()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
@@ -64,6 +69,9 @@ func (f *fakeDal) serveWS(w http.ResponseWriter, r *http.Request) {
 			}
 			mu.Unlock()
 			f.mu.Unlock()
+			if wsjson.Write(ctx, conn, map[string]any{"id": 1, "result": map[string]any{"subscribed": req.Params}}) != nil {
+				return
+			}
 		}
 	}()
 	for {
@@ -71,6 +79,12 @@ func (f *fakeDal) serveWS(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-time.After(20 * time.Millisecond):
+		}
+		f.mu.Lock()
+		mute := f.mute
+		f.mu.Unlock()
+		if mute {
+			continue
 		}
 		mu.Lock()
 		symbols := make([]string, 0, len(subscribed))
@@ -207,4 +221,27 @@ func TestSymbolServedLaterIsSubscribed(t *testing.T) {
 
 	f.set(bundle, "BTC-USDT", "NEW-USDT")
 	waitSeries(t, "BTC-USDT,NEW-USDT")
+}
+
+// An open connection without pushes is replaced after the inactivity timeout:
+// replies to repeated SUBSCRIBEs must not keep it alive.
+func TestSilentConnectionIsReplaced(t *testing.T) {
+	origResubscribe, origInactivity := resubscribeInterval, wsInactivityTimeout
+	resubscribeInterval, wsInactivityTimeout = 200*time.Millisecond, time.Second
+	t.Cleanup(func() { resubscribeInterval, wsInactivityTimeout = origResubscribe, origInactivity })
+	f := newFakeDal(t, "0")
+	f.set(`[{"name":"BTC-USDT"},{"name":"ETH-USDT"}]`, "BTC-USDT", "ETH-USDT")
+	startChecker(t)
+	waitSeries(t, "BTC-USDT,ETH-USDT")
+
+	f.mu.Lock()
+	f.mute = true
+	start := f.conns
+	f.mu.Unlock()
+	// twice: the new connection is silent from its start
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.conns >= start+2
+	}, 20*time.Second, 20*time.Millisecond, "silent connection kept")
 }

@@ -135,14 +135,15 @@ func TestSighupKeepsSentinelRunning(t *testing.T) {
 }
 
 func TestConfigErrorIsFatal(t *testing.T) {
-	for name, env := range map[string]string{
-		"missing key":         "DAL_API_KEY=",
-		"unparsable RPC URL":  "JSON_RPC_URL=http://[secret",
-		"RPC URL, no scheme":  "JSON_RPC_URL=rpc.example/secret",
-		"RPC URL, bad scheme": "JSON_RPC_URL=htp://rpc.example/secret",
+	for name, env := range map[string][]string{
+		"missing key":           {"DAL_API_KEY="},
+		"unparsable RPC URL":    {"JSON_RPC_URL=http://[secret"},
+		"RPC URL, no scheme":    {"JSON_RPC_URL=rpc.example/secret"},
+		"RPC URL, bad scheme":   {"JSON_RPC_URL=htp://rpc.example/secret"},
+		"bad wallets, RPC down": {"BALANCE_WALLETS=x", "JSON_RPC_URL=ws://127.0.0.1:1"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := startSentinel(t, "ok", env)
+			c := startSentinel(t, "ok", env...)
 			select {
 			case <-c.exited:
 				require.Equal(t, 1, c.cmd.ProcessState.ExitCode())

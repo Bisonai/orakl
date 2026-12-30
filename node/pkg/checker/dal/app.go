@@ -179,7 +179,9 @@ type wsCheck struct {
 // follow reconnects with a new subscription when the expected symbols changed.
 // Otherwise it subscribes silent symbols again every resubscribeInterval: the
 // DAL ignores symbols it does not serve yet, e.g. when it reloads the config
-// later than the sentinel.
+// later than the sentinel. If all are silent it sends nothing: the reply would
+// count as activity and keep a dead connection from the inactivity reconnect
+// (which subscribes everything again).
 func (w *wsCheck) follow(ctx context.Context, expected map[string]struct{}) error {
 	symbols := slices.Sorted(maps.Keys(expected))
 	if slices.Equal(symbols, w.symbols) {
@@ -187,7 +189,7 @@ func (w *wsCheck) follow(ctx context.Context, expected map[string]struct{}) erro
 			return nil
 		}
 		w.subscribedAt = time.Now()
-		if silent := updateTimes.silent(symbols, resubscribeInterval); len(silent) > 0 {
+		if silent := updateTimes.silent(symbols, resubscribeInterval); len(silent) > 0 && len(silent) < len(symbols) {
 			writeCtx, cancel := context.WithTimeout(ctx, wsWriteTimeout)
 			defer cancel()
 			if err := w.helper.Write(writeCtx, subscribeMsg(silent)); err != nil {
@@ -202,6 +204,7 @@ func (w *wsCheck) follow(ctx context.Context, expected map[string]struct{}) erro
 		wss.WithEndpoint(w.endpoint),
 		wss.WithSubscriptions([]interface{}{subscribeMsg(symbols)}),
 		wss.WithRequestHeaders(map[string]string{"X-API-Key": w.key}),
+		wss.WithInactivityTimeout(wsInactivityTimeout),
 	)
 	if err != nil {
 		return err

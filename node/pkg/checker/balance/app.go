@@ -24,12 +24,6 @@ func setUp() error {
 		return err
 	}
 
-	err = setClient(jsonRpcUrl)
-	if err != nil {
-		log.Error().Err(err).Msg("Error setting up client")
-		return err
-	}
-
 	wallets, err = ParseWallets(os.Getenv(EnvWallets))
 	if err != nil {
 		log.Error().Err(err).Msg("Error loading wallets")
@@ -37,6 +31,13 @@ func setUp() error {
 	}
 	registerWalletMetrics(wallets)
 	log.Info().Int("wallets", len(wallets)).Msg("Loaded balance wallets")
+
+	// last: a config error must show on the first run, also with the RPC down
+	err = setClient(jsonRpcUrl)
+	if err != nil {
+		log.Error().Err(err).Msg("Error setting up client")
+		return err
+	}
 	return nil
 }
 
@@ -55,6 +56,7 @@ func Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	defer kaiaClient.Close()
 	log.Info().Msg("Starting balance checker")
 	checkTicker := time.NewTicker(BalanceCheckInterval)
 	defer checkTicker.Stop()
