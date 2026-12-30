@@ -2,12 +2,13 @@ package balance
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"os"
 	"time"
 
+	"bisonai.com/orakl/node/pkg/checker"
 	"github.com/kaiachain/kaia/client"
 	"github.com/kaiachain/kaia/common"
 	"github.com/rs/zerolog/log"
@@ -18,24 +19,25 @@ func init() {
 }
 
 func setUp() error {
-	jsonRpcUrl := os.Getenv("JSON_RPC_URL")
-	if jsonRpcUrl == "" {
-		return errors.New("JSON_RPC_URL not found")
-	}
-
-	err := setClient(jsonRpcUrl)
+	jsonRpcUrl, err := checker.RPCURL()
 	if err != nil {
-		log.Error().Err(err).Msg("Error setting up client")
 		return err
 	}
 
 	wallets, err = ParseWallets(os.Getenv(EnvWallets))
 	if err != nil {
 		log.Error().Err(err).Msg("Error loading wallets")
-		return err
+		return fmt.Errorf("%w: %w", checker.ErrConfig, err)
 	}
 	registerWalletMetrics(wallets)
 	log.Info().Int("wallets", len(wallets)).Msg("Loaded balance wallets")
+
+	// last: a config error must show on the first run, also with the RPC down
+	err = setClient(jsonRpcUrl)
+	if err != nil {
+		log.Error().Err(err).Msg("Error setting up client")
+		return err
+	}
 	return nil
 }
 
@@ -54,6 +56,7 @@ func Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	defer kaiaClient.Close()
 	log.Info().Msg("Starting balance checker")
 	checkTicker := time.NewTicker(BalanceCheckInterval)
 	defer checkTicker.Stop()
@@ -70,16 +73,7 @@ func Start(ctx context.Context) error {
 }
 
 func loadEnvs() {
-	BalanceCheckInterval = 60 * time.Second
-
-	checkInterval := os.Getenv("BALANCE_CHECK_INTERVAL")
-	parsedCheckInterval, err := time.ParseDuration(checkInterval)
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to parse BALANCE_CHECK_INTERVAL, using default 10s")
-	} else {
-		BalanceCheckInterval = parsedCheckInterval
-	}
-
+	BalanceCheckInterval = checker.Interval("BALANCE_CHECK_INTERVAL", 60*time.Second)
 }
 
 func getBalance(ctx context.Context, address common.Address) (float64, error) {

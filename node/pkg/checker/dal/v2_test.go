@@ -56,7 +56,9 @@ func wsMsg(t *testing.T, raw string) map[string]interface{} {
 
 // Only v2 update events refresh a symbol's push time; snapshots and replies don't.
 func TestHandleWsMessageV2(t *testing.T) {
-	updateTimes = newUpdateTimes(apiV2)
+	updateTimes.mu.Lock()
+	clear(updateTimes.lastUpdates)
+	updateTimes.mu.Unlock()
 	ctx := context.Background()
 
 	for _, raw := range []string{

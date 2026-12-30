@@ -3,15 +3,24 @@ package dal
 import (
 	"sync"
 	"time"
+
+	"bisonai.com/orakl/node/pkg/wss"
 )
 
 const (
 	DefaultDalCheckInterval = 10 * time.Second
 
 	RestTimeout = 10 * time.Second
+
+	wsWriteTimeout = 5 * time.Second
 )
 
 var (
+	// resubscribeInterval is how often silent symbols are subscribed again
+	// (var so tests can shrink it).
+	resubscribeInterval = time.Minute
+	wsInactivityTimeout = wss.DefaultInactivityTimeout
+
 	updateTimes = newUpdateTimes(apiV2)
 )
 

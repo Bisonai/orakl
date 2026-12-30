@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bisonai.com/orakl/node/pkg/chain/utils"
+	"bisonai.com/orakl/node/pkg/checker"
 	"bisonai.com/orakl/node/pkg/utils/configfetch"
 	"bisonai.com/orakl/node/pkg/utils/configreload"
 	kaia "github.com/kaiachain/kaia"
@@ -28,20 +29,30 @@ import (
 )
 
 const (
+	// CheckerName labels orakl_sentinel_checker_failures_total.
+	CheckerName = "onchain"
+
 	IntervalEnv         = "ONCHAIN_CHECK_INTERVAL"
 	DefaultPollInterval = 10 * time.Second
-	// MaxBlockRange bounds one eth_getLogs call. After a longer outage the reader
+	// MaxBlockRange bounds the blocks one poll reads. After a longer outage the reader
 	// skips ahead; every feed updates well within this window (~1000 s).
 	MaxBlockRange = 1000
+	// pollChunk bounds one eth_getLogs call. Progress is kept per chunk, so a
+	// catch-up too slow for one poll deadline continues on the next poll.
+	pollChunk = 100
 	// rpcConcurrency bounds parallel eth_calls when (re)loading feeds and
 	// parallel header reads per poll.
 	rpcConcurrency = 8
 	// minPollTimeout is the smallest per-poll deadline, so a catch-up poll over
 	// MaxBlockRange blocks can finish even with a short interval.
 	minPollTimeout = 30 * time.Second
+	// defaultApplyTimeout bounds one ApplyConfigs (all of its eth_calls).
+	defaultApplyTimeout = 2 * time.Minute
 )
 
-var errMissingEnv = errors.New("missing env")
+// hup is registered once at process start, so SIGHUP is never fatal and a
+// restarted checker keeps receiving it.
+var hup = configreload.NotifyHUP()
 
 // Config is the subset of an orakl-config feed entry the reader needs.
 type Config struct {
@@ -68,6 +79,7 @@ type Reader struct {
 
 	feedsABI       *abi.ABI
 	latestRoundABI *abi.ABI
+	applyTimeout   time.Duration
 
 	mu        sync.Mutex
 	byAddress map[common.Address]feed
@@ -78,10 +90,13 @@ type Reader struct {
 // Start runs the reader until ctx is done. Env: JSON_RPC_URL,
 // SUBMISSION_PROXY_CONTRACT, CHAIN (default kairos), ONCHAIN_CHECK_INTERVAL.
 func Start(ctx context.Context) error {
-	rpcURL := os.Getenv("JSON_RPC_URL")
+	rpcURL, err := checker.RPCURL()
+	if err != nil {
+		return err
+	}
 	proxy := os.Getenv("SUBMISSION_PROXY_CONTRACT")
-	if rpcURL == "" || proxy == "" {
-		return fmt.Errorf("%w: JSON_RPC_URL and SUBMISSION_PROXY_CONTRACT are required", errMissingEnv)
+	if proxy == "" {
+		return fmt.Errorf("%w: SUBMISSION_PROXY_CONTRACT not found", checker.ErrConfig)
 	}
 	chain := os.Getenv("CHAIN")
 	if chain == "" {
@@ -104,18 +119,60 @@ func Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("fetch feed config: %w", err)
 	}
-	if err := r.ApplyConfigs(ctx, configs); err != nil {
-		return err
+	return r.start(ctx, path, configs)
+}
+
+// start loads configs, follows their reloads and polls until ctx is done.
+func (r *Reader) start(ctx context.Context, path string, configs []Config) error {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+		r.deleteMetrics()
+	}()
+	// A slow RPC may need more than one deadline: go on while each attempt gets
+	// further (a restart would begin from scratch).
+	for {
+		before := r.progress(configs)
+		err := r.ApplyConfigs(ctx, configs)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, context.DeadlineExceeded) || r.progress(configs) == before {
+			return err
+		}
+		log.Warn().Str("Player", "OnchainChecker").Err(err).Msg("loading feeds is slow, continuing")
 	}
 
 	reloader := configreload.New(path, len(configs), func(c Config) string { return c.Name }, r.ApplyConfigs)
-	go reloader.Run(ctx, configreload.Interval(), nil)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_ = checker.Run(ctx, CheckerName, func(ctx context.Context) error {
+			reloader.Run(ctx, configreload.Interval(), hup)
+			return nil
+		})
+	}()
 
 	interval := pollInterval()
 	log.Info().Str("Player", "OnchainChecker").Int("feeds", len(configs)).Dur("interval", interval).Msg("on-chain reader started")
 
 	r.run(ctx, interval, pollTimeout(interval))
 	return nil
+}
+
+// progress counts the resolved addresses and seeded feeds.
+func (r *Reader) progress(configs []Config) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := len(r.addrCache)
+	for _, c := range configs {
+		if _, seeded := answers.get(c.Name); seeded {
+			n++
+		}
+	}
+	return n
 }
 
 // pollTimeout bounds one Poll (all of its RPC calls) so a hung call cannot
@@ -172,6 +229,7 @@ func NewReader(c chainClient, proxy common.Address) (*Reader, error) {
 		proxy:          proxy,
 		feedsABI:       feedsABI,
 		latestRoundABI: latestRoundABI,
+		applyTimeout:   defaultApplyTimeout,
 		byAddress:      map[common.Address]feed{},
 		addrCache:      map[string]common.Address{},
 	}, nil
@@ -180,8 +238,12 @@ func NewReader(c chainClient, proxy common.Address) (*Reader, error) {
 // ApplyConfigs resolves feed addresses via SubmissionProxy.feeds(keccak256(name))
 // and seeds metrics from latestRoundData. Feeds that are not registered on-chain
 // are skipped; feeds that disappeared from the config are dropped. Resolved
-// addresses are cached, so a reload only queries new names.
+// addresses are cached, so a reload only queries new names and feeds without a
+// value yet. It fails if no feed is registered (there would be nothing to
+// monitor) or after applyTimeout; calling it again continues where it stopped.
 func (r *Reader) ApplyConfigs(ctx context.Context, configs []Config) error {
+	ctx, cancel := context.WithTimeout(ctx, r.applyTimeout)
+	defer cancel()
 	addrs := make([]common.Address, len(configs))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(rpcConcurrency)
@@ -193,15 +255,20 @@ func (r *Reader) ApplyConfigs(ctx context.Context, configs []Config) error {
 			addrs[i] = cached
 			continue
 		}
-		g.Go(func() error {
+		g.Go(checker.Safe(CheckerName, func() error {
 			addr, err := r.resolve(gctx, cfg.Name)
 			if err != nil {
 				rpcErrorsCounter.WithLabelValues("feeds").Inc()
 				return fmt.Errorf("resolve %s: %w", cfg.Name, err)
 			}
 			addrs[i] = addr
+			if addr != (common.Address{}) { // may be registered later
+				r.mu.Lock()
+				r.addrCache[cfg.Name] = addr
+				r.mu.Unlock()
+			}
 			return nil
-		})
+		}))
 	}
 	if err := g.Wait(); err != nil {
 		return err
@@ -219,13 +286,13 @@ func (r *Reader) ApplyConfigs(ctx context.Context, configs []Config) error {
 		}
 		next[addrs[i]] = f
 	}
+	if len(next) == 0 {
+		return fmt.Errorf("none of %d configured feeds is registered in SubmissionProxy", len(configs))
+	}
 
 	r.mu.Lock()
 	prev := r.byAddress
 	r.byAddress = next
-	for _, f := range next {
-		r.addrCache[f.name] = f.address
-	}
 	r.mu.Unlock()
 
 	for addr, f := range prev {
@@ -236,22 +303,36 @@ func (r *Reader) ApplyConfigs(ctx context.Context, configs []Config) error {
 
 	var seeds errgroup.Group
 	seeds.SetLimit(rpcConcurrency)
-	for addr, f := range next {
+	for _, f := range next {
 		expectedIntervalGauge.WithLabelValues(f.name).Set(f.interval.Seconds())
-		if _, known := prev[addr]; known {
+		if _, seeded := answers.get(f.name); seeded {
 			continue
 		}
-		seeds.Go(func() error {
+		seeds.Go(checker.Safe(CheckerName, func() error {
 			if err := r.seed(ctx, f); err != nil {
 				rpcErrorsCounter.WithLabelValues("latestRoundData").Inc()
 				log.Warn().Str("Player", "OnchainChecker").Str("feed", f.name).Err(err).Msg("latestRoundData failed")
 			}
 			return nil
-		})
+		}))
 	}
 	_ = seeds.Wait()
 	feedsGauge.Set(float64(len(next)))
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("seed feeds: %w", err)
+	}
 	return nil
+}
+
+// deleteMetrics drops the per-feed series: nobody updates them once the reader
+// stopped, so every feed would look stale on-chain.
+func (r *Reader) deleteMetrics() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, f := range r.byAddress {
+		deleteFeedMetrics(f.name)
+	}
+	feedsGauge.Set(0)
 }
 
 func (r *Reader) resolve(ctx context.Context, name string) (common.Address, error) {
@@ -304,7 +385,7 @@ func (r *Reader) call(ctx context.Context, a *abi.ABI, method string, to common.
 }
 
 // Poll processes FeedUpdated logs from the last processed block up to head.
-// On error nothing is advanced, so the same range is retried next time.
+// On error the finished chunks are kept and the rest is retried next time.
 func (r *Reader) Poll(ctx context.Context) error {
 	headBig, err := r.client.BlockNumber(ctx)
 	if err != nil {
@@ -333,9 +414,20 @@ func (r *Reader) Poll(ctx context.Context) error {
 		from = head - MaxBlockRange + 1
 	}
 
+	for start := from; start <= head; start += pollChunk {
+		if err := r.pollRange(ctx, addrs, start, min(start+pollChunk-1, head)); err != nil {
+			return err
+		}
+	}
+	lastPollSuccessGauge.SetToCurrentTime()
+	return nil
+}
+
+// pollRange processes the logs of blocks from..to and advances lastBlock.
+func (r *Reader) pollRange(ctx context.Context, addrs []common.Address, from, to uint64) error {
 	logs, err := r.client.FilterLogs(ctx, kaia.FilterQuery{
 		FromBlock: new(big.Int).SetUint64(from),
-		ToBlock:   new(big.Int).SetUint64(head),
+		ToBlock:   new(big.Int).SetUint64(to),
 		Addresses: addrs,
 		Topics:    [][]common.Hash{{utils.FeedUpdatedTopic}},
 	})
@@ -350,13 +442,14 @@ func (r *Reader) Poll(ctx context.Context) error {
 		return err
 	}
 
-	r.mu.Lock()
-	r.processLogs(logs, times)
-	r.lastBlock = head
-	r.mu.Unlock()
+	func() {
+		r.mu.Lock()
+		defer r.mu.Unlock() // a panic must not leave r locked for deleteMetrics
+		r.processLogs(logs, times)
+		r.lastBlock = to
+	}()
 
-	lastBlockGauge.Set(float64(head))
-	lastPollSuccessGauge.SetToCurrentTime()
+	lastBlockGauge.Set(float64(to))
 	return nil
 }
 
@@ -370,16 +463,17 @@ func (r *Reader) blockTimes(ctx context.Context, logs []types.Log) (map[uint64]i
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(rpcConcurrency)
 	for n := range blocks {
-		g.Go(func() error {
+		g.Go(checker.Safe(CheckerName, func() error {
 			h, err := r.client.HeaderByNumber(gctx, new(big.Int).SetUint64(n))
 			if err != nil {
 				return err
 			}
+			at := h.Time.Int64() // may panic: not under mu
 			mu.Lock()
-			times[n] = h.Time.Int64()
+			times[n] = at
 			mu.Unlock()
 			return nil
-		})
+		}))
 	}
 	if err := g.Wait(); err != nil {
 		return nil, err
