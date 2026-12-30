@@ -8,11 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
-	"strings"
 
-	_ "modernc.org/sqlite" // pure-Go SQLite driver, registers "sqlite"
+	"bisonai.com/orakl/node/pkg/utils/sqlitedb"
 )
 
 // EnvPath is the env var holding the SQLite file path.
@@ -56,22 +54,9 @@ func OpenFromEnv(ctx context.Context, mustExist bool) (*Store, error) {
 
 // Open opens (creating if missing) the SQLite file at path and ensures the schema.
 func Open(ctx context.Context, path string) (*Store, error) {
-	// SQLite decodes '%HH' in file: URIs, so '%' would open a different file.
-	if strings.ContainsAny(path, "?#%") {
-		return nil, fmt.Errorf("key store path %q must not contain '?', '#' or '%%'", path)
-	}
-	q := url.Values{}
-	q.Add("_pragma", "busy_timeout(5000)")
-	q.Add("_pragma", "journal_mode(WAL)")
-	dsn := "file:" + path + "?" + q.Encode()
-
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sqlitedb.Open(ctx, path, schema)
 	if err != nil {
-		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
-	}
-	if _, err = db.ExecContext(ctx, schema); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("init sqlite schema %s: %w", path, err)
+		return nil, fmt.Errorf("key store: %w", err)
 	}
 	return &Store{db: db}, nil
 }
