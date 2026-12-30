@@ -90,10 +90,13 @@ type Reader struct {
 // Start runs the reader until ctx is done. Env: JSON_RPC_URL,
 // SUBMISSION_PROXY_CONTRACT, CHAIN (default kairos), ONCHAIN_CHECK_INTERVAL.
 func Start(ctx context.Context) error {
-	rpcURL := os.Getenv("JSON_RPC_URL")
+	rpcURL, err := checker.RPCURL()
+	if err != nil {
+		return err
+	}
 	proxy := os.Getenv("SUBMISSION_PROXY_CONTRACT")
-	if rpcURL == "" || proxy == "" {
-		return fmt.Errorf("%w: JSON_RPC_URL and SUBMISSION_PROXY_CONTRACT are required", checker.ErrConfig)
+	if proxy == "" {
+		return fmt.Errorf("%w: SUBMISSION_PROXY_CONTRACT not found", checker.ErrConfig)
 	}
 	chain := os.Getenv("CHAIN")
 	if chain == "" {

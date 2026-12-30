@@ -56,22 +56,14 @@ func setUp() error {
 	if chain == "" {
 		chain = "kairos"
 	}
-	HealthCheckInterval = 10 * time.Second
-
-	interval := os.Getenv("HEALTH_CHECK_INTERVAL")
-	parsedInterval, err := time.ParseDuration(interval)
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to parse HEALTH_CHECK_INTERVAL, using default 10s")
-	} else {
-		HealthCheckInterval = parsedInterval
-	}
+	HealthCheckInterval = checker.Interval("HEALTH_CHECK_INTERVAL", 10*time.Second)
 
 	raw, ok := selectHealthCheckJSON(chain)
 	if !ok {
 		log.Error().Str("chain", chain).Msg("Invalid chain")
 		return fmt.Errorf("%w: invalid chain %s", checker.ErrConfig, chain)
 	}
-	if err = json.Unmarshal(raw, &HealthCheckUrls); err != nil {
+	if err := json.Unmarshal(raw, &HealthCheckUrls); err != nil {
 		log.Error().Err(err).Msg("Failed to unmarshal healthcheck.json")
 		return err
 	}

@@ -24,12 +24,7 @@ type peerCountResponse struct {
 }
 
 func setUp() error {
-	var err error
-	peerCheckInterval, err = time.ParseDuration(os.Getenv("PEER_CHECK_INTERVAL"))
-	if err != nil {
-		peerCheckInterval = DEFAULT_PEER_CHECK_INTERVAL
-		log.Info().Err(err).Dur("peerCheckInterval", peerCheckInterval).Msg("Using default peer check interval of 10s")
-	}
+	peerCheckInterval = checker.Interval("PEER_CHECK_INTERVAL", DEFAULT_PEER_CHECK_INTERVAL)
 
 	if os.Getenv("ORAKL_NODE_ADMIN_URL") == "" {
 		return fmt.Errorf("%w: ORAKL_NODE_ADMIN_URL not found", checker.ErrConfig)

@@ -654,7 +654,7 @@ SUBMISSION_PROXY_CONTRACT=
 
 ## Checkers
 
-A checker that panics or stops with an error is restarted with backoff (5 s to 1 min) while the others keep running; `orakl_sentinel_checker_failures_total{checker,reason}` (reason `panic` / `error`) counts it, so alert on its increase. Only a missing or invalid setting at startup exits the process. `SIGHUP` reloads the feed config of the DAL and onchain checkers.
+A checker that panics or stops with an error is restarted with backoff (5 s to 1 min) while the others keep running; `orakl_sentinel_checker_failures_total{checker,reason}` (reason `panic` / `error`) counts it, so alert on its increase. Only a missing required setting, or a malformed `JSON_RPC_URL`, `BALANCE_WALLETS`, `CHAIN` or `PROXIES`, exits the process at startup; an unreachable RPC is retried. An invalid or non-positive check interval falls back to its default with a warning. `SIGHUP` reloads the feed config of the DAL and onchain checkers.
 
 ### Health Checker
 

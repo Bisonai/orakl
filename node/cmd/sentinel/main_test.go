@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net"
@@ -44,6 +45,7 @@ type child struct {
 	cmd    *exec.Cmd
 	url    string
 	exited chan struct{}
+	output bytes.Buffer // read only after exited
 }
 
 // startSentinel runs main() in a child process whose checkers reach nothing.
@@ -70,6 +72,7 @@ func startSentinel(t *testing.T, mode string, extraEnv ...string) *child {
 		"HEALTH_CHECK_INTERVAL=1h",
 		"BALANCE_CHECK_INTERVAL=1h",
 	}, extraEnv...)
+	c.cmd.Stdout, c.cmd.Stderr = &c.output, &c.output
 	require.NoError(t, c.cmd.Start())
 	go func() {
 		_ = c.cmd.Wait()
@@ -86,7 +89,7 @@ func startSentinel(t *testing.T, mode string, extraEnv ...string) *child {
 // must stay up meanwhile.
 func (c *child) waitMetric(t *testing.T, prefix string) {
 	t.Helper()
-	deadline := time.After(30 * time.Second)
+	deadline := time.After(20 * time.Second)
 	for {
 		if resp, err := http.Get(c.url + "/metrics"); err == nil {
 			body, _ := io.ReadAll(resp.Body)
@@ -132,11 +135,42 @@ func TestSighupKeepsSentinelRunning(t *testing.T) {
 }
 
 func TestConfigErrorIsFatal(t *testing.T) {
-	c := startSentinel(t, "ok", "DAL_API_KEY=")
-	select {
-	case <-c.exited:
-		require.Equal(t, 1, c.cmd.ProcessState.ExitCode())
-	case <-time.After(30 * time.Second):
-		t.Fatal("sentinel runs without DAL_API_KEY")
+	for name, env := range map[string]string{
+		"missing key":         "DAL_API_KEY=",
+		"unparsable RPC URL":  "JSON_RPC_URL=http://[secret",
+		"RPC URL, no scheme":  "JSON_RPC_URL=rpc.example/secret",
+		"RPC URL, bad scheme": "JSON_RPC_URL=htp://rpc.example/secret",
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := startSentinel(t, "ok", env)
+			select {
+			case <-c.exited:
+				require.Equal(t, 1, c.cmd.ProcessState.ExitCode())
+				require.NotContains(t, c.output.String(), "secret")
+			case <-time.After(10 * time.Second):
+				t.Fatalf("sentinel runs with %s", env)
+			}
+		})
+	}
+}
+
+// Dialing a dead ws:// endpoint fails right away, unlike http://.
+func TestUnreachableRPCIsRetried(t *testing.T) {
+	c := startSentinel(t, "ok", "JSON_RPC_URL=ws://127.0.0.1:1", "RUN_ONCHAIN_CHECKER=true")
+	c.waitMetric(t, `orakl_sentinel_checker_failures_total{checker="balance",reason="error"} 1`)
+	c.waitMetric(t, `orakl_sentinel_checker_failures_total{checker="onchain",reason="error"} 1`)
+	c.requireRunning(t, 200*time.Millisecond)
+}
+
+func TestInvalidIntervalUsesDefault(t *testing.T) {
+	for _, v := range []string{"0s", "-1s", "x"} {
+		t.Run(v, func(t *testing.T) {
+			c := startSentinel(t, "ok", "BALANCE_CHECK_INTERVAL="+v, "HEALTH_CHECK_INTERVAL="+v, "PEER_CHECK_INTERVAL="+v, "DAL_CHECK_INTERVAL="+v)
+			c.waitMetric(t, "orakl_balance_minimum_kaia")
+			c.requireRunning(t, time.Second)
+			for _, name := range []string{"balance", "health", "peers", "dal"} {
+				c.waitMetric(t, `orakl_sentinel_checker_failures_total{checker="`+name+`",reason="panic"} 0`)
+			}
+		})
 	}
 }

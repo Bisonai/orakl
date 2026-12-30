@@ -54,10 +54,7 @@ func (u *UpdateTimes) exportLastUpdates(expected map[string]struct{}) {
 }
 
 func Start(ctx context.Context) error {
-	interval, err := time.ParseDuration(os.Getenv("DAL_CHECK_INTERVAL"))
-	if err != nil {
-		interval = DefaultDalCheckInterval
-	}
+	interval := checker.Interval("DAL_CHECK_INTERVAL", DefaultDalCheckInterval)
 
 	chain := os.Getenv("CHAIN")
 	if chain == "" {

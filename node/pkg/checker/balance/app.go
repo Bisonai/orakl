@@ -19,12 +19,12 @@ func init() {
 }
 
 func setUp() error {
-	jsonRpcUrl := os.Getenv("JSON_RPC_URL")
-	if jsonRpcUrl == "" {
-		return fmt.Errorf("%w: JSON_RPC_URL not found", checker.ErrConfig)
+	jsonRpcUrl, err := checker.RPCURL()
+	if err != nil {
+		return err
 	}
 
-	err := setClient(jsonRpcUrl)
+	err = setClient(jsonRpcUrl)
 	if err != nil {
 		log.Error().Err(err).Msg("Error setting up client")
 		return err
@@ -71,16 +71,7 @@ func Start(ctx context.Context) error {
 }
 
 func loadEnvs() {
-	BalanceCheckInterval = 60 * time.Second
-
-	checkInterval := os.Getenv("BALANCE_CHECK_INTERVAL")
-	parsedCheckInterval, err := time.ParseDuration(checkInterval)
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to parse BALANCE_CHECK_INTERVAL, using default 10s")
-	} else {
-		BalanceCheckInterval = parsedCheckInterval
-	}
-
+	BalanceCheckInterval = checker.Interval("BALANCE_CHECK_INTERVAL", 60*time.Second)
 }
 
 func getBalance(ctx context.Context, address common.Address) (float64, error) {

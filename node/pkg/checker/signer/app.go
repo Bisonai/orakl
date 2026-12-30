@@ -41,9 +41,9 @@ var (
 func setUp(ctx context.Context) error {
 	signerCheckInterval = parseSignerCheckInterval(os.Getenv("SIGNER_CHECK_INTERVAL"))
 
-	jsonRpcUrl = os.Getenv("JSON_RPC_URL")
-	if jsonRpcUrl == "" {
-		return fmt.Errorf("%w: JSON_RPC_URL not found", checker.ErrConfig)
+	var err error
+	if jsonRpcUrl, err = checker.RPCURL(); err != nil {
+		return err
 	}
 
 	submissionProxyContractAddr = os.Getenv("SUBMISSION_PROXY_CONTRACT")
