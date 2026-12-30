@@ -407,3 +407,51 @@ func TestSlowClientDoesNotDelayOthers(t *testing.T) {
 	}
 	require.Eventually(t, func() bool { return subscriptionsOf(h, "A-B") == 1 }, bound, 10*time.Millisecond, "slow client not dropped")
 }
+
+// Requests still read from a client the hub already dropped must not
+// re-register it while its close handshake runs.
+func TestDroppedClientNotReAdded(t *testing.T) {
+	requests := map[string]func(h *Hub, c *websocket.Conn){
+		"SUBSCRIBE":          func(h *Hub, c *websocket.Conn) { assert.Equal(t, 0, h.SubscribeV2(c, nil, []string{"A-B"})) },
+		"UNSUBSCRIBE":        func(h *Hub, c *websocket.Conn) { h.UnsubscribeV2(c, nil, []string{"A-B"}) },
+		"LIST_SUBSCRIPTIONS": func(h *Hub, c *websocket.Conn) { h.ListSubscriptionsV2(c, nil) },
+		"invalid":            func(h *Hub, c *websocket.Conn) { h.ReplyErrorV2(c, nil, "invalid_request", "") },
+	}
+	drops := map[string]func(h *Hub, c *websocket.Conn){
+		"cleanup":    func(h *Hub, _ *websocket.Conn) { h.cleanup() },
+		"dropClient": func(h *Hub, c *websocket.Conn) { h.dropClient(c, websocket.StatusPolicyViolation, "send queue full") },
+	}
+	for dropName, drop := range drops {
+		for reqName, request := range requests {
+			t.Run(dropName+"/"+reqName, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				h := NewHub(map[string]struct{}{"A-B": {}})
+				h.Start(ctx, &collector.Collector{})
+				srv := wsServer(t, h)
+				// never reads, so the close handshake stays open
+				peer, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):], nil)
+				require.NoError(t, err)
+				defer peer.CloseNow()
+
+				var client *websocket.Conn
+				require.Eventually(t, func() bool {
+					h.mu.RLock()
+					defer h.mu.RUnlock()
+					for c := range h.Clients {
+						client = c
+					}
+					return client != nil
+				}, 2*time.Second, 5*time.Millisecond)
+
+				drop(h, client)
+				request(h, client)
+
+				h.mu.RLock()
+				defer h.mu.RUnlock()
+				assert.Empty(t, h.Clients, "closing client registered again")
+				assert.Empty(t, h.senders, "writer started for a closing client")
+			})
+		}
+	}
+}

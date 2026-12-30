@@ -86,8 +86,9 @@ func (h *Hub) SubscribeV2(client *websocket.Conn, id json.RawMessage, params []s
 	h.mu.Lock()
 	subscriptions, ok := h.Clients[client]
 	if !ok {
-		subscriptions = map[string]struct{}{}
-		h.Clients[client] = subscriptions
+		// dropped and being closed: clients are registered before their first read
+		h.mu.Unlock()
+		return 0
 	}
 	result := SubscribeResultV2{Subscribed: []string{}, Invalid: []string{}}
 	var added []string
@@ -175,9 +176,13 @@ func (h *Hub) enqueue(client *websocket.Conn, msgs ...any) {
 }
 
 // enqueueLocked queues msgs for client in order and reports whether its queue
-// was full (the rest are not queued). h.mu must be held for writing.
+// was full (the rest are not queued). Nothing is queued for a client the hub
+// dropped. h.mu must be held for writing.
 func (h *Hub) enqueueLocked(client *websocket.Conn, msgs ...any) bool {
-	send := h.senderLocked(client)
+	send, ok := h.senders[client]
+	if !ok {
+		return false
+	}
 	for _, msg := range msgs {
 		select {
 		case send <- msg:
