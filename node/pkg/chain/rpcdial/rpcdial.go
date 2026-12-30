@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/kaiachain/kaia/client"
 	"github.com/kaiachain/kaia/networks/rpc"
 )
 
@@ -64,16 +65,35 @@ func newHTTPClient() *http.Client {
 
 // DialContext mirrors rpc.DialContext but, for http/https endpoints, dials over
 // a client whose transport makes an HTTP/2 GOAWAY a transparent retry. Other
-// schemes (ws, ipc, stdio) fall back to rpc.DialContext unchanged.
+// schemes (ws, ipc, stdio) fall back to rpc.DialContext. Transport errors,
+// also those of later calls, hold at most scheme and host of rawurl: the rest may
+// be an API key. A server's reply is passed on as is.
 func DialContext(ctx context.Context, rawurl string) (*rpc.Client, error) {
 	u, err := url.Parse(rawurl)
 	if err != nil {
-		return nil, err
+		return nil, errParse
 	}
 	switch u.Scheme {
 	case "http", "https":
-		return rpc.DialHTTPWithClient(rawurl, newHTTPClient())
-	default:
+		hc := newHTTPClient()
+		hc.Transport = endpointRoundTripper{base: hc.Transport, endpoint: u}
+		return rpc.DialHTTPWithClient((&url.URL{Scheme: u.Scheme, Host: u.Host}).String(), hc)
+	case "ws", "wss":
 		return rpc.DialContext(ctx, rawurl)
+	default:
+		c, err := rpc.DialContext(ctx, rawurl)
+		if err != nil {
+			return nil, errDial // quotes rawurl as a file path
+		}
+		return c, nil
 	}
+}
+
+// DialClient is client.DialContext over DialContext.
+func DialClient(ctx context.Context, rawurl string) (*client.Client, error) {
+	c, err := DialContext(ctx, rawurl)
+	if err != nil {
+		return nil, err
+	}
+	return client.NewClient(c), nil
 }

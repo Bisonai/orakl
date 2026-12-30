@@ -9,6 +9,7 @@ import (
 	"time"
 
 	adminmetrics "bisonai.com/orakl/node/pkg/admin/metrics"
+	"bisonai.com/orakl/node/pkg/chain/rpcdial"
 	"github.com/kaiachain/kaia/client"
 	"github.com/kaiachain/kaia/common"
 	"github.com/rs/zerolog/log"
@@ -70,7 +71,7 @@ func StartBalancePoller(ctx context.Context, rpcURL string, address func() (comm
 	go poll(ctx, interval, func(ctx context.Context) {
 		if c == nil {
 			var err error
-			c, err = client.DialContext(ctx, rpcURL)
+			c, err = rpcdial.DialClient(ctx, rpcURL)
 			if err != nil {
 				rpcError(RPCMethodDial)
 				log.Warn().Err(err).Msg("failed to dial RPC for fee payer balance")
