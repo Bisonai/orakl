@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -37,6 +38,10 @@ var (
 	// front (defaults range from about 1 to 10+ min), else a request can hit a
 	// connection being closed.
 	idleTimeout = 3 * time.Minute
+	// writeStallTimeout closes a connection whose client accepts no data for
+	// this long during a write. The kernel reports progress in steps of up to a
+	// third of the send buffer (~1 MB), so a slow link needs a generous value.
+	writeStallTimeout = 2 * time.Minute
 )
 
 const (
@@ -85,8 +90,8 @@ func Start(ctx context.Context, opts ...ServerV2Option) error {
 	}
 	httpServer := &http.Server{
 		Handler: wsServer,
-		// no WriteTimeout: responses may be slow. /v2/ws is unaffected, a hijacked
-		// connection has its deadlines cleared.
+		// no WriteTimeout: responses may be slow, writeStallLimiter bounds them.
+		// /v2/ws is unaffected, a hijacked connection has its deadlines cleared.
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		IdleTimeout:       idleTimeout,
@@ -107,13 +112,49 @@ func Start(ctx context.Context, opts ...ServerV2Option) error {
 	})
 	defer stop()
 
-	err = httpServer.Serve(l)
+	err = httpServer.Serve(writeStallLimiter{l})
 	if err != nil && err != http.ErrServerClosed {
 		return err
 	}
 	// Serve returns once Shutdown starts; wait for in-flight requests to drain
 	<-shutdownDone
 
+	return nil
+}
+
+// writeStallLimiter applies writeStallTimeout to the connections it accepts.
+type writeStallLimiter struct{ net.Listener }
+
+func (l writeStallLimiter) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return stallLimitedConn{conn}, nil
+}
+
+type stallLimitedConn struct{ net.Conn }
+
+// Write fails once the client accepts nothing for writeStallTimeout; a slow
+// write that still progresses goes on.
+func (c stallLimitedConn) Write(p []byte) (int, error) {
+	for written := 0; ; {
+		if err := c.SetWriteDeadline(time.Now().Add(writeStallTimeout)); err != nil {
+			return written, err
+		}
+		n, err := c.Conn.Write(p[written:])
+		written += n
+		if n == 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+			return written, err
+		}
+	}
+}
+
+// CloseWrite is used by net/http, so a client can still read an error reply.
+func (c stallLimitedConn) CloseWrite() error {
+	if tcp, ok := c.Conn.(*net.TCPConn); ok {
+		return tcp.CloseWrite()
+	}
 	return nil
 }
 

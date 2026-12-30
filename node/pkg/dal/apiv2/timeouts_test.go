@@ -245,6 +245,61 @@ func TestSubscribeSentWithUpgrade(t *testing.T) {
 	}
 }
 
+func setWriteStallTimeout(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := writeStallTimeout
+	writeStallTimeout = d
+	t.Cleanup(func() { writeStallTimeout = old }) // after startServer's cleanup
+}
+
+// A client that sends requests but never reads the replies is closed, without a key too.
+func TestNeverReadingClientClosed(t *testing.T) {
+	setWriteStallTimeout(t, 200*time.Millisecond)
+	addr := startServer(t, time.Minute, time.Minute, strings.Repeat("x", 1<<20))
+	for name, header := range map[string]string{"/metrics": "", "/v2/feeds": "X-API-Key: " + namedKey + "\r\n"} {
+		t.Run(name, func(t *testing.T) {
+			conn := dialTCP(t, addr)
+			require.NoError(t, conn.(*net.TCPConn).SetReadBuffer(64<<10))
+			request := "GET " + name + " HTTP/1.1\r\nHost: dal\r\n" + header + "\r\n"
+			_, err := io.WriteString(conn, strings.Repeat(request, 2000))
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				_, err := io.WriteString(conn, request)
+				return err != nil
+			}, 10*time.Second, 20*time.Millisecond, "connection not closed by the server")
+		})
+	}
+}
+
+// A client that reads slowly but steadily gets the whole response, however
+// long it takes, and can reuse the connection.
+func TestSlowReaderNotClosed(t *testing.T) {
+	setWriteStallTimeout(t, time.Second)
+	proof := strings.Repeat("x", 16<<20)
+	addr := startServer(t, time.Minute, time.Minute, proof)
+	conn := dialTCP(t, addr)
+	require.NoError(t, conn.(*net.TCPConn).SetReadBuffer(64<<10))
+	r := bufio.NewReader(conn)
+	getFeeds(t, conn)
+	start := time.Now()
+	resp, err := http.ReadResponse(r, nil)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	var n int64
+	for err == nil {
+		var m int64
+		m, err = io.CopyN(io.Discard, resp.Body, 256<<10)
+		n += m
+		time.Sleep(50 * time.Millisecond)
+	}
+	require.ErrorIs(t, err, io.EOF)
+	assert.Greater(t, n, int64(len(proof)))
+	assert.Greater(t, time.Since(start), 2*writeStallTimeout)
+
+	getFeeds(t, conn)
+	readFeeds(t, r)
+}
+
 // Many reverse proxies reuse idle upstream connections for up to 2 min; closing first would fail the request sent on one.
 func TestIdleTimeoutOutlivesProxyKeepAlive(t *testing.T) {
 	assert.Greater(t, idleTimeout, 2*time.Minute)

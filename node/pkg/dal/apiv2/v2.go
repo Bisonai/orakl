@@ -235,7 +235,7 @@ func validID(raw json.RawMessage) bool {
 }
 
 func (s *ServerV2) WSHandlerV2(w http.ResponseWriter, r *http.Request) {
-	c, err := websocket.Accept(w, r, nil)
+	c, err := s.hub.AcceptV2(w, r)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to accept websocket connection")
 		return
@@ -244,7 +244,6 @@ func (s *ServerV2) WSHandlerV2(w http.ResponseWriter, r *http.Request) {
 
 	label := keyLabelFrom(r.Context())
 
-	s.hub.AddClientV2(c)
 	wsConnectionsTotal.WithLabelValues(label).Inc()
 	wsActiveConnections.WithLabelValues(label).Inc()
 

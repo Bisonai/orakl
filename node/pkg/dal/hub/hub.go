@@ -25,6 +25,9 @@ type Hub struct {
 	// senders queues each client's messages for its writer goroutine, so a
 	// slow client never delays a broadcast to the others.
 	senders map[*websocket.Conn]chan any
+	// conns holds each client's network connection, to end a hung close.
+	conns      map[*websocket.Conn]net.Conn
+	closeLimit time.Duration
 	// collector serves the snapshot sent on subscribe; set by Start.
 	collector *collector.Collector
 	// ctx is set by Start; symbols added after it get their broadcaster at once.
@@ -35,6 +38,10 @@ type Hub struct {
 const (
 	CleanupInterval = time.Hour
 	WriteTimeout    = 10 * time.Second
+	// closeLimit ends a close handshake that hangs: websocket's Close is meant to
+	// take at most ~10 s, but waits without limit for the rest of a frame the
+	// peer started.
+	closeLimit = 15 * time.Second
 )
 
 // sendQueueSize bounds a client's unsent messages, ~7 s of every symbol
@@ -58,6 +65,9 @@ func NewHub(symbols map[string]struct{}) *Hub {
 		streams: make(map[string]chan *dalcommon.OutgoingSubmissionData),
 		Clients: make(map[*websocket.Conn]map[string]struct{}),
 		senders: make(map[*websocket.Conn]chan any),
+		conns:   make(map[*websocket.Conn]net.Conn),
+
+		closeLimit: closeLimit,
 	}
 }
 
@@ -156,17 +166,17 @@ func (h *Hub) writeLoop(ctx context.Context, client *websocket.Conn, send chan a
 // dropClient removes client, stops its writer and closes it in the background.
 func (h *Hub) dropClient(client *websocket.Conn, code websocket.StatusCode, reason string) {
 	h.mu.Lock()
-	if !h.deleteClientLocked(client) {
-		h.mu.Unlock()
-		return
-	}
+	conn, known := h.deleteClientLocked(client)
 	h.mu.Unlock()
-	closeAsync([]*websocket.Conn{client}, code, reason)
+	if known {
+		h.closeAsync(client, conn, code, reason)
+	}
 }
 
-// deleteClientLocked forgets client and closes its send queue; it reports
-// whether client was known. h.mu must be held for writing.
-func (h *Hub) deleteClientLocked(client *websocket.Conn) bool {
+// deleteClientLocked forgets client and closes its send queue; it returns its
+// network connection and whether client was known. h.mu must be held for writing.
+func (h *Hub) deleteClientLocked(client *websocket.Conn) (net.Conn, bool) {
+	conn := h.conns[client]
 	_, known := h.Clients[client]
 	send, hasSender := h.senders[client]
 	if hasSender {
@@ -174,7 +184,8 @@ func (h *Hub) deleteClientLocked(client *websocket.Conn) bool {
 		delete(h.senders, client)
 	}
 	delete(h.Clients, client)
-	return known || hasSender
+	delete(h.conns, client)
+	return conn, known || hasSender
 }
 
 // RemoveClient forgets client and closes it (its handler returned).
@@ -183,18 +194,18 @@ func (h *Hub) RemoveClient(client *websocket.Conn) {
 	h.dropClient(client, websocket.StatusNormalClosure, "")
 }
 
-// closeAsync closes clients in the background, outside h.mu: Close waits up to
+// closeAsync closes client in the background, outside h.mu: Close waits up to
 // ~5 s each way for the peer's close frame, which must not stall the hub.
 // Closing an already closed conn is a no-op in nhooyr websocket, and Close is
-// safe to call concurrently with an in-flight Write.
-func closeAsync(clients []*websocket.Conn, code websocket.StatusCode, reason string) {
-	for _, client := range clients {
-		go func(c *websocket.Conn) {
-			if err := c.Close(code, reason); err != nil && !errors.Is(err, net.ErrClosed) {
-				log.Warn().Err(err).Msg("failed to write close message")
-			}
-		}(client)
-	}
+// safe to call concurrently with an in-flight Write. After closeLimit conn is
+// closed under it: CloseNow does nothing once Close has started.
+func (h *Hub) closeAsync(client *websocket.Conn, conn net.Conn, code websocket.StatusCode, reason string) {
+	go func() {
+		defer time.AfterFunc(h.closeLimit, func() { _ = conn.Close() }).Stop()
+		if err := client.Close(code, reason); err != nil && !errors.Is(err, net.ErrClosed) {
+			log.Warn().Err(err).Msg("failed to write close message")
+		}
+	}()
 }
 
 func (h *Hub) broadcastDataForSymbol(ctx context.Context, symbol string, stream chan *dalcommon.OutgoingSubmissionData) {
@@ -255,15 +266,16 @@ func (h *Hub) cleanupJob(ctx context.Context) {
 }
 
 func (h *Hub) cleanup() {
-	var idle []*websocket.Conn
+	idle := map[*websocket.Conn]net.Conn{}
 	h.mu.Lock()
 	for client, subscriptions := range h.Clients {
 		if len(subscriptions) == 0 {
-			h.deleteClientLocked(client)
-			idle = append(idle, client)
+			idle[client], _ = h.deleteClientLocked(client)
 		}
 	}
 	h.mu.Unlock()
 
-	closeAsync(idle, websocket.StatusNormalClosure, "")
+	for client, conn := range idle {
+		h.closeAsync(client, conn, websocket.StatusNormalClosure, "")
+	}
 }

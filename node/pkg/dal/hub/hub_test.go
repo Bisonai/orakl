@@ -23,11 +23,10 @@ import (
 func wsServer(t *testing.T, h *Hub) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := websocket.Accept(w, r, nil)
+		c, err := h.AcceptV2(w, r)
 		if err != nil {
 			return
 		}
-		h.AddClientV2(c)
 		defer h.RemoveClient(c)
 		for {
 			var req struct {
