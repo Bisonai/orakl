@@ -4,6 +4,7 @@ package health
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,24 @@ func TestSelectHealthCheckJSON(t *testing.T) {
 
 	_, ok = selectHealthCheckJSON("invalid")
 	assert.False(t, ok, "unknown chain should not select a bundle")
+}
+
+func TestBundledTargets(t *testing.T) {
+	// a target that is no longer deployed raises a permanent alert
+	for chain, want := range map[string][]string{
+		"mainnet": {"orakl-boot-api", "orakl-dal", "orakl-node", "redis-node-master"},
+		"kairos":  {"orakl-boot-api", "orakl-dal", "orakl-delegator", "orakl-node", "redis-node-master"},
+	} {
+		raw, ok := selectHealthCheckJSON(chain)
+		assert.True(t, ok)
+		var targets []HealthCheckUrl
+		assert.NoError(t, json.Unmarshal(raw, &targets))
+		names := []string{}
+		for _, target := range targets {
+			names = append(names, target.Name)
+		}
+		assert.ElementsMatch(t, want, names, chain)
+	}
 }
 
 func TestCheckUrl(t *testing.T) {
