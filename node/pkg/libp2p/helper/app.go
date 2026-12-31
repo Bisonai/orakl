@@ -18,8 +18,9 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// defaultReconnectBackoff is the wait after each failed reconnect attempt;
-// the last value repeats until the peer is back or the boot API drops it.
+// defaultReconnectBackoff is the wait after each failed reconnect attempt, at
+// most defaultMaxSyncedWait if the boot API answered; the last value repeats
+// until the peer is back or the boot API drops it.
 var defaultReconnectBackoff = []time.Duration{
 	1 * time.Second,
 	2 * time.Second,
@@ -41,10 +42,10 @@ const (
 	// leaves two connections, and closing one of them later can cut pubsub
 	// one way (#3091)
 	defaultYieldDelay = 3 * time.Second
-	// longest wait before the next sync while the boot API lists no pending
-	// peer: they are about to be dropped, or a restarted node is about to
-	// register its new ID
-	defaultUnlistedWait = 10 * time.Second
+	// longest wait after a successful sync: a pending peer may be reachable
+	// again, or a restarted node may have registered its new ID. Failed syncs
+	// keep the full backoff.
+	defaultMaxSyncedWait = 10 * time.Second
 )
 
 // pendingPeer is a peer the reconnect worker retries until it is connected.
@@ -62,7 +63,7 @@ type App struct {
 	backoff         []time.Duration
 	minSyncInterval time.Duration
 	yieldDelay      time.Duration
-	unlistedWait    time.Duration
+	maxSyncedWait   time.Duration
 
 	// boot API syncs of the worker and the admin command: one at a time,
 	// minSyncInterval apart (syncOnce)
@@ -98,7 +99,7 @@ func New(bus *bus.MessageBus, h host.Host) *App {
 		backoff:         defaultReconnectBackoff,
 		minSyncInterval: defaultMinSyncInterval,
 		yieldDelay:      defaultYieldDelay,
-		unlistedWait:    defaultUnlistedWait,
+		maxSyncedWait:   defaultMaxSyncedWait,
 		pending:         make(map[peer.ID]pendingPeer),
 		lostAt:          make(map[peer.ID]time.Time),
 		connDir:         make(map[peer.ID]network.Direction),
@@ -476,8 +477,8 @@ func (a *App) reconnectUntilConnected(ctx context.Context) {
 		}
 
 		wait := a.backoffAfter(attempt)
-		if err == nil && a.noneListed() {
-			wait = min(wait, a.unlistedWait)
+		if err == nil {
+			wait = min(wait, a.maxSyncedWait)
 		}
 		reset, ok := a.waitBackoff(ctx, wait)
 		if !ok {
@@ -554,18 +555,6 @@ func (a *App) prunePending(known []peer.ID, syncOK bool) (remaining, seeded int)
 		seeded = len(queued)
 	}
 	return len(a.pending), seeded
-}
-
-// noneListed reports whether the last successful sync listed no pending peer.
-func (a *App) noneListed() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for _, pp := range a.pending {
-		if pp.misses == 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // backoffAfter returns the wait after the given (1-based) failed attempt.

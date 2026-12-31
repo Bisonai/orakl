@@ -3,6 +3,7 @@ package helper
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -188,21 +189,50 @@ func TestInboundPeerDroppedBeforeRunRetried(t *testing.T) {
 		4*time.Second, 5*time.Millisecond, "peer dropped before Run not retried")
 }
 
-// Once the boot API stops listing the pending peers, the worker checks again
-// soon, however long its backoff got.
-func TestUnlistedPeerDoesNotWaitLongBackoff(t *testing.T) {
+// After a successful sync the worker looks again within maxSyncedWait, however
+// long its backoff got: a listed peer that was unreachable for a while is
+// reconnected soon after it recovers.
+func TestListedPeerReconnectedSoonAfterRecovery(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	h1, h2 := newHost(t), newHost(t)
+	rec := &callRecorder{}
+	var reachable atomic.Bool
+	app := New(bus.New(10), h1)
+	app.reconnect = reachableFake(rec, &reachable, []peer.ID{h2.ID()}, h2)
+	app.backoff = []time.Duration{time.Millisecond, time.Hour}
+	app.maxSyncedWait = 100 * time.Millisecond
+	app.minSyncInterval = 0
+	app.SeedPending([]peer.ID{h2.ID()})
+	require.NoError(t, app.Run(ctx))
+
+	time.Sleep(500 * time.Millisecond) // well into the 1 h step
+	require.LessOrEqual(t, len(rec.snapshot()), 7, "one sync per maxSyncedWait")
+	require.NotEqual(t, network.Connected, h1.Network().Connectedness(h2.ID()))
+	reachable.Store(true)
+	require.Eventually(t, func() bool { return h1.Network().Connectedness(h2.ID()) == network.Connected },
+		2*time.Second, 5*time.Millisecond, "recovered peer waits the long backoff")
+}
+
+// While the boot API fails, the worker keeps the full backoff.
+func TestFailedSyncKeepsFullBackoff(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	rec := &callRecorder{}
 	app := New(bus.New(10), newHost(t))
-	app.reconnect = rec.knows()
+	app.reconnect = func(context.Context, host.Host) ([]peer.ID, error) {
+		rec.add()
+		return nil, errors.New("boot api down")
+	}
 	app.backoff = []time.Duration{time.Hour}
-	app.unlistedWait = 10 * time.Millisecond
+	app.maxSyncedWait = time.Millisecond
 	app.minSyncInterval = 0
 	go app.reconnectWorker(ctx)
 
 	app.handleDisconnectEvent(evtNotConnected(newHost(t).ID()))
-	require.Eventually(t, func() bool { return pendingLen(app) == 0 }, time.Second, time.Millisecond)
-	require.Len(t, rec.snapshot(), unlistedSyncsToDrop)
+	require.Eventually(t, func() bool { return len(rec.snapshot()) == 1 }, time.Second, time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
+	require.Len(t, rec.snapshot(), 1)
 }
