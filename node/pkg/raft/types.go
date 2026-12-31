@@ -68,7 +68,7 @@ type Raft struct {
 	Role          RoleType
 	VotedFor      string
 	LeaderID      string
-	VotesReceived int
+	VotesReceived map[string]bool // peers that granted this candidacy, by ID
 	Term          int
 	Mutex         sync.Mutex
 
@@ -79,7 +79,8 @@ type Raft struct {
 
 	LeaderJobTimeout    time.Duration
 	HandleCustomMessage func(context.Context, Message) error
-	LeaderJob           func(context.Context) error
+	// runs one at a time; its context is cancelled when the leader resigns
+	LeaderJob func(context.Context) error
 
 	MissedHeartbeats int
 
@@ -143,8 +144,11 @@ type Raft struct {
 	// when the election timer was last armed, ns since leaderClockEpoch; under Mutex
 	timerArmedAt int64
 
-	// leader loops and the leader jobs they started, for Run to wait on
+	// leader loops, their jobs and vote requests being sent, for Run to wait on
 	leaderLoops goroutineCount
+	// cancels the leader jobs of the current term (cancelLeaderTerm); nil when
+	// not leading; under Mutex
+	cancelTerm context.CancelFunc
 
 	// atomic mirror of LeaderID for the message path, which must not take Mutex
 	// for metrics; nil when this node is the leader or there is none

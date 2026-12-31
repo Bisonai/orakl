@@ -117,6 +117,8 @@ func newCandidate(ctx context.Context, t *testing.T) (*Raft, *atomic.Int64) {
 	node.MissedHeartbeats = MaxMissedHeartbeats
 	node.startElection(ctx)
 	require.Equal(t, Candidate, node.GetRole())
+	// its vote request is out, so tests can set fields without Mutex
+	receive(t, node.leaderLoops.idleChan(), "vote request still running")
 	return node, jobs
 }
 

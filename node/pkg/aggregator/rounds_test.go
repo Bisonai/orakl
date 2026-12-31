@@ -199,3 +199,28 @@ func TestLoadLatestRoundRetriesReadError(t *testing.T) {
 	assert.Error(t, agg2.loadLatestRound(ctx))
 	assert.Equal(t, int32(1), agg2.RoundID)
 }
+
+// A leader job still waiting when the node resigns starts no round: no trigger,
+// and the round counter stays (#2758).
+func TestLeaderJobAfterResignStartsNoRound(t *testing.T) {
+	t.Setenv("P2P_ENCODING", "json")
+	ctx := context.Background()
+	agg := newRoundTestAggregator(t, ctx, "RESIGNED-JOB", nil)
+	triggers := published(t, ctx, agg, Trigger)
+	before := agg.RoundID
+
+	jobCtx, resign := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	agg.mu.Lock()
+	go func() { done <- agg.LeaderJob(jobCtx) }()
+	resign()
+	agg.mu.Unlock()
+	require.ErrorIs(t, <-done, context.Canceled)
+	assert.Equal(t, before, currentRound(agg))
+
+	// the next term's first round takes the next ID; its trigger is the first
+	require.NoError(t, agg.LeaderJob(ctx))
+	msg, ok := next(triggers, 5*time.Second)
+	require.True(t, ok, "no trigger")
+	assert.Equal(t, before+1, messageRound(t, msg))
+}

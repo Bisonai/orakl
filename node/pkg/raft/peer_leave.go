@@ -191,7 +191,7 @@ func (r *Raft) handlePeerLeft(ctx context.Context, left peer.ID, leftAt time.Tim
 		log.Info().Str("Player", "Raft").Str("topic", r.Topic.String()).Str("leader", left.String()).Str("reason", reason).Msg("leader left the topic, starting election")
 		r.campaign(ctx, reason)
 	case Candidate:
-		if subscribed, _ := r.voterCounts(); r.VotesReceived >= votesNeeded(subscribed) {
+		if subscribed, _ := r.voterCounts(); len(r.VotesReceived) >= votesNeeded(subscribed) {
 			log.Info().Str("Player", "Raft").Str("topic", r.Topic.String()).Str("peer", left.String()).Msg("peer left the topic, enough votes without it")
 			r.becomeLeader(ctx)
 		}

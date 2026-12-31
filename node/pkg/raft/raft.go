@@ -41,7 +41,7 @@ func NewRaftNode(
 		Role:          "follower",
 		VotedFor:      "",
 		LeaderID:      "",
-		VotesReceived: 0,
+		VotesReceived: map[string]bool{},
 		Term:          0,
 		Mutex:         sync.Mutex{},
 
@@ -188,7 +188,7 @@ func (r *Raft) handleFrom(ctx context.Context, msg Message, author string) error
 	case RequestVote:
 		return r.handleRequestVote(ctx, msg)
 	case ReplyVote:
-		return r.handleReplyVote(ctx, msg)
+		return r.handleReplyVote(ctx, msg, author)
 	default:
 		if !authentic {
 			metrics.RecordP2PRejected(metrics.P2PRejectedReasonAuthor)
@@ -290,6 +290,19 @@ func (r *Raft) handleHeartbeat(msg Message, authentic bool) error {
 }
 
 func (r *Raft) handleRequestVote(ctx context.Context, msg Message) error {
+	reply, granted, err := r.decideVote(msg)
+	if err != nil || !reply {
+		return err
+	}
+	// without Mutex: a slow publish must not hold up heartbeats (#2749). The
+	// vote is already recorded, so another candidate handled meanwhile is denied
+	// at this term. A grant that goes out late is like one the network delays.
+	return r.sendReplyVote(ctx, msg.SentFrom, granted)
+}
+
+// decideVote handles a RequestVote except for its reply: it records a granted
+// vote, and reports whether to reply and with what.
+func (r *Raft) decideVote(msg Message) (reply, granted bool, err error) {
 	r.Mutex.Lock()
 	defer r.Mutex.Unlock()
 	// leader stickiness: neither a leader nor a node that still hears one grants
@@ -297,20 +310,20 @@ func (r *Raft) handleRequestVote(ctx context.Context, msg Message) error {
 	// depose a leader its peers hear. A follower still denies, so the candidate
 	// hears from it and doesn't count it out as silent (liveVoters).
 	if r.Role == Leader {
-		return nil
+		return false, false, nil
 	}
 	if r.hearsLeaderOtherThan(msg.SentFrom) {
-		return r.sendReplyVote(ctx, msg.SentFrom, false)
+		return true, false, nil
 	}
 
 	var requestVoteMessage RequestVoteMessage
 	if err := decodeInner(msg.Data, &requestVoteMessage); err != nil {
 		log.Error().Err(err).Msg("failed to unmarshal request vote message")
-		return err
+		return false, false, err
 	}
 
 	if requestVoteMessage.Term < r.Term {
-		return r.sendReplyVote(ctx, msg.SentFrom, false)
+		return true, false, nil
 	}
 
 	if requestVoteMessage.Term > r.Term {
@@ -321,21 +334,24 @@ func (r *Raft) handleRequestVote(ctx context.Context, msg Message) error {
 
 	if r.Role == Candidate && requestVoteMessage.Term == r.Term && msg.SentFrom != r.GetHostId() {
 		r.setRole(Follower)
-		return r.sendReplyVote(ctx, msg.SentFrom, false)
+		return true, false, nil
 	}
 
 	if r.VotedFor != "" && r.VotedFor != msg.SentFrom {
-		return r.sendReplyVote(ctx, msg.SentFrom, false)
+		return true, false, nil
 	}
 
 	r.VotedFor = msg.SentFrom
 	r.votedAt = time.Now()
 	r.startElectionTimer()
 	log.Debug().Bool("vote granted", true).Msg("voted")
-	return r.sendReplyVote(ctx, msg.SentFrom, true)
+	return true, true, nil
 }
 
-func (r *Raft) handleReplyVote(ctx context.Context, msg Message) error {
+// handleReplyVote counts a vote author granted this candidate, once per
+// candidacy: replies carry no term, so author's grants for two of them can both
+// arrive in the later one.
+func (r *Raft) handleReplyVote(ctx context.Context, msg Message, author string) error {
 	r.Mutex.Lock()
 	defer r.Mutex.Unlock()
 	if r.Role != Candidate {
@@ -353,12 +369,12 @@ func (r *Raft) handleReplyVote(ctx context.Context, msg Message) error {
 	}
 
 	if replyVoteMessage.VoteGranted && replyVoteMessage.LeaderID == r.GetHostId() && r.Role == Candidate {
-		r.VotesReceived++
-		log.Debug().Int("vote received", r.VotesReceived).Msg("vote received")
+		r.VotesReceived[author] = true
+		log.Debug().Int("vote received", len(r.VotesReceived)).Msg("vote received")
 		subscribed, live := r.voterCounts()
-		if r.VotesReceived >= votesNeeded(subscribed) {
+		if len(r.VotesReceived) >= votesNeeded(subscribed) {
 			r.becomeLeader(ctx)
-		} else if r.VotesReceived >= votesNeeded(live) {
+		} else if len(r.VotesReceived) >= votesNeeded(live) {
 			r.recountAfterGrace(ctx)
 		}
 	}
@@ -460,7 +476,7 @@ func (r *Raft) recountAfterGrace(ctx context.Context) {
 		if ctx.Err() != nil || r.Role != Candidate || r.Term != term {
 			return
 		}
-		if _, live := r.voterCounts(); r.VotesReceived >= votesNeeded(live) {
+		if _, live := r.voterCounts(); len(r.VotesReceived) >= votesNeeded(live) {
 			r.becomeLeader(ctx)
 		}
 	})
@@ -545,9 +561,9 @@ func (r *Raft) sendReplyVote(ctx context.Context, to string, voteGranted bool) e
 	return nil
 }
 
-func (r *Raft) sendRequestVote(ctx context.Context) error {
+func (r *Raft) sendRequestVote(ctx context.Context, term int) error {
 	requestVoteMessage := RequestVoteMessage{
-		Term: r.Term,
+		Term: term,
 	}
 	marshalledRequestVoteMsg, err := encodeInner(requestVoteMessage)
 	if err != nil {
@@ -581,10 +597,20 @@ func (r *Raft) ResignLeader() {
 	if r.Resign != nil {
 		close(r.Resign)
 		r.Resign = nil
+		r.cancelLeaderTerm()
 		r.setRole(Follower)
 		r.LeaderID = ""
 		r.leaderClock.Store(nil)
 		r.startElectionTimer()
+	}
+}
+
+// cancelLeaderTerm cancels the leader jobs of the current term, if any. The
+// caller holds Mutex.
+func (r *Raft) cancelLeaderTerm() {
+	if r.cancelTerm != nil {
+		r.cancelTerm()
+		r.cancelTerm = nil
 	}
 }
 
@@ -722,6 +748,7 @@ func (r *Raft) setLeaderState() {
 	if r.Resign != nil {
 		close(r.Resign)
 	}
+	r.cancelLeaderTerm()
 	r.Resign = make(chan interface{})
 	r.ElectionTimer.Stop()
 	r.Term++
@@ -739,6 +766,8 @@ func (r *Raft) becomeLeader(ctx context.Context) {
 		return
 	}
 	r.setLeaderState()
+	termCtx, cancelTerm := context.WithCancel(ctx) // cancelled on resign, for the jobs
+	r.cancelTerm = cancelTerm
 
 	// captured before the goroutine starts: ResignLeader nils r.Resign and a
 	// later term replaces it, so the loop only uses its own
@@ -754,22 +783,54 @@ func (r *Raft) becomeLeader(ctx context.Context) {
 	jobDone := &atomic.Int64{}
 	jobDone.Store(int64(time.Since(leaderClockEpoch)))
 	runJob := func() {
-		if ctx.Err() != nil {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Error().Msgf("recovered from panic in LeaderJob: %v", r)
+			}
+		}()
+		if termCtx.Err() != nil {
 			return
 		}
-		if err := r.LeaderJob(ctx); err != nil {
-			log.Error().Err(err).Msg("failed to execute leader job")
+		if err := r.LeaderJob(termCtx); err != nil {
+			if termCtx.Err() == nil {
+				log.Error().Err(err).Msg("failed to execute leader job")
+			}
 			return
 		}
 		storeLater(jobDone, int64(time.Since(leaderClockEpoch)))
 	}
 
+	// Jobs run one at a time on their own goroutine, so a slow one delays no
+	// heartbeat and can't pile up more; one tick that comes meanwhile is kept
+	// and runs right after it. The loop hands the ticks over: once it stalls,
+	// triggers stop with the heartbeats, and peers elect.
+	jobTicks := make(chan struct{}, 1)
+	requestJob := func() {
+		select {
+		case jobTicks <- struct{}{}:
+		default:
+		}
+	}
+	r.leaderLoops.add()
+	go func() {
+		defer r.leaderLoops.done()
+		for {
+			select {
+			case <-termCtx.Done():
+				return
+			case <-jobTicks:
+				runJob()
+			}
+		}
+	}()
+
 	r.leaderLoops.add()
 	go func() {
 		defer r.leaderLoops.done()
 		defer func() {
-			if r := recover(); r != nil {
-				log.Error().Msgf("recovered from panic in leader job: %v", r)
+			if p := recover(); p != nil {
+				log.Error().Msgf("recovered from panic in leader loop: %v", p)
+				r.resignBrokenLoop(resign)
 			}
 		}()
 		defer heartbeatTicker.Stop()
@@ -792,7 +853,7 @@ func (r *Raft) becomeLeader(ctx context.Context) {
 		if resigned(resign) {
 			return
 		}
-		runJob()
+		requestJob()
 
 		for {
 			// select below picks at random, so a tick queued during the last
@@ -823,20 +884,7 @@ func (r *Raft) becomeLeader(ctx context.Context) {
 				beat()
 
 			case <-leaderJobTicker.C:
-				r.leaderLoops.add()
-				go func() {
-					defer r.leaderLoops.done()
-					defer func() {
-						if r := recover(); r != nil {
-							log.Error().Msgf("recovered from panic in LeaderJob: %v", r)
-						}
-					}()
-					// a resign can land after this tick was picked
-					if resigned(resign) {
-						return
-					}
-					runJob()
-				}()
+				requestJob()
 
 			case <-ctx.Done():
 				log.Debug().Msg("context cancelled")
@@ -846,17 +894,18 @@ func (r *Raft) becomeLeader(ctx context.Context) {
 	}()
 }
 
-// leaderLoopStopWait bounds how long a stopping Run waits for the leader loop
-// and its jobs, so a job stuck in a publish can't hold a stop forever.
+// leaderLoopStopWait bounds how long a stopping Run waits for the leader loop,
+// its jobs and a vote request being sent, so one stuck in a publish can't hold a
+// stop forever.
 const leaderLoopStopWait = 5 * time.Second
 
-// waitLeaderLoops waits for every leader loop and leader job goroutine to
-// return, up to leaderLoopStopWait. Called without Mutex: they take it.
+// waitLeaderLoops waits for every goroutine counted in leaderLoops to return,
+// up to leaderLoopStopWait. Called without Mutex: they take it.
 func (r *Raft) waitLeaderLoops() {
 	select {
 	case <-r.leaderLoops.idleChan():
 	case <-time.After(leaderLoopStopWait):
-		log.Warn().Str("Player", "Raft").Dur("waited", leaderLoopStopWait).Msg("leader job still running after stop")
+		log.Warn().Str("Player", "Raft").Dur("waited", leaderLoopStopWait).Msg("leader job or vote request still running after stop")
 	}
 }
 
@@ -866,8 +915,9 @@ func (r *Raft) minElectionTimeout() time.Duration {
 
 // resignStuckLeader gives up a term whose leader jobs stopped succeeding, while
 // its heartbeats would keep peers following it: rounds stop but no election
-// happens (e.g. trigger publishes failing). A stall on Mutex (#2749) stops the
-// heartbeats too, so peers time out and count it out (liveVoters) instead.
+// happens (e.g. trigger publishes failing). A stall on Mutex stops the
+// heartbeats and jobs too, so peers time out and count it out (liveVoters)
+// instead.
 //
 // It stops the heartbeats, and holds off campaigning for twice the longest a
 // peer takes to notice and campaign, so a peer takes over rather than this node
@@ -887,6 +937,24 @@ func (r *Raft) resignStuckLeader(resign <-chan interface{}, watchdog time.Durati
 	r.MissedHeartbeats = 0
 	r.campaignAfter = time.Now().Add(2 * r.maxElectionDetection())
 	return true
+}
+
+// resignBrokenLoop gives up the term of a leader loop that panicked: nothing
+// sends its heartbeats and rounds anymore, but the node would still take itself
+// for the leader and refuse votes (#2758). It leaves the election to a live
+// peer like resignStuckLeader; a lone node campaigns again as usual.
+func (r *Raft) resignBrokenLoop(resign <-chan interface{}) {
+	r.Mutex.Lock()
+	defer r.Mutex.Unlock()
+	if resigned(resign) {
+		return
+	}
+	log.Warn().Str("Player", "Raft").Msg("leader loop stopped, resigning")
+	r.ResignLeader()
+	r.MissedHeartbeats = 0
+	if _, live := r.voterCounts(); live > 0 {
+		r.campaignAfter = time.Now().Add(2 * r.maxElectionDetection())
+	}
 }
 
 // maxElectionDetection is the longest a follower takes from a leader's last
@@ -1002,7 +1070,7 @@ func (r *Raft) campaign(ctx context.Context, reason string) {
 	log.Debug().Str("reason", reason).Msg("start election")
 	metrics.RecordRaftElectionStarted(reason)
 	r.Term++
-	r.VotesReceived = 0
+	r.VotesReceived = map[string]bool{}
 	r.setRole(Candidate)
 	r.VotedFor = r.GetHostId()
 	r.MissedHeartbeats = 0
@@ -1011,10 +1079,23 @@ func (r *Raft) campaign(ctx context.Context, reason string) {
 
 	r.startElectionTimer()
 
-	err := r.sendRequestVote(ctx)
-	if err != nil {
-		log.Error().Err(err).Msg("failed to send request vote")
-	}
+	// off this goroutine: a slow publish must hold up neither Mutex nor Run,
+	// which hands out the peers' messages (#2749)
+	term := r.Term
+	r.leaderLoops.add()
+	go func() {
+		defer r.leaderLoops.done()
+		// the candidacy may have ended before this runs
+		r.Mutex.Lock()
+		current := r.Role == Candidate && r.Term == term
+		r.Mutex.Unlock()
+		if ctx.Err() != nil || !current {
+			return
+		}
+		if err := r.sendRequestVote(ctx, term); err != nil {
+			log.Error().Err(err).Msg("failed to send request vote")
+		}
+	}()
 }
 
 func (r *Raft) unmarshalMessage(data []byte) (Message, error) {
