@@ -12,7 +12,9 @@ import (
 	"bisonai.com/orakl/node/pkg/dal/hub"
 	"bisonai.com/orakl/node/pkg/dal/utils/keycache"
 	"bisonai.com/orakl/node/pkg/dal/utils/keystore"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"nhooyr.io/websocket"
@@ -186,4 +188,54 @@ func TestWebsocketUnauthorized(t *testing.T) {
 	assert.Error(t, err)
 	require.NotNil(t, resp)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+}
+
+func durationCount(t *testing.T, endpoint, status string) uint64 {
+	t.Helper()
+	var m dto.Metric
+	require.NoError(t, restRequestDuration.WithLabelValues(endpoint, status).(prometheus.Metric).Write(&m))
+	return m.GetHistogram().GetSampleCount()
+}
+
+func TestRESTDuration(t *testing.T) {
+	srv, store := newTestServerWithStore(t)
+
+	for _, c := range []struct {
+		path, key, endpoint, status string
+	}{
+		{"/v2/symbols", namedKey, "/v2/symbols", "200"},
+		{"/v2/symbols", "", "/v2/symbols", "401"},
+		{"/no-such-route", "", OtherEndpointLabel, "404"},
+	} {
+		before := durationCount(t, c.endpoint, c.status)
+		get(t, srv.URL+c.path, c.key)
+		// observed after the response is written
+		assert.Eventually(t, func() bool { return durationCount(t, c.endpoint, c.status) == before+1 }, 2*time.Second, 5*time.Millisecond, "%+v", c)
+	}
+
+	require.NoError(t, store.Close())
+	before := durationCount(t, "/v2/feeds", "503")
+	get(t, srv.URL+"/v2/feeds", unnamedKey)
+	assert.Eventually(t, func() bool { return durationCount(t, "/v2/feeds", "503") == before+1 }, 2*time.Second, 5*time.Millisecond)
+}
+
+func TestWebsocketHandshakeFailures(t *testing.T) {
+	srv, store := newTestServerWithStore(t)
+	failures := func(reason string) float64 {
+		return testutil.ToFloat64(wsHandshakeFailuresTotal.WithLabelValues(reason))
+	}
+	rejected := testutil.CollectAndCount(wsRejectedTotal)
+	unauthorized, storeError := failures(reasonUnauthorized), failures(reasonKeyStoreError)
+
+	assert.Equal(t, 401, get(t, srv.URL+"/v2/ws", ""))
+	assert.Equal(t, 401, get(t, srv.URL+"/v2/ws", "wrong-key"))
+	assert.Eventually(t, func() bool { return failures(reasonUnauthorized) == unauthorized+2 }, 2*time.Second, 5*time.Millisecond)
+
+	require.NoError(t, store.Close())
+	assert.Equal(t, 503, get(t, srv.URL+"/v2/ws", namedKey))
+	assert.Eventually(t, func() bool { return failures(reasonKeyStoreError) == storeError+1 }, 2*time.Second, 5*time.Millisecond)
+	assert.Equal(t, unauthorized+2, failures(reasonUnauthorized))
+
+	// the connection-limit metric keeps its meaning
+	assert.Equal(t, rejected, testutil.CollectAndCount(wsRejectedTotal))
 }

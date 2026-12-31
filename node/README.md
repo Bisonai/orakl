@@ -409,9 +409,12 @@ Served at `GET /metrics` on the API port (8090). `key` is the key description, `
 `/metrics` needs no API key and exposes key descriptions with their traffic; do not expose it publicly.
 
 - `dal_rest_requests_total{key, endpoint, status}`
+- `dal_rest_request_duration_seconds{endpoint, status}` (histogram, until the response is written)
 - `dal_websocket_connections_total{key}`
 - `dal_websocket_active_connections{key}`
 - `dal_websocket_subscriptions_total{key}` (valid symbols only)
+- `dal_websocket_rejected_total{key}` (429, connection limit per key)
+- `dal_websocket_handshake_failures_total{reason}` (`unauthorized` = 401, `key_store_error` = 503)
 
 ### Migrating keys from PostgreSQL
 
