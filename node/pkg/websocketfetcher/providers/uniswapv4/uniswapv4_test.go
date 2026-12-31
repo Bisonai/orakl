@@ -49,9 +49,9 @@ func TestParsePoolID_RejectsEmpty(t *testing.T) {
 func TestParsePoolID_RejectsWrongLength(t *testing.T) {
 	for _, bad := range []string{
 		"0x1234",
-		"0x" + strings.Repeat("ab", 16),               // 16 bytes
-		"0x" + strings.Repeat("ab", 33),               // 33 bytes
-		strings.Repeat("00", 31) + "00ff",             // 32 bytes encoded as 66 chars (no 0x) — too long when bare
+		"0x" + strings.Repeat("ab", 16),   // 16 bytes
+		"0x" + strings.Repeat("ab", 33),   // 33 bytes
+		strings.Repeat("00", 31) + "00ff", // 32 bytes encoded as 66 chars (no 0x) — too long when bare
 	} {
 		_, err := ParsePoolID(bad)
 		assert.Error(t, err, "expected error for %q", bad)
@@ -192,8 +192,8 @@ func TestExtractSqrtPriceX96_RejectsWrongShape(t *testing.T) {
 	for _, bad := range []interface{}{
 		nil,
 		"not a tuple",
-		[]interface{}{},        // empty
-		[]string{"a", "b"},     // wrong slice element type
+		[]interface{}{},    // empty
+		[]string{"a", "b"}, // wrong slice element type
 	} {
 		_, err := extractSqrtPriceX96(bad)
 		assert.Error(t, err, "expected error for %v", bad)

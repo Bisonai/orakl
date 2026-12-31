@@ -16,13 +16,13 @@ const (
 )
 
 type SignerKey struct {
-	ID        int64      `db:"id"`
-	Address   *string    `db:"address"`
-	PK        string     `db:"pk"` // encrypted at rest
-	State     string     `db:"state"`
-	TxHash    *string    `db:"tx_hash"`
-	CreatedAt time.Time  `db:"created_at"`
-	UpdatedAt time.Time  `db:"updated_at"`
+	ID        int64     `db:"id"`
+	Address   *string   `db:"address"`
+	PK        string    `db:"pk"` // encrypted at rest
+	State     string    `db:"state"`
+	TxHash    *string   `db:"tx_hash"`
+	CreatedAt time.Time `db:"created_at"`
+	UpdatedAt time.Time `db:"updated_at"`
 }
 
 type SignInsertPayload struct {

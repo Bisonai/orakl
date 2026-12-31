@@ -16,10 +16,10 @@ import (
 )
 
 const (
-	FetcherRequestTimeout  = 5 * time.Second
-	FetcherMaxRetries      = 3
-	FetcherRetryInitDelay  = 500 * time.Millisecond
-	FetcherRetryMaxDelay   = 2 * time.Second
+	FetcherRequestTimeout = 5 * time.Second
+	FetcherMaxRetries     = 3
+	FetcherRetryInitDelay = 500 * time.Millisecond
+	FetcherRetryMaxDelay  = 2 * time.Second
 )
 
 func NewFetcher(config Config, feeds []Feed, latestFeedDataMap *LatestFeedDataMap) *Fetcher {

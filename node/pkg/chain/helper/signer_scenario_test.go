@@ -373,8 +373,8 @@ func TestScenario_RotateMinedButAckError(t *testing.T) {
 	chain := newFakeChain()
 	chain.setExp(aAddr, 3*24*time.Hour)
 	chain.updateOracle = func(f *fakeChain, _ string, newAddr common.Address) error {
-		f.setWhitelisted(newAddr)              // it MINED
-		return errors.New("http2 GOAWAY")      // but the ack errored
+		f.setWhitelisted(newAddr)         // it MINED
+		return errors.New("http2 GOAWAY") // but the ack errored
 	}
 
 	s := newScenarioSigner(chain, store)
