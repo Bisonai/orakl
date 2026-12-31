@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"bisonai.com/orakl/node/pkg/utils/sqlitedb"
 )
@@ -34,6 +35,12 @@ type Peer struct {
 
 type Store struct {
 	db *sql.DB
+
+	// orders Register against DeleteStale; in memory only, as both run in the
+	// boot API process
+	mu         sync.Mutex
+	registers  uint64            // count of Register calls
+	lastByPeer map[string]uint64 // url -> registers at its last Register
 }
 
 // OpenFromEnv opens the store at the path in BOOT_SQLITE_PATH. With
@@ -58,7 +65,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("peer store: %w", err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, lastByPeer: map[string]uint64{}}, nil
 }
 
 func (s *Store) Close() error {
@@ -89,7 +96,67 @@ func (s *Store) Insert(ctx context.Context, peerURL string) (Peer, bool, error) 
 
 // List returns all peers ordered by id; never nil, so it encodes as [] in JSON.
 func (s *Store) List(ctx context.Context) ([]Peer, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, url FROM peers ORDER BY id")
+	return scanPeers(s.db.QueryContext(ctx, "SELECT id, url FROM peers ORDER BY id"))
+}
+
+// Register adds peerURL and returns the peers known before it, so without
+// itself unless already stored, ordered by id and never nil. Of two peers
+// registering at the same time, one always gets the other: both steps are one
+// transaction, whose first statement is the write, so it holds the SQLite
+// write lock (also against other processes) before it reads.
+func (s *Store) Register(ctx context.Context, peerURL string) ([]Peer, error) {
+	if peerURL == "" {
+		return nil, errors.New("empty url")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var added Peer // stays zero, matching no row, if already stored
+	err = tx.QueryRowContext(ctx, insertQuery, peerURL).Scan(&added.ID, &added.Url)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	peers, err := scanPeers(tx.QueryContext(ctx, "SELECT id, url FROM peers WHERE id <> ? ORDER BY id", added.ID))
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	s.registers++
+	s.lastByPeer[peerURL] = s.registers
+	return peers, nil
+}
+
+// Mark returns a point in time for DeleteStale.
+func (s *Store) Mark() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.registers
+}
+
+// DeleteStale deletes p unless it registered again after mark, so a check that
+// started before cannot remove a peer that came back meanwhile. Reports
+// whether a row was removed.
+func (s *Store) DeleteStale(ctx context.Context, p Peer, mark uint64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastByPeer[p.Url] > mark {
+		return false, nil
+	}
+	removed, err := s.DeleteByID(ctx, p.ID)
+	if err == nil {
+		delete(s.lastByPeer, p.Url)
+	}
+	return removed, err
+}
+
+func scanPeers(rows *sql.Rows, err error) ([]Peer, error) {
 	if err != nil {
 		return nil, err
 	}

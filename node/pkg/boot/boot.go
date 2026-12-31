@@ -2,25 +2,25 @@ package boot
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"net"
 	"os"
 	"time"
 
 	"bisonai.com/orakl/node/pkg/boot/peer"
 	"bisonai.com/orakl/node/pkg/boot/utils"
 	"bisonai.com/orakl/node/pkg/boot/utils/peerstore"
-	errorSentinel "bisonai.com/orakl/node/pkg/error"
 	libp2pSetup "bisonai.com/orakl/node/pkg/libp2p/setup"
-	libp2pUtils "bisonai.com/orakl/node/pkg/libp2p/utils"
 	"bisonai.com/orakl/node/pkg/utils/buildinfo"
 	"github.com/gofiber/fiber/v2"
-	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/rs/zerolog/log"
 )
 
-const REFRESH_INTERVAL = 10 * time.Second
+// shutdownTimeout bounds the wait for open requests; it must leave time to
+// close the store and host within the usual 30 s between SIGTERM and SIGKILL.
+const shutdownTimeout = 10 * time.Second // above the sync timeout in pkg/boot/peer
 
+// Run serves the boot API until ctx is done, then shuts down and returns nil.
 func Run(ctx context.Context) error {
 	log.Debug().Msg("Starting boot server")
 
@@ -29,6 +29,12 @@ func Run(ctx context.Context) error {
 		log.Error().Err(err).Msg("Failed to make host")
 		return err
 	}
+	// closed last: the store must be closed even if this is slow
+	defer func() {
+		if closeErr := h.Close(); closeErr != nil {
+			log.Error().Err(closeErr).Msg("Failed to close host")
+		}
+	}()
 
 	// a missing file is created empty: nodes re-register through /peer/sync
 	store, err := peerstore.OpenFromEnv(ctx, false)
@@ -36,7 +42,11 @@ func Run(ctx context.Context) error {
 		log.Error().Err(err).Msg("Failed to open peer store")
 		return err
 	}
-	defer store.Close()
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			log.Error().Err(closeErr).Msg("Failed to close peer store")
+		}
+	}()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -58,6 +68,7 @@ func Run(ctx context.Context) error {
 		port = "8089"
 	}
 
+	refresher := NewRefresher(h, store)
 	refreshTicker := time.NewTicker(REFRESH_INTERVAL)
 	refreshDone := make(chan struct{})
 	// on return: stop the refresh loop and wait for it, before store.Close (defers run LIFO)
@@ -70,8 +81,8 @@ func Run(ctx context.Context) error {
 		for {
 			select {
 			case <-refreshTicker.C:
-				refreshErr := RefreshJob(ctx, h, store)
-				if refreshErr != nil {
+				refreshErr := refresher.RefreshJob(ctx)
+				if refreshErr != nil && ctx.Err() == nil { // not when cut by a shutdown
 					log.Error().Err(refreshErr).Msg("Failed to refresh peers")
 				}
 			case <-ctx.Done():
@@ -82,54 +93,29 @@ func Run(ctx context.Context) error {
 		}
 	}()
 
-	err = app.Listen(fmt.Sprintf(":%s", port))
+	ln, err := net.Listen(app.Config().Network, fmt.Sprintf(":%s", port))
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to start boot server")
 		return err
 	}
+	// Shutdown misses a listener that isn't served yet; closing it here too
+	// ends app.Listener in that case
+	defer func() { _ = ln.Close() }()
 
-	err = app.Shutdown()
-	if err != nil {
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- app.Listener(ln) }()
+
+	select {
+	case err = <-serveErr:
+		log.Error().Err(err).Msg("Boot server stopped")
+		return err
+	case <-ctx.Done():
+	}
+
+	log.Info().Msg("Shutting down boot server")
+	if err = app.ShutdownWithTimeout(shutdownTimeout); err != nil {
+		// not fatal: the rest still has to be closed
 		log.Error().Err(err).Msg("Failed to shutdown boot server")
-		return err
 	}
-	return nil
-
-}
-
-func RefreshJob(ctx context.Context, h host.Host, store *peerstore.Store) error {
-	log.Info().Msg("Refreshing peers")
-	peers, err := store.List(ctx)
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to get peers")
-		return err
-	}
-
-	if len(peers) == 0 {
-		return nil
-	}
-
-	for _, p := range peers {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		isAlive, liveCheckErr := libp2pUtils.IsHostAlive(ctx, h, p.Url)
-		if liveCheckErr != nil {
-			log.Error().Err(liveCheckErr).Msg("Failed to check peer")
-			if !errors.Is(liveCheckErr, errorSentinel.ErrLibP2pFailToConnectPeer) {
-				continue
-			}
-		}
-		if isAlive {
-			continue
-		}
-
-		log.Info().Str("peer", p.Url).Msg("Peer is not alive")
-		_, err = store.DeleteByID(ctx, p.ID)
-		if err != nil {
-			log.Error().Err(err).Msg("Failed to delete peer")
-		}
-	}
-
 	return nil
 }

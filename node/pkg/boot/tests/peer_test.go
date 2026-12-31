@@ -3,8 +3,8 @@ package tests
 
 import (
 	"context"
+	"sync"
 	"testing"
-	"time"
 
 	adminTests "bisonai.com/orakl/node/pkg/admin/tests"
 	"bisonai.com/orakl/node/pkg/boot"
@@ -12,7 +12,6 @@ import (
 	libp2pSetup "bisonai.com/orakl/node/pkg/libp2p/setup"
 	libp2pUtils "bisonai.com/orakl/node/pkg/libp2p/utils"
 
-	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -75,6 +74,48 @@ func TestSync(t *testing.T) {
 	assert.Equal(t, len(syncResult), 3, "expected to have three pre-existing peers")
 }
 
+// Of two nodes syncing at the same time, one must always get the other back.
+func TestSyncConcurrent(t *testing.T) {
+	ctx := context.Background()
+	cleanup, testItems, err := setup(ctx, t)
+	require.NoError(t, err)
+	defer cleanup()
+
+	var urls [2]string
+	for i := range urls {
+		h, err := libp2pSetup.NewHost(ctx)
+		require.NoError(t, err)
+		defer h.Close()
+		urls[i], err = libp2pUtils.ExtractConnectionUrl(h)
+		require.NoError(t, err)
+	}
+
+	for round := range 200 {
+		peers, err := testItems.store.List(ctx)
+		require.NoError(t, err)
+		for _, p := range peers {
+			_, err = testItems.store.DeleteByID(ctx, p.ID)
+			require.NoError(t, err)
+		}
+
+		var results [2][]peer.PeerModel
+		var errs [2]error
+		var wg sync.WaitGroup
+		for i := range urls {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				results[i], errs[i] = adminTests.PostRequest[[]peer.PeerModel](testItems.app, "/api/v1/peer/sync", peer.PeerInsertModel{Url: urls[i]})
+			}()
+		}
+		wg.Wait()
+		require.NoError(t, errs[0])
+		require.NoError(t, errs[1])
+		// exactly one: the first to register knows nobody
+		require.Len(t, append(results[0], results[1]...), 1, "round %d", round)
+	}
+}
+
 func TestRefresh(t *testing.T) {
 	ctx := context.Background()
 	cleanup, testItems, err := setup(ctx, t)
@@ -112,8 +153,9 @@ func TestRefresh(t *testing.T) {
 		t.Fatalf("error making host: %v", err)
 	}
 	defer bootHost.Close()
+	refresher := boot.NewRefresher(bootHost, testItems.store)
 
-	err = boot.RefreshJob(ctx, bootHost, testItems.store)
+	err = refresher.RefreshJob(ctx)
 	if err != nil {
 		t.Fatalf("error refreshing peers: %v", err)
 	}
@@ -130,13 +172,7 @@ func TestRefresh(t *testing.T) {
 
 	h.Close()
 
-	// the first refresh left bootHost connected to h; Connect is a no-op on an existing
-	// connection, so wait until bootHost observes the close before probing h again (#3006)
-	require.Eventually(t, func() bool {
-		return bootHost.Network().Connectedness(h.ID()) != network.Connected
-	}, 10*time.Second, 10*time.Millisecond, "bootHost still connected to closed host")
-
-	err = boot.RefreshJob(ctx, bootHost, testItems.store)
+	err = refresher.RefreshJob(ctx)
 	if err != nil {
 		t.Fatalf("error refreshing peers: %v", err)
 	}
