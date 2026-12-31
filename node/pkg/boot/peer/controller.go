@@ -52,17 +52,10 @@ func sync(c *fiber.Ctx, store *peerstore.Store) error {
 		return c.Status(fiber.StatusBadRequest).SendString("invalid peer")
 	}
 
-	// peers known before this one registers; the caller does not get itself back unless already stored
-	peers, err := store.List(c.Context())
+	peers, err := store.Register(c.Context(), payload.Url)
 	if err != nil {
-		log.Error().Err(err).Msg("Failed to execute get query")
-		return c.Status(fiber.StatusInternalServerError).SendString("Failed to execute get query")
-	}
-
-	_, _, err = store.Insert(c.Context(), payload.Url)
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to execute insert query")
-		return c.Status(fiber.StatusInternalServerError).SendString("Failed to execute insert query")
+		log.Error().Err(err).Msg("Failed to register peer")
+		return c.Status(fiber.StatusInternalServerError).SendString("Failed to register peer")
 	}
 
 	return c.JSON(peers)

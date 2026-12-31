@@ -89,7 +89,37 @@ func (s *Store) Insert(ctx context.Context, peerURL string) (Peer, bool, error) 
 
 // List returns all peers ordered by id; never nil, so it encodes as [] in JSON.
 func (s *Store) List(ctx context.Context) ([]Peer, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, url FROM peers ORDER BY id")
+	return scanPeers(s.db.QueryContext(ctx, "SELECT id, url FROM peers ORDER BY id"))
+}
+
+// Register adds peerURL and returns the peers known before it, so without
+// itself unless already stored, ordered by id and never nil. Of two peers
+// registering at the same time, one always gets the other: both steps are one
+// transaction, whose first statement is the write, so it holds the SQLite
+// write lock (also against other processes) before it reads.
+func (s *Store) Register(ctx context.Context, peerURL string) ([]Peer, error) {
+	if peerURL == "" {
+		return nil, errors.New("empty url")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var added Peer // stays zero, matching no row, if already stored
+	err = tx.QueryRowContext(ctx, insertQuery, peerURL).Scan(&added.ID, &added.Url)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	peers, err := scanPeers(tx.QueryContext(ctx, "SELECT id, url FROM peers WHERE id <> ? ORDER BY id", added.ID))
+	if err != nil {
+		return nil, err
+	}
+	return peers, tx.Commit()
+}
+
+func scanPeers(rows *sql.Rows, err error) ([]Peer, error) {
 	if err != nil {
 		return nil, err
 	}

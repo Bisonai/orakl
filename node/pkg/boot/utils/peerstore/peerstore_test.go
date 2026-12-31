@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -61,6 +63,52 @@ func TestInsertListDelete(t *testing.T) {
 	peers, err = s.List(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []Peer{p2}, peers)
+}
+
+func TestRegister(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+
+	_, err := s.Register(ctx, "")
+	assert.Error(t, err)
+
+	peers, err := s.Register(ctx, "a")
+	require.NoError(t, err)
+	assert.NotNil(t, peers) // encodes as []
+	assert.Empty(t, peers)
+
+	peers, err = s.Register(ctx, "b")
+	require.NoError(t, err)
+	assert.Equal(t, []Peer{{ID: 1, Url: "a"}}, peers)
+
+	// already stored: gets itself back too
+	peers, err = s.Register(ctx, "a")
+	require.NoError(t, err)
+	assert.Equal(t, []Peer{{ID: 1, Url: "a"}, {ID: 2, Url: "b"}}, peers)
+}
+
+// Of two peers registering at the same time, exactly one gets the other.
+func TestRegisterConcurrent(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+
+	for round := range 100 {
+		var known [2][]Peer
+		var errs [2]error
+		var wg sync.WaitGroup
+		for i := range known {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				known[i], errs[i] = s.Register(ctx, fmt.Sprintf("%d-%d", round, i))
+			}()
+		}
+		wg.Wait()
+		require.NoError(t, errs[0])
+		require.NoError(t, errs[1])
+		// one knew all earlier rounds, the other also the first one
+		require.Equal(t, 4*round+1, len(known[0])+len(known[1]), "round %d", round)
+	}
 }
 
 func TestInsertEmptyURL(t *testing.T) {
