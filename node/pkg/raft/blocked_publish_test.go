@@ -105,7 +105,8 @@ func TestBlockedRequestVoteDoesNotBlockRun(t *testing.T) {
 	}, 5*time.Second, testLeaderInterval, "heartbeat blocked by a RequestVote's publish")
 }
 
-// No vote is requested for a candidacy that ended before the request went out.
+// No vote is requested for a candidacy that ended before the request's check. One
+// already handed to the publish still goes out.
 func TestNoRequestVoteAfterCandidacyEnds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

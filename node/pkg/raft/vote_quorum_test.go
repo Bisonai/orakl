@@ -630,6 +630,22 @@ func TestPeerVoteCountsOnce(t *testing.T) {
 	assert.Equal(t, Leader, node.GetRole(), "three voters are a majority of four")
 }
 
+// A new candidacy starts without the votes of the last one.
+func TestVotesResetPerCandidacy(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	node, _ := newCandidate(ctx, t)
+	node.Mutex.Lock()
+	defer node.Mutex.Unlock()
+	node.VotesReceived[testPeerID(t)] = true
+	term := node.Term
+
+	node.campaign(ctx, "test")
+	require.Equal(t, term+1, node.Term, "no new candidacy")
+	assert.Empty(t, node.VotesReceived)
+}
+
 // A win that relies on counting a silent peer out waits for the grace: a peer
 // heard again within it counts again and stops the win; one still silent doesn't.
 func TestSilentPeerWinWaitsForGrace(t *testing.T) {
