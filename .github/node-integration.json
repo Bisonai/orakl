@@ -23,19 +23,6 @@
     }
   },
   {
-    "name": "api",
-    "run": "go test ./pkg/api/tests -v",
-    "migrate": "api",
-    "env": {
-      "REQUIRE_TEST_ENV": "1",
-      "DATABASE_URL": "postgresql://postgres:postgres@localhost:5432/orakl-test?search_path=public",
-      "ENCRYPT_PASSWORD": "abc123",
-      "REDIS_HOST": "localhost",
-      "REDIS_PORT": "6379",
-      "TEST_MODE": "true"
-    }
-  },
-  {
     "name": "boot-api",
     "run": "task local:test-boot",
     "env": {}

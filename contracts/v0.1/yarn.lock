@@ -36,7 +36,7 @@
   dependencies:
     regenerator-runtime "^0.14.0"
 
-"@bisonai/orakl-vrf@*":
+"@bisonai/orakl-vrf@^0.2.1":
   version "0.2.1"
   resolved "https://registry.yarnpkg.com/@bisonai/orakl-vrf/-/orakl-vrf-0.2.1.tgz#e8747f50d0b9a5e810bd1296bc8700508663735c"
   integrity sha512-HO4ULe1xLA8fcWAe8//UFL9IaWhga9mvf548saBKzxJ8bzuY75P6AePSItDy8ZyJ2QJtn1UV5BDUYaR3mnjy/g==
