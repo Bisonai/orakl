@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,7 +26,8 @@ const CheckerName = "price"
 // trade on coarse-tick pairs (KAIA tick ~0.36%) sits a tick or more off mid.
 const (
 	defaultTimeout            = 5 * time.Second
-	dalEndpoint               = "https://dal.mainnet.orakl.network"
+	mainnetDalEndpoint        = "https://dal.mainnet.orakl.network"
+	kairosDalEndpoint         = "https://dal.kairos.orakl.network"
 	binanceEndpoint           = "https://api.binance.com/api/v3/ticker/bookTicker"
 	defaultPriceDiffThreshold = 0.01 // 1%
 	checkInterval             = 15 * time.Second
@@ -256,9 +258,17 @@ func (a *App) pickProxy() string {
 	return a.proxies[rand.Intn(len(a.proxies))]
 }
 
+// dalEndpoint returns the DAL of CHAIN, the one DAL_API_KEY belongs to.
+func dalEndpoint() string {
+	if os.Getenv("CHAIN") == "kairos" {
+		return kairosDalEndpoint
+	}
+	return mainnetDalEndpoint
+}
+
 func (a *App) getDalTickers() ([]dalResponse, error) {
 	resp, err := request.Request[dalFeedsResponseV2](
-		request.WithEndpoint(dalEndpoint+"/v2/feeds"),
+		request.WithEndpoint(dalEndpoint()+"/v2/feeds"),
 		request.WithTimeout(defaultTimeout),
 		request.WithHeaders(map[string]string{"X-API-KEY": a.dalApiKey}),
 	)

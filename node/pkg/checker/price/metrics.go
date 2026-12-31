@@ -9,7 +9,7 @@ import (
 var (
 	dalPriceGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "orakl_price_check_dal_price",
-		Help: "Latest DAL (mainnet) price of a tracked pair.",
+		Help: "Latest DAL price of a tracked pair (DAL of CHAIN).",
 	}, []string{"pair"})
 	binancePriceGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "orakl_price_check_binance_price",

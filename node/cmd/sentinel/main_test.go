@@ -175,3 +175,18 @@ func TestInvalidIntervalUsesDefault(t *testing.T) {
 		})
 	}
 }
+
+func TestPriceDiffThreshold(t *testing.T) {
+	for v, want := range map[string]string{"": "0.01", "-0.5": "0.01", "0.005": "0.005"} {
+		t.Run(v, func(t *testing.T) {
+			c := startSentinel(t, "ok", "RUN_PRICE_CHECKER=true", "PRICE_CHECK_PAIRS=BTC-USDT", "PRICE_DIFF_THRESHOLD="+v)
+			c.waitMetric(t, "orakl_price_check_threshold_ratio ")
+			c.waitMetric(t, "orakl_price_check_threshold_ratio "+want+"\n")
+			require.NoError(t, c.cmd.Process.Kill())
+			<-c.exited
+			if v == "" {
+				require.NotContains(t, c.output.String(), "price diff threshold", "unset is not an error")
+			}
+		})
+	}
+}

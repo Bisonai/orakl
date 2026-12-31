@@ -1,8 +1,11 @@
 package price
 
 import (
+	"math"
 	"strconv"
 	"strings"
+
+	"github.com/rs/zerolog/log"
 )
 
 type baseAndQuote struct {
@@ -76,4 +79,21 @@ func WithpriceDiffThreshold(threshold float64) Option {
 		}
 		a.priceDiffThreshold = threshold
 	}
+}
+
+// ParseThreshold parses PRICE_DIFF_THRESHOLD. Unset or 0 means the default; an
+// invalid or negative value falls back to it with a warning.
+func ParseThreshold(raw string) float64 {
+	if raw == "" {
+		return defaultPriceDiffThreshold
+	}
+	threshold, err := strconv.ParseFloat(raw, 64)
+	if err != nil || threshold < 0 || math.IsNaN(threshold) || math.IsInf(threshold, 0) {
+		log.Warn().Str("value", raw).Float64("default", defaultPriceDiffThreshold).Msg("invalid price diff threshold, using default")
+		return defaultPriceDiffThreshold
+	}
+	if threshold == 0 {
+		return defaultPriceDiffThreshold
+	}
+	return threshold
 }
