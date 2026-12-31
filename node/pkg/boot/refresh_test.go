@@ -245,3 +245,53 @@ func TestRefreshCutByShutdownEvictsNobody(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, peers, 2)
 }
+
+// A peer that comes back and syncs while the refresh still checks another one
+// must stay listed.
+func TestRefreshKeepsPeerSyncingDuringRefresh(t *testing.T) {
+	ctx := context.Background()
+	boot, dead, s := newHost(t), newHost(t), newStore(t)
+	url := hostURL(t, dead)
+	addPeer(t, s, url)
+	require.NoError(t, dead.Close())
+	addUnresponsivePeers(t, s, 1) // keeps the refresh running for seconds
+
+	done := make(chan error, 1)
+	go func() { done <- NewRefresher(boot, s).RefreshJob(ctx) }()
+
+	// the refused dial is judged well within this time
+	time.Sleep(3 * time.Second)
+	require.Empty(t, done, "refresh ended too early to test anything")
+	_, err := s.Register(ctx, url)
+	require.NoError(t, err)
+
+	require.NoError(t, <-done)
+	peers, err := s.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, peers, 1)
+	assert.Equal(t, url, peers[0].Url)
+}
+
+// Same, but the sync comes during the peer's own failing check.
+func TestRefreshKeepsPeerSyncingDuringItsCheck(t *testing.T) {
+	ctx := context.Background()
+	boot, s := newHost(t), newStore(t)
+	addUnresponsivePeers(t, s, 1)
+	before, err := s.List(ctx)
+	require.NoError(t, err)
+
+	r := NewRefresher(boot, s)
+	done := make(chan error, 1)
+	go func() { done <- r.RefreshJob(ctx) }()
+	time.Sleep(time.Second)
+	require.Empty(t, done, "check ended too early to test anything")
+	_, err = s.Register(ctx, before[0].Url)
+	require.NoError(t, err)
+	require.NoError(t, <-done)
+
+	after, err := s.List(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+
+	require.Zero(t, refresh(t, r, s), "still dead at the next refresh")
+}

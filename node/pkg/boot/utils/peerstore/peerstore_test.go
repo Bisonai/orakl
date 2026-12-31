@@ -111,6 +111,26 @@ func TestRegisterConcurrent(t *testing.T) {
 	}
 }
 
+func TestDeleteStale(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	_, err := s.Register(ctx, "a")
+	require.NoError(t, err)
+	p := Peer{ID: 1, Url: "a"}
+
+	mark := s.Mark()
+	_, err = s.Register(ctx, "a")
+	require.NoError(t, err)
+	removed, err := s.DeleteStale(ctx, p, mark)
+	require.NoError(t, err)
+	assert.False(t, removed, "registered after the mark")
+
+	removed, err = s.DeleteStale(ctx, p, s.Mark())
+	require.NoError(t, err)
+	assert.True(t, removed)
+	assert.Empty(t, s.lastByPeer)
+}
+
 func TestInsertEmptyURL(t *testing.T) {
 	s, _ := openTemp(t)
 	_, _, err := s.Insert(context.Background(), "")

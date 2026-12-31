@@ -53,9 +53,9 @@ func NewRefresher(h host.Host, store *peerstore.Store) *Refresher {
 
 func (r *Refresher) RefreshJob(ctx context.Context) error {
 	log.Info().Msg("Refreshing peers")
+	mark := r.store.Mark()
 	peers, err := r.store.List(ctx)
 	if err != nil {
-		log.Error().Err(err).Msg("Failed to get peers")
 		return err
 	}
 
@@ -66,33 +66,43 @@ func (r *Refresher) RefreshJob(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			states[i] = r.check(ctx, p)
+			// at once, not after the slowest check; a check cut by a shutdown
+			// says nothing about the peer
+			if states[i] == peerDead && ctx.Err() == nil {
+				r.evict(ctx, p, mark)
+			}
 		}()
 	}
 	wg.Wait()
-	// checks cut by a shutdown say nothing about the peers
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 
 	silent := map[int64]int{}
 	for i, p := range peers {
-		switch states[i] {
-		case peerSilent:
+		if states[i] == peerSilent {
 			silent[p.ID] = r.silent[p.ID] + 1
 			log.Warn().Str("peer", p.Url).Int("refreshes", silent[p.ID]).Msg("Connected peer does not answer ping")
-		case peerDead:
-			log.Info().Str("peer", p.Url).Msg("Peer is not alive")
-			if _, err := r.store.DeleteByID(ctx, p.ID); err != nil {
-				log.Error().Err(err).Msg("Failed to delete peer")
-			}
 		}
 	}
 	r.silent = silent
 	return nil
 }
 
-func (r *Refresher) check(ctx context.Context, p peerstore.Peer) peerState {
-	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+func (r *Refresher) evict(ctx context.Context, p peerstore.Peer, mark uint64) {
+	removed, err := r.store.DeleteStale(ctx, p, mark)
+	switch {
+	case err != nil:
+		log.Error().Err(err).Str("peer", p.Url).Msg("Failed to delete peer")
+	case removed:
+		log.Info().Str("peer", p.Url).Msg("Peer is not alive")
+	default:
+		log.Info().Str("peer", p.Url).Msg("Peer registered again during its check, kept")
+	}
+}
+
+func (r *Refresher) check(refreshCtx context.Context, p peerstore.Peer) peerState {
+	ctx, cancel := context.WithTimeout(refreshCtx, checkTimeout)
 	defer cancel()
 
 	info, err := libp2pUtils.ConnectionUrl2AddrInfo(p.Url)
@@ -114,6 +124,9 @@ func (r *Refresher) check(ctx context.Context, p peerstore.Peer) peerState {
 	}
 
 	alive, err := libp2pUtils.IsHostAlive(ctx, r.host, p.Url)
+	if refreshCtx.Err() != nil {
+		return peerUnknown
+	}
 	if err != nil {
 		log.Error().Err(err).Str("peer", p.Url).Msg("Failed to check peer")
 		if !errors.Is(err, errorSentinel.ErrLibP2pFailToConnectPeer) {

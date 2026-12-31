@@ -18,7 +18,7 @@ import (
 
 // shutdownTimeout bounds the wait for open requests; it must leave time to
 // close the store and host within the usual 30 s between SIGTERM and SIGKILL.
-const shutdownTimeout = 10 * time.Second
+const shutdownTimeout = 10 * time.Second // above the sync timeout in pkg/boot/peer
 
 // Run serves the boot API until ctx is done, then shuts down and returns nil.
 func Run(ctx context.Context) error {
@@ -82,7 +82,7 @@ func Run(ctx context.Context) error {
 			select {
 			case <-refreshTicker.C:
 				refreshErr := refresher.RefreshJob(ctx)
-				if refreshErr != nil {
+				if refreshErr != nil && ctx.Err() == nil { // not when cut by a shutdown
 					log.Error().Err(refreshErr).Msg("Failed to refresh peers")
 				}
 			case <-ctx.Done():

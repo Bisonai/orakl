@@ -1,6 +1,9 @@
 package peer
 
 import (
+	"context"
+	"time"
+
 	"bisonai.com/orakl/node/pkg/boot/utils/peerstore"
 	libp2pUtils "bisonai.com/orakl/node/pkg/libp2p/utils"
 	"github.com/go-playground/validator"
@@ -8,6 +11,10 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/rs/zerolog/log"
 )
+
+// syncTimeout bounds one sync. Covers a 5 s TCP connect plus handshake, and
+// stays below the time a shutdown waits for open requests.
+const syncTimeout = 8 * time.Second
 
 type PeerModel = peerstore.Peer
 
@@ -42,7 +49,12 @@ func sync(c *fiber.Ctx, store *peerstore.Store) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to get host")
 	}
 
-	isAlive, err := libp2pUtils.IsHostAlive(c.Context(), *h, payload.Url)
+	// not c.Context(): it ends when a shutdown starts, which would fail the
+	// requests the shutdown waits for
+	ctx, cancel := context.WithTimeout(context.Background(), syncTimeout)
+	defer cancel()
+
+	isAlive, err := libp2pUtils.IsHostAlive(ctx, *h, payload.Url)
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to check peer")
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to check peer")
@@ -52,7 +64,7 @@ func sync(c *fiber.Ctx, store *peerstore.Store) error {
 		return c.Status(fiber.StatusBadRequest).SendString("invalid peer")
 	}
 
-	peers, err := store.Register(c.Context(), payload.Url)
+	peers, err := store.Register(ctx, payload.Url)
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to register peer")
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to register peer")
