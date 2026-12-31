@@ -16,7 +16,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog/log"
+	"golang.org/x/sync/errgroup"
 )
+
+// maxParallelChecks bounds the target checks running at the same time.
+const maxParallelChecks = 10
 
 type HealthCheckUrl struct {
 	Name string `json:"name"`
@@ -92,11 +96,38 @@ func Start(ctx context.Context) error {
 	ticker := time.NewTicker(HealthCheckInterval)
 	defer ticker.Stop()
 
-	for range ticker.C {
-		for _, healthCheckUrl := range HealthCheckUrls {
-			log.Debug().Str("name", healthCheckUrl.Name).Str("url", redactURL(healthCheckUrl.Url)).Msg("Checking health")
-			recordHealth(healthCheckUrl.Name, checkUrl(ctx, healthCheckUrl))
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if err := checkAll(ctx, HealthCheckUrls); err != nil {
+				return err
+			}
 		}
+	}
+}
+
+// checkAll checks the targets in parallel, so a hung one does not delay the
+// others, and records the round once all of them were checked.
+func checkAll(ctx context.Context, targets []HealthCheckUrl) error {
+	var g errgroup.Group
+	g.SetLimit(maxParallelChecks)
+	for _, target := range targets {
+		g.Go(checker.Safe("health", func() error {
+			log.Debug().Str("name", target.Name).Str("url", redactURL(target.Url)).Msg("Checking health")
+			alive := checkUrl(ctx, target)
+			if ctx.Err() != nil {
+				return nil // stopped: a failed check says nothing about the target
+			}
+			recordHealth(target.Name, alive)
+			return nil
+		}))
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	if ctx.Err() == nil {
 		recordRound(time.Now())
 	}
 	return nil

@@ -89,12 +89,7 @@ func main() {
 			trackingPairs[i] = strings.TrimSpace(trackingPairs[i])
 		}
 
-		thresholdRaw := os.Getenv("PRICE_DIFF_THRESHOLD")
-		threshold, err := strconv.ParseFloat(thresholdRaw, 64)
-		if err != nil {
-			log.Error().Err(err).Msg("error parsing price diff threshold, using default")
-			threshold = 0
-		}
+		threshold := price.ParseThreshold(os.Getenv("PRICE_DIFF_THRESHOLD"))
 
 		run(price.CheckerName, func(ctx context.Context) error {
 			return price.Start(

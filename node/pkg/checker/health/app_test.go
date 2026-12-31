@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"bisonai.com/orakl/node/pkg/testutil/testenv"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -187,4 +188,89 @@ func TestCheckUrlHungPostgresTimesOut(t *testing.T) {
 func TestCheckUrlHungRedisTimesOut(t *testing.T) {
 	withCheckTimeout(t, 200*time.Millisecond)
 	assertTimesOut(t, HealthCheckUrl{Name: "redis", Url: "redis://" + silentListener(t)})
+}
+
+// useTargets makes Start check the given targets every interval.
+func useTargets(t *testing.T, interval string, targets []HealthCheckUrl) {
+	t.Helper()
+	raw, err := json.Marshal(targets)
+	assert.NoError(t, err)
+	prev := baobabJSON
+	baobabJSON = raw
+	t.Cleanup(func() { baobabJSON = prev })
+	t.Setenv("CHAIN", "kairos")
+	t.Setenv("SERVICE_DB_URL", "")
+	t.Setenv("HEALTH_CHECK_INTERVAL", interval)
+	upGauge.Reset()
+	lastCheckGauge.Set(0)
+}
+
+// startHealth runs Start in the background.
+func startHealth(t *testing.T) (context.CancelFunc, <-chan error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Start(ctx) }()
+	return cancel, done
+}
+
+func requireReturns(t *testing.T, cancel context.CancelFunc, done <-chan error) {
+	t.Helper()
+	cancel()
+	select {
+	case err := <-done:
+		assert.NoError(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("Start did not return after cancel")
+	}
+}
+
+func TestHungTargetsAreCheckedInParallel(t *testing.T) {
+	const timeout = time.Second
+	withCheckTimeout(t, timeout)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	t.Cleanup(srv.Close)
+	useTargets(t, "10ms", []HealthCheckUrl{
+		{Name: "hung-1", Url: "redis://" + silentListener(t)},
+		{Name: "hung-2", Url: "http://" + silentListener(t)},
+		{Name: "healthy", Url: srv.URL},
+	})
+	startedAt := time.Now()
+	cancel, done := startHealth(t)
+	defer requireReturns(t, cancel, done)
+
+	// the healthy target is updated while the hung ones are still pending
+	assert.Eventually(t, func() bool { return testutil.CollectAndCount(upGauge) > 0 }, timeout*3/4, 5*time.Millisecond)
+	assert.Equal(t, 1, testutil.CollectAndCount(upGauge))
+	assert.Equal(t, 1.0, testutil.ToFloat64(upGauge.WithLabelValues("healthy")))
+	assert.Zero(t, testutil.ToFloat64(lastCheckGauge), "round recorded before all targets were checked")
+
+	assert.Eventually(t, func() bool { return testutil.ToFloat64(lastCheckGauge) > 0 }, 5*time.Second, 5*time.Millisecond)
+	assert.Less(t, time.Since(startedAt), timeout*19/10, "round takes about one timeout")
+	assert.Equal(t, 3, testutil.CollectAndCount(upGauge))
+	assert.Zero(t, testutil.ToFloat64(upGauge.WithLabelValues("hung-1")))
+	assert.Zero(t, testutil.ToFloat64(upGauge.WithLabelValues("hung-2")))
+}
+
+func TestStartReturnsOnCancel(t *testing.T) {
+	t.Run("between rounds", func(t *testing.T) {
+		useTargets(t, "1h", nil)
+		cancel, done := startHealth(t)
+		requireReturns(t, cancel, done)
+	})
+	t.Run("during a round", func(t *testing.T) {
+		withCheckTimeout(t, time.Minute)
+		started := make(chan struct{}, 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			started <- struct{}{}
+			<-r.Context().Done()
+		}))
+		t.Cleanup(srv.Close)
+		useTargets(t, "10ms", []HealthCheckUrl{{Name: "hung", Url: srv.URL}})
+		cancel, done := startHealth(t)
+		<-started
+		requireReturns(t, cancel, done)
+		assert.Zero(t, testutil.CollectAndCount(upGauge), "interrupted check must not report the target down")
+		assert.Zero(t, testutil.ToFloat64(lastCheckGauge), "interrupted round must not be recorded")
+	})
 }
