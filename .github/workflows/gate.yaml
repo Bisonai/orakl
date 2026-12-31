@@ -63,20 +63,6 @@ jobs:
           --health-retries 5
         ports:
           - 5432:5432
-      # API schema (migrations/api); it overlaps the node schema's table names,
-      # so it gets its own server.
-      postgres-api:
-        image: postgres
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: orakl-test
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5433:5432
       redis:
         image: redis
         options: >-
@@ -88,7 +74,6 @@ jobs:
           - 6379:6379
     env:
       NODE_DB: "postgresql://postgres:postgres@localhost:5432/orakl-test?search_path=public"
-      API_DB: "postgresql://postgres:postgres@localhost:5433/orakl-test?search_path=public"
       REDIS_HOST: "localhost"
       REDIS_PORT: "6379"
       # Not a secret: test-only key-encryption password, as in node.integration.yaml.
@@ -109,17 +94,11 @@ jobs:
       - name: Migrate up
         run: |
           migrate -database "${NODE_DB}&sslmode=disable" -path ./migrations/node up
-          migrate -database "${API_DB}&sslmode=disable" -path ./migrations/api up
       # Key/RPC/websocket-gated tests still skip: no secrets here.
       - name: Test (node schema)
         env:
           DATABASE_URL: ${{ env.NODE_DB }}
-        run: go test -count=1 $(go list ./... | grep -v '/pkg/api/tests$')
-      - name: Test (api schema)
-        env:
-          DATABASE_URL: ${{ env.API_DB }}
-          TEST_MODE: "true"
-        run: go test -count=1 ./pkg/api/tests
+        run: go test -count=1 ./...
 
   gate:
     needs: [node, node-services]

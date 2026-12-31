@@ -11,10 +11,6 @@ on:
         required: true
         type: choice
         options:
-          - "cli"
-          - "vrf"
-          - "api"
-          - "request-response"
           - "delegator"
           - "node"
           - "boot-api"
@@ -53,11 +49,7 @@ jobs:
           echo "tag_date=${BASH_REMATCH[2]}" >> $GITHUB_OUTPUT
           echo "tag_git_hash=${BASH_REMATCH[3]}" >> $GITHUB_OUTPUT
 
-          service="$APP"
-          if [[ "$service" == "vrf" || "$service" == "request-response" ]]; then
-            service="core"
-          fi
-          image="public.ecr.aws/bisonai/orakl-${service}:${IMG_TAG}"
+          image="public.ecr.aws/bisonai/orakl-${APP}:${IMG_TAG}"
           if ! docker manifest inspect "$image" > /dev/null; then
             echo "Image not found: $image"
             exit 1

@@ -13,8 +13,8 @@ on:
         description: "Service to release (tag prefix)"
         required: true
         type: choice
-        # services tag+deploy.yaml can build (dockerfiles/orakl-<service>; vrf and
-        # request-response build orakl-core) and deploy (kairos chart, or skip-missing)
+        # services tag+deploy.yaml can build (dockerfiles/orakl-<service>) and deploy
+        # (kairos chart, or skip-missing)
         options:
           - node
           - dal
@@ -22,9 +22,6 @@ on:
           - boot-api
           - sentinel
           - delegator
-          - api
-          - vrf
-          - request-response
       version:
         description: "Version X.Y.Z (no 'v'); must be greater than the service's latest tag"
         required: true

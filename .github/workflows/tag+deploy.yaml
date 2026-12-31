@@ -74,10 +74,6 @@ jobs:
             echo "Found service: $service"
             echo "Found version: $version"
             echo "app_name=${service}" >> $GITHUB_OUTPUT
-            if [[ "$service" == "vrf" || "$service" == "request-response" || "$service" == "aggregator" ]]; then
-              service="core"
-            fi
-
             echo "service=${service}" >> $GITHUB_OUTPUT
             echo "version=${version}" >> $GITHUB_OUTPUT
             echo "ecr_url=public.ecr.aws/bisonai/orakl-${service}" >> $GITHUB_OUTPUT
