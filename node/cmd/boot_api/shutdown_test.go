@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"net"
 	"net/http"
@@ -85,12 +86,17 @@ func TestSigtermClosesStore(t *testing.T) {
 func TestSecondSignalEndsAtOnce(t *testing.T) {
 	s := startServer(t)
 
-	// an unfinished request holds the graceful shutdown up
+	// a request without its body holds the graceful shutdown up; the 100
+	// Continue reply shows that the server is waiting for it
 	c, err := net.Dial("tcp4", s.addr)
 	require.NoError(t, err)
 	defer func() { _ = c.Close() }()
-	_, err = c.Write([]byte("POST /api/v1/peer/sync HTTP/1.1\r\n"))
+	_, err = c.Write([]byte("POST /api/v1/peer/sync HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\nExpect: 100-continue\r\n\r\n"))
 	require.NoError(t, err)
+	require.NoError(t, c.SetReadDeadline(time.Now().Add(10*time.Second)))
+	reply, err := bufio.NewReader(c).ReadString('\n')
+	require.NoError(t, err)
+	require.Contains(t, reply, "100")
 
 	require.NoError(t, s.cmd.Process.Signal(syscall.SIGTERM))
 	select {
