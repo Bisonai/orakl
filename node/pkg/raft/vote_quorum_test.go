@@ -601,6 +601,35 @@ func TestLiveVotersSkipsSilentPeer(t *testing.T) {
 	assert.True(t, ok)
 }
 
+// Two grants of one peer, e.g. for the terms of two candidacies, are one vote.
+func TestPeerVoteCountsOnce(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	nodes := newCluster(ctx, t, 4) // 3 votes needed
+	for _, node := range nodes {
+		sub, err := node.Topic.Subscribe()
+		require.NoError(t, err)
+		defer sub.Cancel()
+	}
+	waitForSubscribed(t, nodes, 4)
+	node := nodes[0]
+	forceNextElection(node)
+	node.startElection(ctx)
+	require.Equal(t, Candidate, node.GetRole())
+
+	for i := 0; i < 3; i++ {
+		// a new SentFrom each time: the signer counts
+		require.NoError(t, node.handleFrom(ctx, grantedVoteFor(t, node), nodes[1].GetHostId()))
+	}
+	assert.Equal(t, Candidate, node.GetRole(), "won on one peer's vote")
+
+	for _, voter := range []*Raft{node, nodes[2]} {
+		require.NoError(t, node.handleFrom(ctx, grantedVoteFor(t, node), voter.GetHostId()))
+	}
+	assert.Equal(t, Leader, node.GetRole(), "three voters are a majority of four")
+}
+
 // A win that relies on counting a silent peer out waits for the grace: a peer
 // heard again within it counts again and stops the win; one still silent doesn't.
 func TestSilentPeerWinWaitsForGrace(t *testing.T) {
@@ -621,11 +650,11 @@ func TestSilentPeerWinWaitsForGrace(t *testing.T) {
 				stamp.(*atomic.Int64).Store(int64(time.Since(leaderClockEpoch) - ago))
 			}
 			node.Mutex.Lock()
-			node.Role, node.Term, node.VotesReceived = Candidate, node.Term+5, 0
+			node.Role, node.Term, node.VotesReceived = Candidate, node.Term+5, map[string]bool{}
 			setPeerSeen(node.PeerSilenceTimeout + time.Second)
 			node.Mutex.Unlock()
 
-			require.NoError(t, node.handleReplyVote(ctx, grantedVoteFor(t, node)))
+			require.NoError(t, node.handleMessage(ctx, grantedVoteFor(t, node)))
 			assert.Equal(t, Candidate, node.GetRole(), "won before the grace")
 			if heardAgain {
 				setPeerSeen(0)

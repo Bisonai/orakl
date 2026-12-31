@@ -68,7 +68,7 @@ type Raft struct {
 	Role          RoleType
 	VotedFor      string
 	LeaderID      string
-	VotesReceived int
+	VotesReceived map[string]bool // peers that granted this candidacy, by ID
 	Term          int
 	Mutex         sync.Mutex
 

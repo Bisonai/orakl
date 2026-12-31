@@ -41,7 +41,7 @@ func NewRaftNode(
 		Role:          "follower",
 		VotedFor:      "",
 		LeaderID:      "",
-		VotesReceived: 0,
+		VotesReceived: map[string]bool{},
 		Term:          0,
 		Mutex:         sync.Mutex{},
 
@@ -188,7 +188,7 @@ func (r *Raft) handleFrom(ctx context.Context, msg Message, author string) error
 	case RequestVote:
 		return r.handleRequestVote(ctx, msg)
 	case ReplyVote:
-		return r.handleReplyVote(ctx, msg)
+		return r.handleReplyVote(ctx, msg, author)
 	default:
 		if !authentic {
 			metrics.RecordP2PRejected(metrics.P2PRejectedReasonAuthor)
@@ -348,7 +348,10 @@ func (r *Raft) decideVote(msg Message) (reply, granted bool, err error) {
 	return true, true, nil
 }
 
-func (r *Raft) handleReplyVote(ctx context.Context, msg Message) error {
+// handleReplyVote counts a vote author granted this candidate, once per
+// candidacy: replies carry no term, so author's grants for two of them can both
+// arrive in the later one.
+func (r *Raft) handleReplyVote(ctx context.Context, msg Message, author string) error {
 	r.Mutex.Lock()
 	defer r.Mutex.Unlock()
 	if r.Role != Candidate {
@@ -366,12 +369,12 @@ func (r *Raft) handleReplyVote(ctx context.Context, msg Message) error {
 	}
 
 	if replyVoteMessage.VoteGranted && replyVoteMessage.LeaderID == r.GetHostId() && r.Role == Candidate {
-		r.VotesReceived++
-		log.Debug().Int("vote received", r.VotesReceived).Msg("vote received")
+		r.VotesReceived[author] = true
+		log.Debug().Int("vote received", len(r.VotesReceived)).Msg("vote received")
 		subscribed, live := r.voterCounts()
-		if r.VotesReceived >= votesNeeded(subscribed) {
+		if len(r.VotesReceived) >= votesNeeded(subscribed) {
 			r.becomeLeader(ctx)
-		} else if r.VotesReceived >= votesNeeded(live) {
+		} else if len(r.VotesReceived) >= votesNeeded(live) {
 			r.recountAfterGrace(ctx)
 		}
 	}
@@ -473,7 +476,7 @@ func (r *Raft) recountAfterGrace(ctx context.Context) {
 		if ctx.Err() != nil || r.Role != Candidate || r.Term != term {
 			return
 		}
-		if _, live := r.voterCounts(); r.VotesReceived >= votesNeeded(live) {
+		if _, live := r.voterCounts(); len(r.VotesReceived) >= votesNeeded(live) {
 			r.becomeLeader(ctx)
 		}
 	})
@@ -1067,7 +1070,7 @@ func (r *Raft) campaign(ctx context.Context, reason string) {
 	log.Debug().Str("reason", reason).Msg("start election")
 	metrics.RecordRaftElectionStarted(reason)
 	r.Term++
-	r.VotesReceived = 0
+	r.VotesReceived = map[string]bool{}
 	r.setRole(Candidate)
 	r.VotedFor = r.GetHostId()
 	r.MissedHeartbeats = 0
@@ -1082,7 +1085,11 @@ func (r *Raft) campaign(ctx context.Context, reason string) {
 	r.leaderLoops.add()
 	go func() {
 		defer r.leaderLoops.done()
-		if ctx.Err() != nil {
+		// the candidacy may have ended before this runs
+		r.Mutex.Lock()
+		current := r.Role == Candidate && r.Term == term
+		r.Mutex.Unlock()
+		if ctx.Err() != nil || !current {
 			return
 		}
 		if err := r.sendRequestVote(ctx, term); err != nil {

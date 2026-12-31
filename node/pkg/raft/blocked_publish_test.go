@@ -104,3 +104,34 @@ func TestBlockedRequestVoteDoesNotBlockRun(t *testing.T) {
 		return clock != nil && clock.id == leader
 	}, 5*time.Second, testLeaderInterval, "heartbeat blocked by a RequestVote's publish")
 }
+
+// No vote is requested for a candidacy that ended before the request went out.
+func TestNoRequestVoteAfterCandidacyEnds(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	for name, tc := range map[string]struct {
+		end      func(*Raft)
+		requests int
+	}{
+		"still candidate": {func(*Raft) {}, 1},
+		"follower":        {func(r *Raft) { r.setRole(Follower) }, 0},
+		"later term":      {func(r *Raft) { r.Term++ }, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			node, _ := newLeaderLoopNode(ctx, t)
+			published, release := blockPublishes(t, node, RequestVote)
+			release() // only records them
+
+			node.Mutex.Lock()
+			node.campaign(ctx, "timeout")
+			// for a request that doesn't wait for Mutex to go out
+			time.Sleep(testLoopSettle)
+			tc.end(node)
+			node.Mutex.Unlock()
+
+			receive(t, node.leaderLoops.idleChan(), "vote request still running")
+			assert.Len(t, published, tc.requests)
+		})
+	}
+}
