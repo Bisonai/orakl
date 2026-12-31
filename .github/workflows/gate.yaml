@@ -107,7 +107,10 @@ jobs:
       - name: Test (node schema)
         env:
           DATABASE_URL: ${{ env.NODE_DB }}
-        # Only packages that use Postgres or Redis; the node job runs the rest.
+        # Only packages whose tests use the testenv helpers or name the env vars.
+        # Indirect users are not found: pkg/testutil/cluster reaches Redis only
+        # through production code, asserts nothing on it and runs in the node
+        # job, like pkg/testutil/testenv.
         # They share one database and one Redis, so compile first, then run the
         # packages one by one. shell: bash adds pipefail.
         shell: bash
