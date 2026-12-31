@@ -13,6 +13,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 	"github.com/stretchr/testify/require"
 )
 
@@ -108,4 +109,29 @@ func TestSyncDialFilterHoldsForParallelDials(t *testing.T) {
 	require.ElementsMatch(t, []peer.ID{yes.ID(), no.ID()}, known)
 	require.Equal(t, network.Connected, h.Network().Connectedness(yes.ID()))
 	require.Empty(t, h.Network().ConnsToPeer(no.ID()))
+}
+
+func TestOnlyDialBackoff(t *testing.T) {
+	h, _ := testHost(t)
+	info, err := utils.ConnectionUrl2AddrInfo(refusingPeer(t))
+	require.NoError(t, err)
+
+	err = h.Connect(context.Background(), *info)
+	require.Error(t, err)
+	require.False(t, onlyDialBackoff(err), "a real dial failed: %v", err)
+
+	// within libp2p's 5 s dial backoff
+	err = h.Connect(context.Background(), *info)
+	require.ErrorIs(t, err, swarm.ErrDialBackoff)
+	require.True(t, onlyDialBackoff(err), "nothing dialed: %v", err)
+
+	// a new address of the same peer is dialed and refused, the old one is in backoff
+	other, err := utils.ConnectionUrl2AddrInfo(refusingPeer(t))
+	require.NoError(t, err)
+	info.Addrs = other.Addrs
+	err = h.Connect(context.Background(), *info)
+	require.ErrorIs(t, err, swarm.ErrDialBackoff)
+	require.False(t, onlyDialBackoff(err), "mixes backoff with a real failure: %v", err)
+
+	require.False(t, onlyDialBackoff(context.Canceled))
 }

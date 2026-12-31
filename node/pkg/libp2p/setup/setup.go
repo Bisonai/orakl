@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"errors"
 	"os"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/p2p/net/swarm"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
 )
@@ -139,6 +142,26 @@ func dialPeer(ctx context.Context, h host.Host, info peer.AddrInfo, cfg syncConf
 		return h.Connect(ctx, info) // no dial if connected meanwhile
 	}, cfg.dialAttempts, 1*time.Second, 5*time.Second)
 	if err != nil {
-		log.Error().Err(err).Str("peer", info.ID.String()).Any("addrs", info.Addrs).Msg("error connecting to peer")
+		level := zerolog.ErrorLevel
+		if onlyDialBackoff(err) {
+			level = zerolog.DebugLevel // nothing was dialed
+		}
+		log.WithLevel(level).Err(err).Str("peer", info.ID.String()).Any("addrs", info.Addrs).Msg("error connecting to peer")
 	}
+}
+
+// onlyDialBackoff reports whether libp2p dialed no address because each failed
+// recently. errors.Is(err, swarm.ErrDialBackoff) alone also holds if another
+// address was dialed and failed.
+func onlyDialBackoff(err error) bool {
+	var dialErr *swarm.DialError
+	if !errors.As(err, &dialErr) || len(dialErr.DialErrors) == 0 || dialErr.Skipped > 0 {
+		return false
+	}
+	for _, addrErr := range dialErr.DialErrors {
+		if !errors.Is(addrErr.Cause, swarm.ErrDialBackoff) {
+			return false
+		}
+	}
+	return true
 }
