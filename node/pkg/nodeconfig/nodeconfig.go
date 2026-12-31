@@ -12,7 +12,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -178,18 +177,10 @@ func (s *Store) Sync(ctx context.Context) error {
 // Set validates entries and replaces the store content. Running fetchers and
 // aggregators pick it up on their next refresh.
 func (s *Store) Set(entries []Entry) error {
-	if len(entries) == 0 {
-		return errors.New("config bundle is empty")
+	if err := configfetch.Validate(entries, func(e Entry) string { return e.Name }); err != nil {
+		return err
 	}
-	seenConfigs := make(map[string]bool, len(entries))
 	for _, e := range entries {
-		if e.Name == "" {
-			return errors.New("config without name")
-		}
-		if seenConfigs[e.Name] {
-			return fmt.Errorf("duplicate config %s", e.Name)
-		}
-		seenConfigs[e.Name] = true
 		seenFeeds := make(map[string]bool, len(e.Feeds))
 		for _, f := range e.Feeds {
 			if f.Name == "" {

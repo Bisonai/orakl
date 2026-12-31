@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	errorsentinel "bisonai.com/orakl/node/pkg/error"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -132,7 +133,11 @@ func TestSetRejectsInvalidAndKeepsPrevious(t *testing.T) {
 		{{Name: "A", Feeds: []FeedEntry{{Name: "f"}}}},
 	}
 	for i, entries := range bad {
-		assert.Error(t, s.Set(entries), "case %d", i)
+		err := s.Set(entries)
+		assert.Error(t, err, "case %d", i)
+		if i < 3 { // bundle checks shared with DAL and configreload
+			assert.ErrorIs(t, err, errorsentinel.ErrInvalidConfigBundle, "case %d", i)
+		}
 	}
 	assert.Len(t, s.Configs(), 2, "previous content kept")
 }

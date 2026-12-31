@@ -112,9 +112,9 @@ func (r *Reloader[T]) Reload(ctx context.Context) (bool, error) {
 	if err := json.Unmarshal(body, &entries); err != nil {
 		return false, fmt.Errorf("decode config %s: %w", r.path, err)
 	}
-	// names over the whole bundle (as the node validates it), size over kept entries
-	if err := r.checkNames(entries); err != nil {
-		return false, err
+	// the whole bundle first (as at startup), size over kept entries
+	if err := configfetch.Validate(entries, r.name); err != nil {
+		return false, fmt.Errorf("refusing config %s: %w", r.path, err)
 	}
 	if r.keep != nil {
 		entries = slices.DeleteFunc(entries, func(e T) bool { return !r.keep(e) })
@@ -127,21 +127,6 @@ func (r *Reloader[T]) Reload(ctx context.Context) (bool, error) {
 	}
 	r.lastHash, r.hasHash, r.count = hash, true, len(entries)
 	return true, nil
-}
-
-func (r *Reloader[T]) checkNames(entries []T) error {
-	seen := make(map[string]struct{}, len(entries))
-	for _, e := range entries {
-		n := r.name(e)
-		if n == "" {
-			return fmt.Errorf("refusing config %s: entry without name", r.path)
-		}
-		if _, dup := seen[n]; dup {
-			return fmt.Errorf("refusing config %s: duplicate entry %s", r.path, n)
-		}
-		seen[n] = struct{}{}
-	}
-	return nil
 }
 
 func (r *Reloader[T]) checkSize(entries []T) error {

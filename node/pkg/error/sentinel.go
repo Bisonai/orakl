@@ -35,6 +35,7 @@ var ServiceNames = map[Service]string{
 	Reporter:   "Reporter",
 	BootAPI:    "BootAPI",
 	Admin:      "Admin",
+	Dal:        "Dal",
 	Others:     "Others",
 }
 
@@ -219,6 +220,7 @@ var (
 	ErrReducerDivFromCastToFloatFail   = &CustomError{Service: Others, Code: InternalError, Message: "Failed to cast to float from DIVFROM"}
 	ErrReducerUnknownReducerFunc       = &CustomError{Service: Others, Code: InternalError, Message: "Unknown reducer function"}
 	ErrRequestStatusNotOk              = &CustomError{Service: Others, Code: InternalError, Message: "Request status not OK"}
+	ErrInvalidConfigBundle             = &CustomError{Service: Others, Code: InvalidInputError, Message: "Invalid config bundle"}
 	ErrRequestInvalidMethod            = &CustomError{Service: Others, Code: InvalidInputError, Message: "Invalid method"}
 	ErrCalculatorEmptyArr              = &CustomError{Service: Others, Code: InternalError, Message: "Empty array"}
 	ErrReducerIndexOutOfBounds         = &CustomError{Service: Others, Code: InvalidInputError, Message: "Index out of bounds"}

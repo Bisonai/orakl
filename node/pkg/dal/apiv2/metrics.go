@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
@@ -36,6 +37,10 @@ var (
 		Name: "dal_websocket_rejected_total",
 		Help: "WebSocket connections refused (429) because the API key holds the maximum, by key.",
 	}, []string{"key"})
+	wsHandshakeFailuresTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "dal_websocket_handshake_failures_total",
+		Help: "WebSocket handshakes refused before a key was accepted, by reason: unauthorized (401), key_store_error (503).",
+	}, []string{"reason"})
 	wsRequestsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "dal_websocket_requests_total",
 		Help: "/v2/ws requests by key, method (SUBSCRIBE, UNSUBSCRIBE, LIST_SUBSCRIPTIONS, invalid) and result (ok, error).",
@@ -48,7 +53,25 @@ var (
 		Name: "dal_rest_requests_total",
 		Help: "Total number of REST API requests",
 	}, []string{"key", "endpoint", "status"})
+	// no key label: the bucket count would multiply with the number of keys
+	restRequestDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "dal_rest_request_duration_seconds",
+		Help:    "Time to serve a REST API request, from the key check until the response is written, by endpoint and status.",
+		Buckets: []float64{.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10},
+	}, []string{"endpoint", "status"})
 )
+
+// dal_websocket_handshake_failures_total reasons.
+const (
+	reasonUnauthorized  = "unauthorized"
+	reasonKeyStoreError = "key_store_error"
+)
+
+func init() {
+	// exported at 0, so the first failure shows up in increase()
+	wsHandshakeFailuresTotal.WithLabelValues(reasonUnauthorized)
+	wsHandshakeFailuresTotal.WithLabelValues(reasonKeyStoreError)
+}
 
 type keyLabelCtxKey struct{}
 
@@ -94,8 +117,10 @@ func endpointLabel(pattern string) string {
 	return pattern
 }
 
-func observeREST(key, endpoint string, status int) {
-	restRequestsTotal.WithLabelValues(key, endpoint, strconv.Itoa(status)).Inc()
+func observeREST(key, endpoint string, status int, start time.Time) {
+	code := strconv.Itoa(status)
+	restRequestsTotal.WithLabelValues(key, endpoint, code).Inc()
+	restRequestDuration.WithLabelValues(endpoint, code).Observe(time.Since(start).Seconds())
 }
 
 // statusRecorder captures the response status code (200 unless set).

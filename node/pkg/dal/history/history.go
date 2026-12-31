@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -308,6 +309,22 @@ func (s *Store) Close() error {
 	return s.closeErr
 }
 
+const seriesQuery = `SELECT bucket_start, value, decimals FROM history
+WHERE symbol = ?1 AND bucket_start >= ?2 ORDER BY bucket_start`
+
+// Only the rows a downsampled series is built from, so the others are not passed to Go: those in
+// the last window of a step, those at other decimals than the newest row, and the newest row.
+// A step without a row in its last window is filled by lastInRangeQuery.
+const downsampleQuery = `SELECT bucket_start, value, decimals FROM history
+WHERE symbol = ?1 AND bucket_start >= ?2 AND (
+	bucket_start % ?3 >= ?3 - ?4
+	OR decimals <> (SELECT decimals FROM history WHERE symbol = ?1 ORDER BY bucket_start DESC LIMIT 1)
+	OR bucket_start = (SELECT max(bucket_start) FROM history WHERE symbol = ?1)
+) ORDER BY bucket_start`
+
+const lastInRangeQuery = `SELECT bucket_start, value FROM history
+WHERE symbol = ?1 AND bucket_start >= ?2 AND bucket_start < ?3 ORDER BY bucket_start DESC LIMIT 1`
+
 // Query returns the history of symbols from windows starting at or after
 // since (rounded up to a step boundary), downsampled to step (a multiple of the interval) by keeping the last
 // sample of each step; points are labelled with the step start. Every
@@ -317,17 +334,29 @@ func (s *Store) Query(ctx context.Context, symbols []string, since time.Time, st
 	if stepMs <= 0 {
 		return nil, fmt.Errorf("invalid step %s", step)
 	}
-	stmt, err := s.db.PrepareContext(ctx, "SELECT bucket_start, value, decimals FROM history WHERE symbol = ? AND bucket_start >= ? ORDER BY bucket_start")
+	// start at a step boundary, so the first point covers a whole step
+	sinceMs := floorTo(since.UnixMilli()+stepMs-1, stepMs)
+
+	query, extraArgs := seriesQuery, []any(nil)
+	intervalMs := s.cfg.Interval.Milliseconds()
+	downsample := stepMs > intervalMs
+	if downsample {
+		query, extraArgs = downsampleQuery, []any{stepMs, intervalMs}
+	}
+	stmt, err := s.db.PrepareContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
 	defer stmt.Close()
+	last, err := s.db.PrepareContext(ctx, lastInRangeQuery)
+	if err != nil {
+		return nil, err
+	}
+	defer last.Close()
 
-	// start at a step boundary, so the first point covers a whole step
-	sinceMs := floorTo(since.UnixMilli()+stepMs-1, stepMs)
 	out := make(map[string]Series, len(symbols))
 	for _, symbol := range symbols {
-		series, err := querySymbol(ctx, stmt, symbol, sinceMs, stepMs)
+		series, err := s.querySymbol(ctx, stmt, last, symbol, sinceMs, stepMs, extraArgs)
 		if err != nil {
 			return nil, err
 		}
@@ -336,23 +365,47 @@ func (s *Store) Query(ctx context.Context, symbols []string, since time.Time, st
 	return out, nil
 }
 
-func querySymbol(ctx context.Context, stmt *sql.Stmt, symbol string, sinceMs, stepMs int64) (Series, error) {
-	rows, err := stmt.QueryContext(ctx, symbol, sinceMs)
+// querySymbol reads one symbol in one transaction, so all its statements see the same rows, and
+// releases the only connection between symbols.
+func (s *Store) querySymbol(ctx context.Context, stmt, last *sql.Stmt, symbol string, sinceMs, stepMs int64, extraArgs []any) (Series, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Series{}, err
 	}
+	defer func() { _ = tx.Rollback() }()
+
+	series, from, err := readSeries(ctx, tx.StmtContext(ctx, stmt), append([]any{symbol, sinceMs}, extraArgs...), sinceMs, stepMs)
+	if err != nil {
+		return Series{}, err
+	}
+	if extraArgs != nil {
+		series.Points, err = fillSteps(ctx, tx.StmtContext(ctx, last), symbol, series.Points, from, stepMs)
+	}
+	return series, err
+}
+
+// readSeries builds a series from the rows of stmt. from is the start of its time range: sinceMs,
+// or right after the last row at other decimals.
+func readSeries(ctx context.Context, stmt *sql.Stmt, args []any, sinceMs, stepMs int64) (series Series, from int64, err error) {
+	rows, err := stmt.QueryContext(ctx, args...)
+	if err != nil {
+		return Series{}, 0, err
+	}
 	defer rows.Close()
 
-	series := Series{Points: []Point{}}
+	series = Series{Points: []Point{}}
+	from = sinceMs
+	var prev int64
 	for rows.Next() {
 		var bucket, value int64
 		var decimals string
 		if err := rows.Scan(&bucket, &value, &decimals); err != nil {
-			return Series{}, err
+			return Series{}, 0, err
 		}
 		// a decimals change (config reload) rescales values: keep only points at the latest decimals
-		if decimals != series.Decimals {
+		if decimals != series.Decimals && len(series.Points) > 0 {
 			series.Points = series.Points[:0]
+			from = prev + 1
 		}
 		p := Point{Time: floorTo(bucket, stepMs), Value: strconv.FormatInt(value, 10)}
 		if n := len(series.Points); n > 0 && series.Points[n-1].Time == p.Time {
@@ -361,6 +414,34 @@ func querySymbol(ctx context.Context, stmt *sql.Stmt, symbol string, sinceMs, st
 			series.Points = append(series.Points, p)
 		}
 		series.Decimals = decimals
+		prev = bucket
 	}
-	return series, rows.Err()
+	return series, from, rows.Err()
+}
+
+// fillSteps adds the points of steps that have rows since from but none in points. One lookup per
+// added point and per run of missing steps, none for a complete series.
+func fillSteps(ctx context.Context, last *sql.Stmt, symbol string, points []Point, from, stepMs int64) ([]Point, error) {
+	out := make([]Point, 0, len(points))
+	for i := len(points) - 1; i >= 0; i-- { // newest first
+		out = append(out, points[i])
+		start, end := from, points[i].Time
+		if i > 0 {
+			start = points[i-1].Time + stepMs
+		}
+		for start < end {
+			var bucket, value int64
+			err := last.QueryRowContext(ctx, symbol, start, end).Scan(&bucket, &value)
+			if errors.Is(err, sql.ErrNoRows) {
+				break
+			}
+			if err != nil {
+				return nil, err
+			}
+			end = floorTo(bucket, stepMs)
+			out = append(out, Point{Time: end, Value: strconv.FormatInt(value, 10)})
+		}
+	}
+	slices.Reverse(out)
+	return out, nil
 }

@@ -128,13 +128,17 @@ func openHistory(ctx context.Context) (*history.Store, error) {
 }
 
 // fetchConfigs fetches the chain's config bundle (retries: see configfetch).
-// An empty bundle (`[]`/`null`) is an error: starting with
-// zero feeds would silently serve nothing.
+// A bundle the node and every reload refuse (empty, missing or duplicate names)
+// is an error here too, so DAL does not start on it. So is a bundle with only
+// offchain configs: starting with zero feeds would silently serve nothing.
 func fetchConfigs(ctx context.Context, chain string) ([]Config, error) {
 	path := configfetch.FeedsPath(chain)
 	configs, err := configfetch.Get[[]Config](ctx, path)
 	if err != nil {
 		return nil, err
+	}
+	if err := configfetch.Validate(configs, func(c Config) string { return c.Name }); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	configs = configfetch.Onchain(configs) // offchain configs are not served
 	if len(configs) == 0 {

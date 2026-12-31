@@ -200,6 +200,8 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	start := time.Now()
+
 	// no route: 404 whatever the key (the "/" catch-all also takes wrong methods); the key only labels the metric
 	_, pattern := s.mux.Handler(r)
 	if pattern == "" || pattern == "/" {
@@ -208,7 +210,7 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			label = UnknownKeyLabel
 		}
 		writeErrorV2(w, http.StatusNotFound, codeNotFound, "not found", nil)
-		observeREST(label, OtherEndpointLabel, http.StatusNotFound)
+		observeREST(label, OtherEndpointLabel, http.StatusNotFound, start)
 		return
 	}
 
@@ -217,13 +219,17 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	label, ok, err := s.checkAPIKey(r.Context(), r.Header.Get("X-API-Key"))
 	if err != nil || !ok {
 		status, code, body, metricKey := http.StatusUnauthorized, codeUnauthorized, "Unauthorized", UnknownKeyLabel
+		reason := reasonUnauthorized
 		if err != nil {
 			status, code, body, metricKey = http.StatusServiceUnavailable, codeKeyStoreUnavailable, "Service Unavailable", KeyStoreErrorLabel
-		}
-		if !isWS {
-			observeREST(metricKey, endpointLabel(pattern), status)
+			reason = reasonKeyStoreError
 		}
 		writeErrorV2(w, status, code, body, nil)
+		if isWS {
+			wsHandshakeFailuresTotal.WithLabelValues(reason).Inc()
+		} else {
+			observeREST(metricKey, endpointLabel(pattern), status, start)
+		}
 		return
 	}
 
@@ -246,7 +252,7 @@ func (s *ServerV2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec := newStatusRecorder(w)
 	s.mux.ServeHTTP(rec, r)
 	// ServeMux sets r.Pattern on the request it routes
-	observeREST(label, endpointLabel(r.Pattern), rec.status)
+	observeREST(label, endpointLabel(r.Pattern), rec.status, start)
 }
 
 // checkAPIKey validates key against the cache, then the key store. It returns
