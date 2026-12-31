@@ -2,6 +2,7 @@ package raft
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -174,5 +175,143 @@ func TestLeaderLoopFromEarlierTermStopsOnNewTerm(t *testing.T) {
 	node.ResignLeader()
 	node.Mutex.Unlock()
 
+	assertLoopStopped(t, jobs)
+}
+
+// lead makes node the leader and resigns it when the test ends.
+func lead(ctx context.Context, t *testing.T, node *Raft) {
+	t.Helper()
+	node.Mutex.Lock()
+	defer node.Mutex.Unlock()
+	node.becomeLeader(ctx)
+	t.Cleanup(func() {
+		node.Mutex.Lock()
+		defer node.Mutex.Unlock()
+		node.ResignLeader()
+	})
+}
+
+// A panic in the first job costs that round only (#2758).
+func TestLeaderLoopSurvivesPanicInFirstJob(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	node, jobs := newLeaderLoopNode(ctx, t)
+	heartbeats := countHeartbeats(ctx, t, node)
+	countJob := node.LeaderJob
+	var first atomic.Bool
+	node.LeaderJob = func(ctx context.Context) error {
+		if first.CompareAndSwap(false, true) {
+			panic("first job")
+		}
+		return countJob(ctx)
+	}
+	lead(ctx, t, node)
+
+	require.Eventually(t, func() bool { return jobs.Load() >= 2 && heartbeats.Load() >= 3 }, 5*time.Second, testLeaderInterval, "silent leader")
+	assert.Equal(t, Leader, node.GetRole())
+}
+
+// A panic in the loop itself gives up the role, so the node can't lead without
+// a loop: it would send nothing and refuse votes.
+func TestLeaderLoopPanicResigns(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	node, jobs := newLeaderLoopNode(ctx, t)
+	node.CanLead = func() bool { panic("in the loop") }
+	lead(ctx, t, node)
+
+	require.Eventually(t, func() bool { return node.GetRole() == Follower }, 5*time.Second, testLeaderInterval, "leads without a loop")
+	assertLoopStopped(t, jobs)
+
+	// it can lead again
+	node.CanLead = nil
+	lead(ctx, t, node)
+	before := jobs.Load()
+	require.Eventually(t, func() bool { return jobs.Load() > before }, 5*time.Second, testLeaderInterval, "loop not running")
+}
+
+func TestSlowFirstJobDoesNotDelayHeartbeats(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	node, _ := newLeaderLoopNode(ctx, t)
+	heartbeats := countHeartbeats(ctx, t, node)
+	release := make(chan struct{})
+	defer close(release)
+	node.LeaderJob = func(context.Context) error {
+		<-release
+		return nil
+	}
+	lead(ctx, t, node)
+
+	require.Eventually(t, func() bool { return heartbeats.Load() >= 3 }, 5*time.Second, testLeaderInterval, "heartbeats wait for the first job")
+}
+
+func TestResignCancelsRunningJob(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	node, _ := newLeaderLoopNode(ctx, t)
+	running, cancelled := make(chan struct{}, 1), make(chan struct{}, 1)
+	node.LeaderJob = func(ctx context.Context) error {
+		running <- struct{}{}
+		<-ctx.Done()
+		cancelled <- struct{}{}
+		return ctx.Err()
+	}
+	lead(ctx, t, node)
+	receive(t, running, "no job started")
+
+	node.Mutex.Lock()
+	node.ResignLeader()
+	node.Mutex.Unlock()
+	receive(t, cancelled, "job still running after resign")
+}
+
+// Jobs don't pile up behind a slow one, and rounds go on after it.
+func TestSlowJobHoldsBackFurtherJobs(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	node, jobs := newLeaderLoopNode(ctx, t)
+	heartbeats := countHeartbeats(ctx, t, node)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(release) })
+	var started atomic.Int64
+	countJob := node.LeaderJob
+	node.LeaderJob = func(ctx context.Context) error {
+		// not the first one, which ran on the loop's own goroutine before #2758
+		if started.Add(1) > 1 {
+			<-release
+		}
+		return countJob(ctx)
+	}
+	lead(ctx, t, node)
+
+	require.Eventually(t, func() bool { return started.Load() >= 2 }, 5*time.Second, testLeaderInterval, "no second job")
+	// as many job ticks go by, at the same interval
+	seen := heartbeats.Load()
+	require.Eventually(t, func() bool { return heartbeats.Load() >= seen+10 }, 5*time.Second, testLeaderInterval, "no heartbeats")
+	assert.Equal(t, int64(2), started.Load(), "jobs running at once")
+
+	releaseOnce.Do(func() { close(release) })
+	require.Eventually(t, func() bool { return jobs.Load() >= 5 }, 5*time.Second, testLeaderInterval, "no jobs after the slow one")
+}
+
+// A loop stalled on Mutex starts no jobs either: their triggers would keep
+// peers following a leader whose rounds can't complete.
+func TestStalledLeaderLoopStartsNoJobs(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	node, jobs := newLeaderLoopNode(ctx, t)
+	lead(ctx, t, node)
+	require.Eventually(t, func() bool { return jobs.Load() >= 2 }, 5*time.Second, testLeaderInterval, "loop not running")
+
+	node.Mutex.Lock()
+	defer node.Mutex.Unlock()
 	assertLoopStopped(t, jobs)
 }

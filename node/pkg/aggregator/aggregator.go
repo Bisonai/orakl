@@ -161,6 +161,10 @@ func (n *Aggregator) loadLatestRound(ctx context.Context) error {
 func (n *Aggregator) LeaderJob(ctx context.Context) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	// resigned or stopped while waiting for mu: no round as a non-leader (#2758)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	n.RoundID += 1
 	n.rounds.Advance(n.Name, n.RoundID)
 
