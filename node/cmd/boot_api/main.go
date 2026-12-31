@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"bisonai.com/orakl/node/pkg/boot"
 	"bisonai.com/orakl/node/pkg/boot/utils/peerstore"
@@ -30,16 +32,18 @@ to seed a new file.
 `
 
 func main() {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
 	if len(os.Args) > 1 && os.Args[1] == "peers" {
-		if err := runPeers(ctx, os.Args[2:], os.Stdin, os.Stdout); err != nil {
+		if err := runPeers(context.Background(), os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
 	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	// a second signal ends the process at once
+	context.AfterFunc(ctx, stop)
 
 	loginit.InitZeroLog()
 	buildinfo.Register("boot-api")
