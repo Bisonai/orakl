@@ -50,15 +50,20 @@ func TestFetchConfigsNoRetryOn404(t *testing.T) {
 	assert.Equal(t, int32(1), calls.Load())
 }
 
-func TestFetchConfigsRejectsEmptyBundle(t *testing.T) {
-	for _, body := range []string{`[]`, `null`} {
+func TestFetchConfigsRejectsInvalidBundle(t *testing.T) {
+	for _, body := range []string{
+		`[]`, `null`, `[{}]`,
+		`[{"name":"BTC-USDT"},{"name":""}]`,
+		`[{"name":"BTC-USDT"},{"name":"ETH-USDT"},{"name":"BTC-USDT"}]`,
+		`[{"name":"BTC-USDT"},{"name":"BTC-USDT","offchain":true}]`,
+	} {
 		t.Run(body, func(t *testing.T) {
 			withFetchServer(t, func(w http.ResponseWriter, r *http.Request) {
 				_, _ = w.Write([]byte(body))
 			})
 
 			configs, err := fetchConfigs(context.Background(), "mainnet")
-			require.ErrorIs(t, err, errorsentinel.ErrDalEmptyConfigs)
+			require.ErrorIs(t, err, errorsentinel.ErrInvalidConfigBundle)
 			assert.Contains(t, err.Error(), "mainnet_feeds.json")
 			assert.Nil(t, configs)
 		})

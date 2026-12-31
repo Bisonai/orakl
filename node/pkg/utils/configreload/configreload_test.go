@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	errorsentinel "bisonai.com/orakl/node/pkg/error"
 	"bisonai.com/orakl/node/pkg/utils/configfetch/configfetchtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -135,6 +136,9 @@ func TestReloadRefusesBadBundles(t *testing.T) {
 			assert.Error(t, err)
 			assert.False(t, applied)
 			assert.Equal(t, 0, rec.n())
+			if name == "no name" || name == "duplicate" || name == "empty" {
+				assert.ErrorIs(t, err, errorsentinel.ErrInvalidConfigBundle)
+			}
 		})
 	}
 }
