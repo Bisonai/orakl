@@ -33,6 +33,13 @@ jobs:
         with:
           go-version-file: node/go.mod
           cache-dependency-path: node/go.sum
+      - name: Check formatting (gofmt)
+        run: |
+          files=$(gofmt -l .)
+          if [ -n "$files" ]; then
+            echo "::error::not gofmt-formatted, run gofmt -w on:" $files
+            exit 1
+          fi
       - name: Build
         run: go build ./...
       - name: Vet
@@ -52,7 +59,7 @@ jobs:
     services:
       # Node schema (migrations/node).
       postgres:
-        image: postgres
+        image: postgres:19
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: orakl-test
@@ -64,7 +71,7 @@ jobs:
         ports:
           - 5432:5432
       redis:
-        image: redis
+        image: redis:8
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
@@ -84,7 +91,9 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: node/go.mod
-          cache-dependency-path: node/go.sum
+          # go.mod, not go.sum: a key of its own, so this job's smaller build
+          # cache never replaces the one of the node job.
+          cache-dependency-path: node/go.mod
       - name: Install golang-migrate
         run: |
           curl -fsSL -o migrate.tar.gz https://github.com/golang-migrate/migrate/releases/download/v4.17.0/migrate.linux-amd64.tar.gz
@@ -98,7 +107,18 @@ jobs:
       - name: Test (node schema)
         env:
           DATABASE_URL: ${{ env.NODE_DB }}
-        run: go test -count=1 ./...
+        # Only packages whose tests use the testenv helpers or name the env vars.
+        # Indirect users are not found: pkg/testutil/cluster reaches Redis only
+        # through production code, asserts nothing on it and runs in the node
+        # job, like pkg/testutil/testenv.
+        # They share one database and one Redis, so compile first, then run the
+        # packages one by one. shell: bash adds pipefail.
+        shell: bash
+        run: |
+          pkgs=$(grep -rlE --include='*_test.go' 'testenv\.(Postgres|Redis|StartRedis)\(|"(DATABASE_URL|REDIS_HOST)"' . | xargs dirname | sort -u)
+          echo "$pkgs"
+          go test -c -o /dev/null $pkgs
+          go test -count=1 -p 1 $pkgs
 
   gate:
     needs: [node, node-services]

@@ -30,9 +30,9 @@ jobs:
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
-          version: nightly
+          version: v1.11.0
       - run: yarn contracts install
-      - run: yarn contracts prettier-solidity-check
+      - run: yarn contracts-v01 prettier --check .
       - run: yarn contracts solhint
       - run: yarn contracts lint
       - run: yarn contracts clean && yarn contracts build

@@ -11,10 +11,10 @@ import (
 )
 
 type Proxy struct {
-	ID       int64   `db:"id"`
-	Protocol string  `db:"protocol"`
-	Host     string  `db:"host"`
-	Port     int     `db:"port"`
+	ID       int64  `db:"id"`
+	Protocol string `db:"protocol"`
+	Host     string `db:"host"`
+	Port     int    `db:"port"`
 }
 
 func (proxy *Proxy) GetProxyUrl() string {
@@ -87,14 +87,14 @@ type Proof struct {
 }
 
 type Config struct {
-	ID                  int32  `db:"id" json:"id"`
-	Name                string `db:"name" json:"name"`
-	FetchInterval       *int   `db:"fetch_interval" json:"fetchInterval"`
-	AggregateInterval   *int   `db:"aggregate_interval" json:"aggregateInterval"`
-	SubmitInterval      *int   `db:"submit_interval" json:"submitInterval"`
-	Decimals            *int   `db:"decimals" json:"decimals"`
-	FeedDataFreshness *int `db:"feed_data_freshness" json:"feedDataFreshness"`
-	Offchain          bool `json:"offchain"`
+	ID                int32  `db:"id" json:"id"`
+	Name              string `db:"name" json:"name"`
+	FetchInterval     *int   `db:"fetch_interval" json:"fetchInterval"`
+	AggregateInterval *int   `db:"aggregate_interval" json:"aggregateInterval"`
+	SubmitInterval    *int   `db:"submit_interval" json:"submitInterval"`
+	Decimals          *int   `db:"decimals" json:"decimals"`
+	FeedDataFreshness *int   `db:"feed_data_freshness" json:"feedDataFreshness"`
+	Offchain          bool   `json:"offchain"`
 }
 
 // IsOffchain reports whether the config is not submitted nor served by the

@@ -188,11 +188,11 @@ func TestKeepaliveIntervalPerConnection(t *testing.T) {
 func TestNewWebsocketHelperRejectsBadKeepalive(t *testing.T) {
 	fn := func(context.Context, ConnWriter) error { return nil }
 	for name, opt := range map[string]ConnectionOption{
-		"zero interval":          WithKeepalive(0, fn),
-		"negative interval":      WithKeepalive(-time.Second, fn),
-		"nil func":               WithKeepalive(time.Second, nil),
+		"zero interval":           WithKeepalive(0, fn),
+		"negative interval":       WithKeepalive(-time.Second, fn),
+		"nil func":                WithKeepalive(time.Second, nil),
 		"zero interval, nil func": WithKeepalive(0, nil),
-		"interval func w/o func": WithKeepaliveIntervalFunc(func() time.Duration { return time.Second }),
+		"interval func w/o func":  WithKeepaliveIntervalFunc(func() time.Duration { return time.Second }),
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.NotPanics(t, func() {
