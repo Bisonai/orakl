@@ -90,6 +90,9 @@ func main() {
 		os.Exit(1)
 	}
 	libp2pSetup.RegisterPeerMetrics(host)
+	// before the startup sync: records who opens each connection, and which
+	// peers drop before Run
+	helperApp := helper.New(mb, host)
 
 	ps, err := libp2pSetup.MakePubsub(ctx, host)
 	if err != nil {
@@ -156,7 +159,6 @@ func main() {
 	}
 	// cancelled on shutdown: every aggregator stops and resigns
 	aggregatorCtx, stopAggregators := context.WithCancel(ctx)
-	helperApp := helper.New(mb, host)
 	helperApp.WatchLinks(ps)
 	go handOverOnSignal(shutdownSteps{
 		stopAggregators: stopAggregators,
