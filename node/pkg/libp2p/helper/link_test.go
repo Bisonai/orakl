@@ -350,6 +350,7 @@ func TestMayDialLowerIDFirst(t *testing.T) {
 	}
 	appLo, appHi := New(bus.New(10), lo), New(bus.New(10), hi)
 	appLo.yieldDelay, appHi.yieldDelay = 200*time.Millisecond, 200*time.Millisecond
+	appHi.SeedPending([]peer.ID{lo.ID()}) // listed, its dial failed
 	require.True(t, appHi.mayDial(lo.ID()), "never lost: dial")
 	for _, app := range []*App{appLo, appHi} {
 		other := lo.ID()

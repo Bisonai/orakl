@@ -15,6 +15,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/rs/zerolog/log"
+	"golang.org/x/sync/singleflight"
 )
 
 // defaultReconnectBackoff is the wait after each failed reconnect attempt;
@@ -40,6 +41,10 @@ const (
 	// leaves two connections, and closing one of them later can cut pubsub
 	// one way (#3091)
 	defaultYieldDelay = 3 * time.Second
+	// longest wait before the next sync while the boot API lists no pending
+	// peer: they are about to be dropped, or a restarted node is about to
+	// register its new ID
+	defaultUnlistedWait = 10 * time.Second
 )
 
 // pendingPeer is a peer the reconnect worker retries until it is connected.
@@ -57,6 +62,12 @@ type App struct {
 	backoff         []time.Duration
 	minSyncInterval time.Duration
 	yieldDelay      time.Duration
+	unlistedWait    time.Duration
+
+	// boot API syncs of the worker and the admin command: one at a time,
+	// minSyncInterval apart (syncOnce)
+	syncGroup singleflight.Group
+	lastSync  time.Time // only used inside syncGroup
 
 	mu      sync.Mutex
 	pending map[peer.ID]pendingPeer
@@ -78,6 +89,8 @@ type App struct {
 	stopEvents context.CancelFunc
 }
 
+// New also starts recording who opened each connection (noteConn), so create
+// the App before the host connects to its first peer.
 func New(bus *bus.MessageBus, h host.Host) *App {
 	a := &App{
 		Bus:             bus,
@@ -85,6 +98,7 @@ func New(bus *bus.MessageBus, h host.Host) *App {
 		backoff:         defaultReconnectBackoff,
 		minSyncInterval: defaultMinSyncInterval,
 		yieldDelay:      defaultYieldDelay,
+		unlistedWait:    defaultUnlistedWait,
 		pending:         make(map[peer.ID]pendingPeer),
 		lostAt:          make(map[peer.ID]time.Time),
 		connDir:         make(map[peer.ID]network.Direction),
@@ -92,7 +106,7 @@ func New(bus *bus.MessageBus, h host.Host) *App {
 		linkTiming:      defaultLinkTiming,
 	}
 	a.reconnect = func(ctx context.Context, h host.Host) ([]peer.ID, error) {
-		return setup.SyncThroughBootApi(ctx, h, setup.WithDialFilter(a.mayDial))
+		return setup.SyncThroughBootApi(ctx, h, setup.WithDialFilter(a.mayDial), setup.WithSingleDialAttempt())
 	}
 	a.bootCheck = func(ctx context.Context, h host.Host) error {
 		_, err := setup.SyncThroughBootApi(ctx, h, setup.WithDialFilter(func(peer.ID) bool { return false }))
@@ -153,9 +167,17 @@ func (a *App) dialsFirst(p peer.ID) bool {
 
 // mayDial reports whether this node dials p now: at once if it dials first,
 // otherwise only yieldDelay after it lost p, if the other node hasn't dialed
-// by then (e.g. it can no longer reach us). A peer never lost (e.g. a dial
-// that failed at startup) is dialed at once.
+// by then (e.g. it can no longer reach us). A pending peer never lost (e.g. a
+// dial that failed at startup) is dialed at once. One listed for the first
+// time is left to the next sync: it has just started and is dialing us.
 func (a *App) mayDial(p peer.ID) bool {
+	a.mu.Lock()
+	_, met := a.connDir[p]
+	_, pending := a.pending[p]
+	a.mu.Unlock()
+	if !met && !pending {
+		return false
+	}
 	if a.dialsFirst(p) {
 		return true
 	}
@@ -189,11 +211,30 @@ func (a *App) Run(ctx context.Context) error {
 		return fmt.Errorf("event subscription failed: %w", err)
 	}
 
+	a.queueDropped()
 	a.subscribeLibp2pEvent(eventsCtx, sub)
 	if a.pubsub != nil {
 		go a.linkWatcher(eventsCtx)
 	}
 	return nil
+}
+
+// queueDropped queues the peers that connected since New and dropped before Run
+// subscribed to events, e.g. one that dialed us after the startup sync (#2920).
+func (a *App) queueDropped() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for p := range a.connDir {
+		if a.hasConn(p) {
+			continue
+		}
+		a.lostAt[p] = time.Now() // the drop time is unknown; the yield still holds
+		if _, ok := a.pending[p]; !ok {
+			a.pending[p] = pendingPeer{}
+			a.newPeer = true
+		}
+	}
+	a.signal()
 }
 
 // CloseHost stops the reconnect worker, then closes the host. A closed host
@@ -252,11 +293,12 @@ func (a *App) handleMessage(ctx context.Context, msg bus.Message) {
 		msg.Response <- bus.MessageResponse{Success: true, Args: map[string]any{"Count": peerCount}}
 	case bus.LIBP2P_SYNC:
 		log.Debug().Str("Player", "Libp2pHelper").Msg("libp2p sync msg received")
-		err := setup.ConnectThroughBootApi(ctx, a.Host)
+		known, err := a.syncOnce(ctx)
 		if err != nil {
 			bus.HandleMessageError(err, msg, "failed to sync through boot api")
 			return
 		}
+		a.queueUnconnected(known) // the worker retries what this sync didn't connect
 		msg.Response <- bus.MessageResponse{Success: true}
 	default:
 		bus.HandleMessageError(errorSentinel.ErrBusUnknownCommand, msg, "libp2p helper received unknown command")
@@ -330,6 +372,20 @@ func (a *App) SeedPending(known []peer.ID) {
 	}
 }
 
+// queueUnconnected queues the unconnected peers of a sync made outside the
+// worker.
+func (a *App) queueUnconnected(known []peer.ID) {
+	a.mu.Lock()
+	queued := a.seedLocked(known, true)
+	if len(queued) > 0 {
+		a.newPeer = true
+	}
+	a.mu.Unlock()
+	if len(queued) > 0 {
+		a.signal()
+	}
+}
+
 // seedLocked queues listed peers that are not self and not already pending
 // (with skipConnected, also not connected) and returns them. a.mu must be held.
 func (a *App) seedLocked(known []peer.ID, skipConnected bool) []peer.ID {
@@ -363,43 +419,48 @@ func (a *App) signal() {
 
 // reconnectWorker is the single per-process reconnect loop.
 func (a *App) reconnectWorker(ctx context.Context) {
-	var lastSync time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-a.wake:
 		}
-		lastSync = a.reconnectUntilConnected(ctx, lastSync)
+		a.reconnectUntilConnected(ctx)
 	}
+}
+
+// syncOnce syncs through the boot API, at least minSyncInterval after the last
+// sync. A call during another one shares its result.
+func (a *App) syncOnce(ctx context.Context) ([]peer.ID, error) {
+	known, err, _ := a.syncGroup.Do("", func() (any, error) {
+		if wait := a.minSyncInterval - time.Since(a.lastSync); wait > 0 {
+			sleepCtx(ctx, wait)
+		}
+		// stopped (host closed) while waking or waiting: no sync
+		if ctx.Err() != nil {
+			return []peer.ID(nil), ctx.Err()
+		}
+		known, err := a.reconnect(ctx, a.Host)
+		a.lastSync = time.Now()
+		return known, err
+	})
+	return known.([]peer.ID), err
 }
 
 // reconnectUntilConnected syncs through the boot API right away, then with
 // backoff, until every pending peer is connected again or no longer listed by
 // the boot API (see prunePending), or ctx is done. A newly disconnected peer restarts the backoff.
-// It returns the time of the last sync.
-func (a *App) reconnectUntilConnected(ctx context.Context, lastSync time.Time) time.Time {
+func (a *App) reconnectUntilConnected(ctx context.Context) {
 	attempt := 0
 	a.takeNewPeer()
 	for {
 		if n, _ := a.prunePending(nil, false); n == 0 {
-			return lastSync
+			return
 		}
-		if wait := a.minSyncInterval - time.Since(lastSync); wait > 0 {
-			if !sleepCtx(ctx, wait) {
-				return lastSync
-			}
-		}
-
-		// stopped (host closed) while waking or waiting: no sync
-		if ctx.Err() != nil {
-			return lastSync
-		}
-		known, err := a.reconnect(ctx, a.Host)
-		lastSync = time.Now()
+		known, err := a.syncOnce(ctx)
 		attempt++
 		if ctx.Err() != nil {
-			return lastSync // a sync cut by the host closing; its error is noise
+			return // a sync cut by the host closing; its error is noise
 		}
 		if err != nil {
 			log.Error().Err(err).Str("Player", "Libp2pHelper").Int("attempt", attempt).Msg("Error occurred on boot API sync")
@@ -408,15 +469,19 @@ func (a *App) reconnectUntilConnected(ctx context.Context, lastSync time.Time) t
 		n, seeded := a.prunePending(known, err == nil)
 		if n == 0 {
 			log.Info().Str("Player", "Libp2pHelper").Int("attempt", attempt).Msg("peers reconnected")
-			return lastSync
+			return
 		}
 		if seeded > 0 {
 			attempt = 1 // newly listed peer (e.g. new ID of a restarted node): restart backoff at its first step
 		}
 
-		reset, ok := a.waitBackoff(ctx, a.backoffAfter(attempt))
+		wait := a.backoffAfter(attempt)
+		if err == nil && a.noneListed() {
+			wait = min(wait, a.unlistedWait)
+		}
+		reset, ok := a.waitBackoff(ctx, wait)
 		if !ok {
-			return lastSync
+			return
 		}
 		if reset {
 			attempt = 0 // newly lost peer: retry now, not after backoff
@@ -489,6 +554,18 @@ func (a *App) prunePending(known []peer.ID, syncOK bool) (remaining, seeded int)
 		seeded = len(queued)
 	}
 	return len(a.pending), seeded
+}
+
+// noneListed reports whether the last successful sync listed no pending peer.
+func (a *App) noneListed() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, pp := range a.pending {
+		if pp.misses == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // backoffAfter returns the wait after the given (1-based) failed attempt.
