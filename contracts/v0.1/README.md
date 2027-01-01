@@ -23,7 +23,7 @@ yarn build
 ## Deployment
 
 Deployment scripts are stored in [`deploy` directory](deploy).
-The deployment scripts are separate based on `service` (Aggregator, Registry, AggregatorRouter).
+The deployment scripts are separate based on `service` (Aggregator, AggregatorRouter).
 Each script can handle deployment to any `network`, but the `network` has to be specified in `hardhat.config.ts` within `networks` object, and there must be a migration file for the specific `service` and `network`.
 The general path for deployment script is `deploy/${network}/${service}`.
 
