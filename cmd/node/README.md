@@ -1,6 +1,6 @@
 # Orakl Node service
 
-Entry point of the oracle node (`nodebin`). Overview, quickstart and tests: [cmd/README.md](../README.md).
+Entry point of the oracle node (`nodebin`). Quickstart and tests: [cmd/README.md](../README.md).
 
 ## Setup `.env`
 
