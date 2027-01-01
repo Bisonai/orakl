@@ -235,7 +235,7 @@ func TestSaveRoundsNeverGoesDown(t *testing.T) {
 }
 
 // sameKeys compares order, address, pk, state and tx_hash. IDs and
-// timestamps are ignored: the legacy row gets the import time.
+// timestamps are ignored.
 func sameKeys(a, b []utils.SignerKey) bool {
 	if len(a) != len(b) {
 		return false
