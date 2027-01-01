@@ -1,8 +1,4 @@
 {
-  "0xf4d678b8ce6b5157126b1484a53523762a93571537a7d5ae97d8014a44715c94": {
-    "file": "src/Registry.sol",
-    "error": "error InsufficientBalance();"
-  },
   "0x9c90768ec46bef7bfbf90cde0bcbadf080f9e05b098f3b4e799d81965fd2e400": {
     "file": "src/Aggregator.sol",
     "error": "error OracleAlreadyEnabled();"
@@ -54,41 +50,5 @@
   "0x7751b623ca7ec42248b6c4c383057d69d4d1dd5b5f25437058a4d63d49841c00": {
     "file": "src/AggregatorProxy.sol",
     "error": "error InvalidProposedAggregator();"
-  },
-  "0x688e55ae57be53a93b8e2e12ae566cdd98fe14bce2962b4791d131389e632084": {
-    "file": "src/Registry.sol",
-    "error": "error NotEnoughFee();"
-  },
-  "0x86d846fdeeed7b22f570e447c0a11d55fe5d60ad04021185a696b5e8f4c82ac8": {
-    "file": "src/Registry.sol",
-    "error": "error InvalidChainID();"
-  },
-  "0xc64f1d96590306c7e5ab187fdf4fbf6bbc75c350609fca0f154d9d98d680572d": {
-    "file": "src/Registry.sol",
-    "error": "error InvalidAccId();"
-  },
-  "0x08b6c186b6fadb3156daae316e1969249df0b936e8ad6038fffc96eda20248b4": {
-    "file": "src/Registry.sol",
-    "error": "error AccountExisted();"
-  },
-  "0xef4c0fcce60bb76e1d03909de72b1439fa82e2a3dc6d39d0e5010c38a2e2d3ed": {
-    "file": "src/Registry.sol",
-    "error": "error NotFeePayerOwner();"
-  },
-  "0x8e14d678438e2ae0ce60f28aaf69a8198b00eda08ad18ed869cfd86c846f4144": {
-    "file": "src/Registry.sol",
-    "error": "error NotChainOwner();"
-  },
-  "0xab83f3d420fd41f647e71956d5b4650cca8ad5cdbcd3c4bdbd79926d7f48ecf4": {
-    "file": "src/Registry.sol",
-    "error": "error ChainExisted();"
-  },
-  "0x21d77dc1d9dd29cafa8bcab7bf62a90b98ed6298942903fe19e6755978d538d3": {
-    "file": "src/Registry.sol",
-    "error": "error DecreaseBalanceFailed();"
-  },
-  "0x0a81fe0db8ac23ede61d8dd687fa3f905c52b59950e09f53876faf9702bdc0b2": {
-    "file": "src/libraries/MajorityVoting.sol",
-    "error": "error EvenLengthList();"
   }
 }

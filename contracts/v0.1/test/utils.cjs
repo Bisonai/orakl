@@ -1,13 +1,5 @@
 const { median: medianFn } = require('mathjs')
 
-async function getBalance(address) {
-  return await ethers.provider.getBalance(address)
-}
-
-function parseKlay(amount) {
-  return ethers.utils.parseUnits(amount.toString(), 18)
-}
-
 function median(arr) {
   return Math.floor(medianFn(arr))
 }
@@ -40,8 +32,6 @@ async function createSigners() {
 }
 
 module.exports = {
-  getBalance,
-  parseKlay,
   median,
   createSigners,
 }
