@@ -20,13 +20,7 @@ FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y curl jq && rm -rf /var/lib/apt/lists/*
 
-RUN sh -c "$(curl --location https://taskfile.dev/install.sh)" -- -d -b /usr/bin
-
 WORKDIR /app
-
-COPY --from=builder /app/node/taskfile.yml /app/taskfile.yml
-
-COPY --from=builder /app/node/taskfiles /app/taskfiles
 
 COPY --from=builder /app/node/sentinelbin /usr/bin
 
