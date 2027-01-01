@@ -1,0 +1,651 @@
+package tests
+
+import (
+	"bytes"
+	"context"
+	"math/big"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"bisonai.com/orakl/pkg/chain/helper"
+	"bisonai.com/orakl/pkg/chain/utils"
+	errorSentinel "bisonai.com/orakl/pkg/error"
+	"bisonai.com/orakl/pkg/nodestate"
+	"bisonai.com/orakl/pkg/testutil/testenv"
+	"github.com/kaiachain/kaia/blockchain/types"
+	"github.com/kaiachain/kaia/common"
+	"github.com/kaiachain/kaia/crypto"
+	"github.com/stretchr/testify/assert"
+)
+
+// openState opens an empty SQLite state store; NewSigner seeds it from SIGNER_PK.
+func openState(t *testing.T) *nodestate.Store {
+	t.Helper()
+	st, err := nodestate.Open(context.Background(), filepath.Join(t.TempDir(), "node.db"))
+	if err != nil {
+		t.Fatalf("open state store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+func TestNewKaiaHelper(t *testing.T) {
+	testenv.Env(t, "KAIA_PROVIDER_URL", "KAIA_REPORTER_PK")
+	ctx := context.Background()
+	kaiaHelper, err := helper.NewChainHelper(ctx)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+
+	kaiaHelper.Close()
+}
+
+func TestNewSigner(t *testing.T) {
+	testenv.Env(t, "SUBMISSION_PROXY_CONTRACT", "SIGNER_PK", "KAIA_PROVIDER_URL")
+	ctx := context.Background()
+
+	_, err := helper.NewSigner(ctx, helper.WithSignerStore(openState(t)))
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+}
+
+func TestNewEthHelper(t *testing.T) {
+	testenv.Env(t, "ETH_PROVIDER_URL", "ETH_REPORTER_PK")
+	ctx := context.Background()
+
+	ethHelper, err := helper.NewChainHelper(ctx, helper.WithBlockchainType(helper.Ethereum))
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	ethHelper.Close()
+}
+
+func TestMakeDirectTx(t *testing.T) {
+	testenv.Env(t, "KAIA_PROVIDER_URL", "KAIA_REPORTER_PK")
+	ctx := context.Background()
+
+	kaiaHelper, err := helper.NewChainHelper(ctx)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	defer kaiaHelper.Close()
+
+	t.Log("helper initialized")
+
+	tests := []struct {
+		name            string
+		contractAddress string
+		functionString  string
+		expectedError   error
+	}{
+		{
+			name:            "Test case 1",
+			contractAddress: "0x93120927379723583c7a0dd2236fcb255e96949f",
+			functionString:  "increment()",
+			expectedError:   nil,
+		},
+		{
+			name:            "Test case 2",
+			contractAddress: "",
+			functionString:  "increment()",
+			expectedError:   errorSentinel.ErrChainEmptyAddressParam,
+		},
+		{
+			name:            "Test case 3",
+			contractAddress: "0x93120927379723583c7a0dd2236fcb255e96949f",
+			functionString:  "",
+			expectedError:   errorSentinel.ErrChainEmptyFuncStringParam,
+		},
+	}
+
+	for _, test := range tests {
+		t.Log(test.name)
+		directTx, err := kaiaHelper.MakeDirectTx(ctx, test.contractAddress, test.functionString)
+		if err != nil {
+			if err.Error() != test.expectedError.Error() {
+				t.Errorf("Test case %s: Expected error '%v', but got '%v'", test.name, test.expectedError, err)
+			}
+		}
+		if err == nil {
+			assert.Equal(t, strings.ToLower(directTx.To().Hex()), test.contractAddress)
+			assert.Equal(t, directTx.Value().Cmp(big.NewInt(0)), 0)
+		}
+	}
+}
+
+func TestMakeFeeDelegatedTx(t *testing.T) {
+	testenv.Env(t, "KAIA_PROVIDER_URL", "KAIA_REPORTER_PK")
+	ctx := context.Background()
+	kaiaHelper, err := helper.NewChainHelper(ctx)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	defer kaiaHelper.Close()
+
+	tests := []struct {
+		name            string
+		contractAddress string
+		functionString  string
+		expectedError   error
+	}{
+		{
+			name:            "Test case 1",
+			contractAddress: "0x93120927379723583c7a0dd2236fcb255e96949f",
+			functionString:  "increment()",
+			expectedError:   nil,
+		},
+		{
+			name:            "Test case 2",
+			contractAddress: "",
+			functionString:  "increment()",
+			expectedError:   errorSentinel.ErrChainEmptyAddressParam,
+		},
+		{
+			name:            "Test case 3",
+			contractAddress: "0x93120927379723583c7a0dd2236fcb255e96949f",
+			functionString:  "",
+			expectedError:   errorSentinel.ErrChainEmptyFuncStringParam,
+		},
+	}
+
+	for _, test := range tests {
+		feeDelegatedTx, err := kaiaHelper.MakeFeeDelegatedTx(ctx, test.contractAddress, test.functionString, 0)
+		if err != nil {
+			assert.ErrorIs(t, err, test.expectedError)
+		}
+		if err == nil {
+			assert.Equal(t, strings.ToLower(feeDelegatedTx.To().Hex()), test.contractAddress)
+			assert.Equal(t, feeDelegatedTx.Value().Cmp(big.NewInt(0)), 0)
+			assert.Equal(t, feeDelegatedTx.Type(), types.TxTypeFeeDelegatedSmartContractExecution)
+		}
+	}
+}
+
+func TestTxToHashToTx(t *testing.T) {
+	testenv.Env(t, "KAIA_PROVIDER_URL", "KAIA_REPORTER_PK")
+	ctx := context.Background()
+
+	kaiaHelper, err := helper.NewChainHelper(ctx)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	defer kaiaHelper.Close()
+
+	rawTx, err := kaiaHelper.MakeFeeDelegatedTx(ctx, "0x93120927379723583c7a0dd2236fcb255e96949f", "increment()", 0)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+
+	hash := utils.TxToHash(rawTx)
+	assert.NotEqual(t, hash, "")
+
+	tx, err := utils.HashToTx(hash)
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+
+	assert.Equal(t, tx.Equal(rawTx), true)
+}
+
+func TestGenerateCallABI(t *testing.T) {
+	functionName, inputs, outputs, err := utils.ParseMethodSignature("increment()")
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+
+	abi, err := utils.GenerateCallABI(functionName, inputs, outputs)
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+
+	assert.Equal(t, "increment", abi.Methods["increment"].Name)
+
+	assert.NotEqual(t, abi, nil)
+}
+
+func TestGenerateViewABI(t *testing.T) {
+	functionName, inputs, outputs, err := utils.ParseMethodSignature("function slot0() external view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint8 feeProtocol, bool unlocked)")
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+
+	abi, err := utils.GenerateViewABI(functionName, inputs, outputs)
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+
+	assert.Equal(t, "slot0", abi.Methods["slot0"].Name)
+
+	assert.NotEqual(t, abi, nil)
+}
+
+func TestSubmitDelegeted(t *testing.T) {
+	testenv.Env(t, "KAIA_PROVIDER_URL", "KAIA_REPORTER_PK")
+	ctx := context.Background()
+
+	kaiaHelper, err := helper.NewChainHelper(ctx)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	defer kaiaHelper.Close()
+
+	err = kaiaHelper.SubmitDelegatedFallbackDirect(ctx, "0x93120927379723583c7a0dd2236fcb255e96949f", "increment()")
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+}
+
+func TestSubmitDelegetedFallbackDirectConcurrent(t *testing.T) {
+	testenv.Env(t, "KAIA_PROVIDER_URL", "KAIA_REPORTER_PK")
+	ctx := context.Background()
+	kaiaHelper, err := helper.NewChainHelper(ctx)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	defer kaiaHelper.Close()
+
+	const numCalls = 3
+
+	var wg sync.WaitGroup
+	wg.Add(numCalls)
+
+	errCh := make(chan error, numCalls)
+
+	submitTx := func() {
+		defer wg.Done()
+		err := kaiaHelper.SubmitDelegatedFallbackDirect(ctx, "0x93120927379723583c7a0dd2236fcb255e96949f", "increment()")
+		errCh <- err
+	}
+
+	for i := 0; i < numCalls; i++ {
+		go submitTx()
+	}
+
+	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		if err != nil {
+			t.Errorf("Unexpected error: %v", err)
+		}
+	}
+}
+
+func TestReadContract(t *testing.T) {
+	testenv.Env(t, "KAIA_PROVIDER_URL", "KAIA_REPORTER_PK")
+	// testing based on baobab testnet
+	ctx := context.Background()
+	kaiaHelper, err := helper.NewChainHelper(ctx)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	defer kaiaHelper.Close()
+
+	result, err := kaiaHelper.ReadContract(ctx, "0x93120927379723583c7a0dd2236fcb255e96949f", "COUNTER() returns (uint256)")
+
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+
+	assert.NotEqual(t, result, nil)
+	if resultSlice, ok := result.([]interface{}); ok {
+		if len(resultSlice) > 0 {
+			if bigIntResult, ok := resultSlice[0].(*big.Int); ok {
+				assert.NotEqual(t, bigIntResult, nil)
+			} else {
+				t.Errorf("Unexpected error: %v", err)
+			}
+		} else {
+			t.Errorf("Unexpected error: %v", "result is empty")
+		}
+	}
+}
+
+func TestReadContractWithEthHelper(t *testing.T) {
+	testenv.Env(t, "ETH_PROVIDER_URL", "ETH_REPORTER_PK")
+	// testing based on sepolia eth testnet
+	ctx := context.Background()
+	ethHelper, err := helper.NewChainHelper(ctx, helper.WithBlockchainType(helper.Ethereum))
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+
+	result, err := ethHelper.ReadContract(ctx, "0x72C8f1933A0C0a9ad53D6CdDAF2e1Ce2F6075D2b", "count() returns (uint256)")
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+
+	assert.NotEqual(t, result, nil)
+	if resultSlice, ok := result.([]interface{}); ok {
+		if len(resultSlice) > 0 {
+			if bigIntResult, ok := resultSlice[0].(*big.Int); ok {
+				assert.NotEqual(t, bigIntResult, nil)
+			} else {
+				t.Errorf("Unexpected error: %v", err)
+			}
+		} else {
+			t.Errorf("Unexpected error: %v", "result is empty")
+		}
+	}
+}
+
+func TestGenerateViewABIWithInvalidSignature(t *testing.T) {
+	functionName, inputs, outputs, err := utils.ParseMethodSignature("invalidFunctionSignature")
+	if err == nil {
+		t.Errorf("Expected an error for invalid function signature, got nil")
+	}
+
+	_, err = utils.GenerateViewABI(functionName, inputs, outputs)
+	if err == nil {
+		t.Errorf("Expected an error when generating ABI with invalid function signature, got nil")
+	}
+}
+
+func TestGenerateViewABIWithEmptySignature(t *testing.T) {
+	functionName, inputs, outputs, err := utils.ParseMethodSignature("")
+	if err == nil {
+		t.Errorf("Expected an error for empty function signature, got nil")
+	}
+
+	_, err = utils.GenerateViewABI(functionName, inputs, outputs)
+	if err == nil {
+		t.Errorf("Expected an error when generating ABI with empty function signature, got nil")
+	}
+}
+
+func TestParseMethodSignature(t *testing.T) {
+	tests := []struct {
+		name           string
+		input          string
+		expectedName   string
+		expectedInput  string
+		expectedOutput string
+		expectedError  error
+	}{
+		{
+			name:           "Test case 1",
+			input:          "function foo()",
+			expectedName:   "foo",
+			expectedInput:  "",
+			expectedOutput: "",
+			expectedError:  nil,
+		},
+		{
+			name:           "Test case 2",
+			input:          "function bar(arg1 int, arg2 string) returns (bool)",
+			expectedName:   "bar",
+			expectedInput:  "arg1 int, arg2 string",
+			expectedOutput: "bool",
+			expectedError:  nil,
+		},
+		{
+			name:           "Test case 3",
+			input:          "function baz(arg1 int, arg2 string) returns (bool, string)",
+			expectedName:   "baz",
+			expectedInput:  "arg1 int, arg2 string",
+			expectedOutput: "bool, string",
+			expectedError:  nil,
+		},
+		{
+			name:           "Test case 4",
+			input:          "",
+			expectedName:   "",
+			expectedInput:  "",
+			expectedOutput: "",
+			expectedError:  errorSentinel.ErrChainEmptyNameParam,
+		},
+	}
+
+	for _, test := range tests {
+		funcName, inputArgs, outputArgs, err := utils.ParseMethodSignature(test.input)
+		if err != nil {
+			assert.ErrorIs(t, err, test.expectedError)
+		}
+		if funcName != test.expectedName {
+			t.Errorf("Test case %s: Expected function name '%s', but got '%s'", test.name, test.expectedName, funcName)
+		}
+		if inputArgs != test.expectedInput {
+			t.Errorf("Test case %s: Expected input arguments '%s', but got '%s'", test.name, test.expectedInput, inputArgs)
+		}
+		if outputArgs != test.expectedOutput {
+			t.Errorf("Test case %s: Expected output arguments '%s', but got '%s'", test.name, test.expectedOutput, outputArgs)
+		}
+	}
+}
+
+func TestMakeAbiFuncAttribute(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     string
+		expected string
+	}{
+		{
+			name:     "Test case 1",
+			args:     "",
+			expected: "",
+		},
+		{
+			name:     "Test case 2",
+			args:     "int",
+			expected: `{"type":"int"}`,
+		},
+		{
+			name:     "Test case 3",
+			args:     "string",
+			expected: `{"type":"string"}`,
+		},
+		{
+			name: "Test case 4",
+			args: "int, string",
+			expected: `{"type":"int"},
+{"type":"string"}`,
+		},
+		{
+			name: "Test case 5",
+			args: "int arg1, string arg2",
+			expected: `{"type":"int","name":"arg1"},
+{"type":"string","name":"arg2"}`,
+		},
+		{
+			name: "Test case 6",
+			args: "address[] memory addresses, uint256[] memory amounts",
+			expected: `{"type":"address[]","name":"addresses"},
+{"type":"uint256[]","name":"amounts"}`,
+		},
+	}
+
+	for _, test := range tests {
+		result := utils.MakeAbiFuncAttribute(test.args)
+		if result != test.expected {
+			t.Errorf("Test case %s: Expected '%s', but got '%s'", test.name, test.expected, result)
+		}
+	}
+}
+
+func TestMakeGlobalAggregateProof(t *testing.T) {
+	testenv.Env(t, "SIGNER_PK")
+	ctx := context.Background()
+	// Static mode (WithSignerPk): this test verifies proof FORMAT, independent of on-chain
+	// whitelist state, so use the fixed SIGNER_PK directly (the managed gate is covered elsewhere).
+	s, err := helper.NewSigner(ctx, helper.WithSignerPk(os.Getenv("SIGNER_PK")))
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+
+	timestamp := time.Now()
+
+	proof, err := s.MakeGlobalAggregateProof(200000000, timestamp, "test-aggregate")
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+
+	assert.NotEqual(t, proof, nil)
+
+	hash := utils.Value2HashForSign(200000000, timestamp.UnixMilli(), "test-aggregate")
+	addr, err := utils.RecoverSigner(hash, proof)
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+
+	pk, err := utils.StringToPk(os.Getenv("SIGNER_PK"))
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+	addrFromEnv := crypto.PubkeyToAddress(pk.PublicKey)
+
+	assert.Equal(t, addrFromEnv.Hex(), addr.Hex())
+}
+
+func TestMakeMultiGlobalAggregateProof(t *testing.T) {
+	ctx := context.Background()
+
+	pubKeys := []string{"0x75EC9060d2C3260c0009297ca093320A98B8741a", "0xbC1259FB2AaD1881Dff9317e22722bffa4492543"}
+	privKeys := []string{"0x27894b84849f129e08f37634be4e8ccc4c7267d824eb8cfd285185854ba5b78d", "0xc4aeea4b48e0cba6651c33ef86b96c1ae8c9d0229fd4605d6404fc8f8b6b180b"}
+
+	timestamp := time.Now()
+	value := int64(200000000)
+
+	signHelpers := make([]*helper.Signer, 0, len(pubKeys))
+	for _, pk := range privKeys {
+		s, err := helper.NewSigner(ctx, helper.WithSignerPk(pk))
+		if err != nil {
+			t.Errorf("Unexpected error: %v", err)
+		}
+		signHelpers = append(signHelpers, s)
+	}
+
+	rawProofs := [][]byte{}
+
+	for _, s := range signHelpers {
+		proof, err := s.MakeGlobalAggregateProof(value, timestamp, "test-aggregate")
+		if err != nil {
+			t.Errorf("Unexpected error: %v", err)
+		}
+		rawProofs = append(rawProofs, proof)
+		assert.NotNil(t, proof)
+	}
+
+	hash := utils.Value2HashForSign(value, timestamp.UnixMilli(), "test-aggregate")
+
+	merged := bytes.Join(rawProofs, nil)
+	proofs := make([][]byte, 0, len(merged)/65)
+	for i := 0; i < len(merged); i += 65 {
+		proofs = append(proofs, merged[i:i+65])
+	}
+
+	signers := []common.Address{}
+	for _, p := range proofs {
+		signer, err := utils.RecoverSigner(hash, p)
+		if err != nil {
+			t.Errorf("Unexpected error: %v", err)
+		}
+		signers = append(signers, signer)
+	}
+
+	for i, signer := range signers {
+		assert.Equal(t, pubKeys[i], signer.Hex())
+	}
+}
+
+func TestGlobalAggregateProofMergeAndSplit(t *testing.T) {
+	testenv.Env(t, "SIGNER_PK")
+	ctx := context.Background()
+	// Static mode: verifies proof merge/split format independent of on-chain whitelist state.
+	s, err := helper.NewSigner(ctx, helper.WithSignerPk(os.Getenv("SIGNER_PK")))
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+
+	timestamp := time.Now()
+
+	sampleValues := []int64{100000000, 200000000, 300000000}
+	sampleProofs := [][]byte{}
+
+	for _, v := range sampleValues {
+		proof, err := s.MakeGlobalAggregateProof(v, timestamp, "test-aggregate")
+		if err != nil {
+			t.Errorf("Unexpected error: %v", err)
+		}
+		sampleProofs = append(sampleProofs, proof)
+	}
+
+	merged := bytes.Join(sampleProofs, nil)
+
+	proofs := make([][]byte, 0, len(merged)/65)
+	for i := 0; i < len(merged); i += 65 {
+		proofs = append(proofs, merged[i:i+65])
+	}
+
+	for i, p := range proofs {
+		if !bytes.Equal(p, sampleProofs[i]) {
+			t.Errorf("Test case %d: Expected proof %x, but got %x", i, sampleProofs[i], p)
+		}
+	}
+
+	hashes := [][]byte{}
+	for _, v := range sampleValues {
+		hash := utils.Value2HashForSign(v, timestamp.UnixMilli(), "test-aggregate")
+		hashes = append(hashes, hash)
+	}
+
+	for i, h := range hashes {
+		addr, err := utils.RecoverSigner(h, proofs[i])
+		if err != nil {
+			t.Errorf("Unexpected error: %v", err)
+		}
+
+		pk, err := utils.StringToPk(os.Getenv("SIGNER_PK"))
+		if err != nil {
+			t.Errorf("Unexpected error: %v", err)
+		}
+		addrFromEnv := crypto.PubkeyToAddress(pk.PublicKey)
+
+		assert.Equal(t, addrFromEnv.Hex(), addr.Hex())
+	}
+}
+
+func TestNewPk(t *testing.T) {
+	pk, pkHex, err := utils.NewPk(context.Background())
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+	assert.NotEqual(t, nil, pk)
+	assert.NotEqual(t, "", pkHex)
+
+	addr, err := utils.StringPkToAddressHex(pkHex)
+	if err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+	assert.NotEqual(t, nil, addr)
+}
+
+// TestSignerRenew exercises the managed (reconcile-driven) signer. Rotation is now internal and
+// crash-safe (issue #2516): the node reconciles against the on-chain whitelist and adopts the
+// currently-whitelisted key. This integration test only runs against a real SubmissionProxy on
+// which the seeded/configured signer key is whitelisted.
+func TestSignerRenew(t *testing.T) {
+	ctx := context.Background()
+
+	testenv.Env(t, "SUBMISSION_PROXY_CONTRACT", "SIGNER_PK", "KAIA_PROVIDER_URL")
+
+	s, err := helper.NewSigner(ctx, helper.WithSignerStore(openState(t)))
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+
+	// After reconcile the node must have adopted an on-chain-whitelisted key and be usable.
+	status := s.Status()
+	assert.NotEmpty(t, status.ActiveSigner)
+	assert.True(t, status.Usable, "expected the seeded signer key to be whitelisted on-chain")
+	assert.Greater(t, status.ExpiresAt, time.Now().Unix())
+
+	// CheckAndUpdateSignerPK drives reconcile+rotate; it must be safe and idempotent to call.
+	if err := s.CheckAndUpdateSignerPK(ctx); err != nil {
+		t.Errorf("Unexpected error: %v", err)
+	}
+}

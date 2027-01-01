@@ -10,9 +10,9 @@ You can learn more about the Orakl Network from [documentation](https://orakl.ne
 
 Contains all onchain contracts for the service and related scripts.
 
-### Node
+### Services
 
-Contains all offchain services, written in Go: the oracle node, DAL (price API) and DAL stream, Boot API, delegator (fee payer for push oracle transactions) and sentinel (monitoring).
+[`cmd`](cmd/README.md) and `pkg` contain all offchain services, written in Go: the oracle node, DAL (price API) and DAL stream, Boot API, delegator (fee payer for push oracle transactions) and sentinel (monitoring).
 
 ### Others
 
