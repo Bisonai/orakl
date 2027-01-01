@@ -128,80 +128,6 @@ function validateAggregatorChangeOraclesConfig(config) {
   }
 }
 
-/**
- * @params {ICoordinatorDeploy}
- * @return {boolean}
- */
-function validateCoordinatorDeployConfig(config) {
-  const requiredProperties = ['version']
-
-  if (!validateProperties(config, requiredProperties)) {
-    return false
-  } else {
-    return true
-  }
-}
-
-/**
- * @params {ICoordinatorConfig}
- * @return {boolean}
- */
-function validateSetConfig(config) {
-  const requiredProperties = ['maxGasLimit', 'gasAfterPaymentCalculation', 'feeConfig']
-
-  if (!validateProperties(config, requiredProperties)) {
-    return false
-  } else {
-    return true
-  }
-}
-
-/**
- * @params {IRegisterOracle[]}
- * @return {boolean}
- */
-function validateVrfRegisterOracle(config) {
-  const requiredProperties = ['address', 'publicProvingKey']
-
-  for (const c of config) {
-    if (!validateProperties(c, requiredProperties)) {
-      return false
-    }
-  }
-
-  return true
-}
-
-/**
- * @params {IDeregisterOracle[]}
- * @return {boolean}
- */
-function validateVrfDeregisterOracle(config) {
-  const requiredProperties = ['address']
-
-  for (const c of config) {
-    if (!validateProperties(c, requiredProperties)) {
-      return false
-    }
-  }
-
-  return true
-}
-
-/**
- * @params {IPrepaymentDeploy}
- * @return {boolean}
- */
-function validatePrepaymentDeployConfig(config) {
-  const requiredProperties = ['protocolFeeRecipient']
-
-  if (!validateProperties(config, requiredProperties)) {
-    return false
-  } else {
-    return true
-  }
-}
-
 function validateAggregatorRedirectProxyConfig(config) {
   const requiredProperties = ['status', 'proxyAddress', 'aggregator']
 
@@ -255,11 +181,6 @@ module.exports = {
   updateMigration,
   validateAggregatorDeployConfig,
   validateAggregatorChangeOraclesConfig,
-  validateCoordinatorDeployConfig,
-  validateSetConfig,
-  validateVrfRegisterOracle,
-  validateVrfDeregisterOracle,
-  validatePrepaymentDeployConfig,
   validateAggregatorRedirectProxyConfig,
   getFormattedDate,
   loadDeployments,
