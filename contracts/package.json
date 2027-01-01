@@ -25,14 +25,14 @@
     "./v0.2": "./v0.2/dist/index.js"
   },
   "scripts": {
-    "compile": "yarn --cwd='../' contracts-v01 compile && yarn --cwd='../' contracts-v02 compile",
-    "build": "yarn --cwd='../' contracts-v01 build && yarn --cwd='../' contracts-v02 build",
-    "clean": "yarn --cwd='../' contracts-v01 clean && yarn --cwd='../' contracts-v02 clean",
-    "test": "yarn --cwd='../' contracts-v01 test && yarn --cwd='../' contracts-v02 test",
-    "prettier-solidity-check": "yarn --cwd='../' contracts-v01 prettier-solidity-check",
-    "solhint": "yarn --cwd='../' contracts-v01 solhint",
-    "lint": "yarn --cwd='../' contracts-v01 lint && yarn --cwd='../' contracts-v02 lint",
-    "test-non-vrf": "yarn --cwd='../' contracts-v01 test-non-vrf && yarn --cwd='../' contracts-v02 test"
+    "compile": "yarn --cwd v0.1 compile && yarn --cwd v0.2 compile",
+    "build": "yarn --cwd v0.1 build && yarn --cwd v0.2 build",
+    "clean": "yarn --cwd v0.1 clean && yarn --cwd v0.2 clean",
+    "test": "yarn --cwd v0.1 test && yarn --cwd v0.2 test",
+    "prettier-solidity-check": "yarn --cwd v0.1 prettier-solidity-check",
+    "solhint": "yarn --cwd v0.1 solhint",
+    "lint": "yarn --cwd v0.1 lint && yarn --cwd v0.2 lint",
+    "test-non-vrf": "yarn --cwd v0.1 test-non-vrf && yarn --cwd v0.2 test"
   },
   "engines": {
     "node": ">=20.0.0"

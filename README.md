@@ -2,7 +2,7 @@
 
 This repository is split to [onchain](contracts) and offchain oracle implementation.
 
-You can learn more about the Orakl Network from [documentation](https://orakl-network.gitbook.io).
+You can learn more about the Orakl Network from [documentation](https://orakl.network/docs).
 
 ## Main Elements
 
@@ -10,19 +10,14 @@ You can learn more about the Orakl Network from [documentation](https://orakl-ne
 
 Contains all onchain contracts for the service and related scripts.
 
-### Delegator
-
-A service to run fee payer for delegated transactions by push oracles.
-
 ### Node
 
-Contains offchain code for offchain aggregation and related services.
+Contains all offchain services, written in Go: the oracle node, DAL (price API) and DAL stream, Boot API, delegator (fee payer for push oracle transactions) and sentinel (monitoring).
 
 ### Others
 
 - Audit: Holds contract audit details.
 - Dockerfiles: Includes Dockerfiles for deployment.
-- Sentinel: Internal alarm service for stable service maintenance.
 
 ## Releasing
 

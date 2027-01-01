@@ -31,12 +31,13 @@ jobs:
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           version: v1.11.0
-      - run: yarn contracts install
-      - run: yarn contracts-v01 prettier --check .
-      - run: yarn contracts solhint
-      - run: yarn contracts lint
-      - run: yarn contracts clean && yarn contracts build
-      - run: yarn contracts test-non-vrf
+      - run: yarn --cwd contracts/v0.1 install --frozen-lockfile
+      - run: yarn --cwd contracts/v0.2 install --frozen-lockfile
+      - run: yarn --cwd contracts/v0.1 prettier --check .
+      - run: yarn --cwd contracts solhint
+      - run: yarn --cwd contracts lint
+      - run: yarn --cwd contracts clean && yarn --cwd contracts build
+      - run: yarn --cwd contracts test-non-vrf
       - name: Extract version from package.json
         if: github.ref == 'refs/heads/master'
         uses: sergeysova/jq-action@a3f0d4ff59cc1dddf023fc0b325dd75b10deec58 # v2.3.0
@@ -52,7 +53,7 @@ jobs:
         # .npmrc only here, so install/test never need the token
         run: |
           echo '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$RUNNER_TEMP/.npmrc"
-          yarn contracts publish --new-version ${{ steps.packageJsonVersion.outputs.value }} --access public
+          yarn --cwd contracts publish --new-version ${{ steps.packageJsonVersion.outputs.value }} --access public
         env:
           NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/.npmrc
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
