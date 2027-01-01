@@ -36,27 +36,9 @@ func WithPort(port int) HostOption {
 	}
 }
 
-func WithPrivateKey(priv crypto.PrivKey) HostOption {
-	return func(hc *HostConfig) {
-		hc.PrivateKey = priv
-	}
-}
-
-func WithSecretString(secretString string) HostOption {
-	return func(hc *HostConfig) {
-		hc.SecretString = secretString
-	}
-}
-
 func WithHolePunch() HostOption {
 	return func(hc *HostConfig) {
 		hc.HolePunch = true
-	}
-}
-
-func WithQuic() HostOption {
-	return func(hc *HostConfig) {
-		hc.Quic = true
 	}
 }
 

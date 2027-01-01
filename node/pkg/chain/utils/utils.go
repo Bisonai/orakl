@@ -395,22 +395,6 @@ func SubmitRawTx(ctx context.Context, client ClientInterface, tx *types.Transact
 	return nil
 }
 
-func SubmitRawTxString(ctx context.Context, client ClientInterface, rawTx string) error {
-	rawTxBytes, err := hex.DecodeString(rawTx)
-	if err != nil {
-		return err
-	}
-
-	tx := new(types.Transaction)
-	err = rlp.DecodeBytes(rawTxBytes, &tx)
-	if err != nil {
-		log.Error().Err(err).Msg("failed to decode raw tx")
-		return err
-	}
-
-	return SubmitRawTx(ctx, client, tx)
-}
-
 func ReadContract(ctx context.Context, client ClientInterface, functionString string, contractAddress string, args ...interface{}) (interface{}, error) {
 	if client == nil {
 		return nil, errorSentinel.ErrChainEmptyClientParam
@@ -523,26 +507,6 @@ func MakeAbiFuncAttribute(args string) string {
 		}
 	}
 	return strings.Join(parts, ",\n")
-}
-
-// reference: https://github.com/ethereum/go-ethereum/issues/19766#issuecomment-963442824
-func ShouldRetryWithSwitchedJsonRPC(err error) bool {
-	jsonErr, ok := err.(JsonRpcError)
-	if ok {
-		return IsJsonRpcFailureError(jsonErr.ErrorCode())
-	}
-	return false
-}
-
-// errorCode reference: https://www.jsonrpc.org/specification
-func IsJsonRpcFailureError(errorCode int) bool {
-	if errorCode == -32603 {
-		return true
-	}
-	if errorCode <= -32000 && errorCode >= -32099 {
-		return true
-	}
-	return false
 }
 
 func MakeValueSignature(value int64, timestamp int64, name string, pk *ecdsa.PrivateKey) ([]byte, error) {

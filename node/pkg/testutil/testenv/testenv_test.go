@@ -180,13 +180,11 @@ func observe(t *testing.T, fn func(testing.TB)) *recordTB {
 func TestRequireTestEnv(t *testing.T) {
 	t.Setenv("TESTENV_PRESENT", "1")
 	t.Setenv("TESTENV_MISSING", "")
-	t.Setenv(DatabaseURLEnv, "")
 
 	helpers := map[string]func(testing.TB){
-		"Env":      func(tb testing.TB) { Env(tb, "TESTENV_PRESENT", "TESTENV_MISSING") },
-		"Postgres": func(tb testing.TB) { Postgres(tb) },
+		"Env": func(tb testing.TB) { Env(tb, "TESTENV_PRESENT", "TESTENV_MISSING") },
 	}
-	wantVar := map[string]string{"Env": "TESTENV_MISSING", "Postgres": DatabaseURLEnv}
+	wantVar := map[string]string{"Env": "TESTENV_MISSING"}
 
 	for _, tc := range []struct {
 		value    string

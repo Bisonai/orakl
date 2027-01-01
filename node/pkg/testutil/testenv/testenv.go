@@ -17,13 +17,13 @@
 // only expire when the server clock is advanced. Tests that depend on expiry
 // should not rely on the miniredis fallback (gate them with Env on REDIS_HOST).
 //
-// Postgres and other env-dependent resources: Postgres and Env skip the test
+// Env-dependent resources: Env skips the test
 // with a clear reason when the required variables are missing. Env checks only
 // the process environment (os.Getenv).
 //
 // REQUIRE_TEST_ENV: set REQUIRE_TEST_ENV=1 where the environment is supposed
-// to be complete (CI workflows that provide the secrets and services). Postgres
-// and Env then fail the test, naming the missing variables, instead of skipping it, so a
+// to be complete (CI workflows that provide the secrets and services). Env
+// then fails the test, naming the missing variables, instead of skipping it, so a
 // renamed or missing secret turns the run red instead of silently green. Any
 // value other than empty, "0" or "false" (any case) enables it. It is an explicit opt-in:
 // it is not derived from CI=true, because no-secrets workflows on GitHub must
@@ -48,9 +48,7 @@ import (
 const (
 	redisHostEnv = "REDIS_HOST"
 	redisPortEnv = "REDIS_PORT"
-	// DatabaseURLEnv is the Postgres connection string read by pkg/db.
-	DatabaseURLEnv = "DATABASE_URL"
-	// RequireEnv turns the skips in Postgres and Env into failures.
+	// RequireEnv turns the skips in Env into failures.
 	RequireEnv = "REQUIRE_TEST_ENV"
 )
 
@@ -156,12 +154,6 @@ func Redis(t testing.TB) {
 	}
 	t.Setenv(redisHostEnv, host)
 	t.Setenv(redisPortEnv, port)
-}
-
-// Postgres skips t unless DATABASE_URL is set (fails it under REQUIRE_TEST_ENV).
-func Postgres(t testing.TB) {
-	t.Helper()
-	Env(t, DatabaseURLEnv)
 }
 
 // Env skips t unless every named environment variable is set and non-empty.
