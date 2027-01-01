@@ -20,7 +20,6 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	code := m.Run()
-	ClosePool()
 	CloseRedis()
 	stopRedis()
 	os.Exit(code)

@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"bisonai.com/orakl/node/pkg/checker"
-	"bisonai.com/orakl/node/pkg/secrets"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
@@ -73,16 +71,6 @@ func setUp() error {
 	}
 	log.Info().Msg("Loaded healthcheck.json")
 
-	serviceDB := secrets.GetSecret("SERVICE_DB_URL")
-	if serviceDB != "" {
-		HealthCheckUrls = append(HealthCheckUrls, HealthCheckUrl{
-			Name: "service",
-			Url:  serviceDB,
-		})
-	}
-
-	log.Info().Msg("Loaded service db url for healthcheck")
-
 	return nil
 }
 
@@ -133,7 +121,7 @@ func checkAll(ctx context.Context, targets []HealthCheckUrl) error {
 	return nil
 }
 
-// redactURL masks the password of a URL for logging (SERVICE_DB_URL carries one).
+// redactURL masks the password of a URL for logging.
 func redactURL(raw string) string {
 	u, err := neturl.Parse(raw)
 	if err != nil {
@@ -151,8 +139,6 @@ func checkUrl(ctx context.Context, healthCheckUrl HealthCheckUrl) bool {
 		alive = checkHttp(ctx, healthCheckUrl.Url)
 	} else if strings.HasPrefix(healthCheckUrl.Url, "redis") {
 		alive = checkRedis(ctx, healthCheckUrl.Url)
-	} else if strings.HasPrefix(healthCheckUrl.Url, "postgresql") {
-		alive = checkPgs(ctx, healthCheckUrl.Url)
 	}
 
 	return alive
@@ -183,22 +169,6 @@ func checkRedis(ctx context.Context, url string) bool {
 	_, err := redisConnection.Ping(ctx).Result()
 	if err != nil {
 		log.Info().Err(err).Msgf("Failed to check Redis URL: %s", redactURL("redis://"+url))
-		return false
-	}
-	return true
-}
-
-func checkPgs(ctx context.Context, url string) bool {
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		log.Info().Err(err).Msgf("Failed to check PostgreSQL URL: %s", redactURL(url))
-		return false
-	}
-	defer pool.Close()
-
-	err = pool.Ping(ctx)
-	if err != nil {
-		log.Info().Err(err).Msgf("Failed to check PostgreSQL URL: %s", redactURL(url))
 		return false
 	}
 	return true

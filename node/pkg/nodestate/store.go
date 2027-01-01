@@ -16,7 +16,7 @@ import (
 // EnvPath is the env var holding the SQLite file path.
 const EnvPath = "NODE_SQLITE_PATH"
 
-// signer_key mirrors the Postgres table (migration 000041); pk stays encrypted.
+// signer_key: pk stays encrypted.
 // Timestamps are RFC3339Nano UTC text.
 const schema = `
 CREATE TABLE IF NOT EXISTS signer_key (
@@ -166,20 +166,6 @@ func (s *Store) Replace(ctx context.Context, snap Snapshot) error {
 		}
 	}
 	if err := insertRounds(ctx, tx, snap.Rounds); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// ReplaceRounds atomically swaps all latest rounds, leaving the keyring as is.
-func (s *Store) ReplaceRounds(ctx context.Context, rounds []Round) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if err := insertRounds(ctx, tx, rounds); err != nil {
 		return err
 	}
 	return tx.Commit()

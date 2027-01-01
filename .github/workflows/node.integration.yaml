@@ -129,18 +129,6 @@ jobs:
       run:
         working-directory: node
     services:
-      postgres:
-        image: postgres
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: orakl-test
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
       redis:
         image: redis
         options: >-
@@ -162,7 +150,7 @@ jobs:
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       # Config from .github/node-integration.json: env goes to GITHUB_ENV, the rest
-      # to step outputs (migrate, docker, which secrets) used below.
+      # to step outputs (docker, which secrets) used below.
       - name: Load component config
         id: cfg
         env:
@@ -170,22 +158,10 @@ jobs:
         run: |
           cfg=$(jq -ce --arg n "$COMPONENT" '.[] | select(.name == $n)' ../.github/node-integration.json)
           jq -r '.env // {} | to_entries[] | "\(.key)=\(.value)"' <<<"$cfg" >> "$GITHUB_ENV"
-          for k in migrate docker signer reporter eth_reporter; do
+          for k in docker signer reporter eth_reporter; do
             echo "${k}=$(jq -r --arg k "$k" '.[$k] // ""' <<<"$cfg")" >> "$GITHUB_OUTPUT"
           done
           jq -r '.run' <<<"$cfg" > "$RUNNER_TEMP/run.sh"
-      - name: Install golang-migrate
-        if: steps.cfg.outputs.migrate != ''
-        run: |
-          curl -fsSL -o migrate.tar.gz https://github.com/golang-migrate/migrate/releases/download/v4.17.0/migrate.linux-amd64.tar.gz
-          echo "26c53c9162c9c4aaa84c47cd12455d4a9ac725befbe82850a5937b5ec1e7b8e6  migrate.tar.gz" | sha256sum -c -
-          tar xzf migrate.tar.gz migrate
-          sudo mv ./migrate /usr/local/bin/migrate
-      - name: Migrate up
-        if: steps.cfg.outputs.migrate != ''
-        env:
-          SCHEMA: ${{ steps.cfg.outputs.migrate }}
-        run: migrate -database "postgresql://postgres:postgres@localhost:5432/orakl-test?search_path=public&sslmode=disable" -path "./migrations/${SCHEMA}" up
       - name: Test
         env:
           SIGNER_PK: ${{ steps.cfg.outputs.signer == 'true' && secrets.TEST_DELEGATOR_REPORTER_PK || '' }}

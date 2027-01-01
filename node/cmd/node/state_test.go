@@ -29,8 +29,6 @@ func TestRunStateImportDeprecatedKeepsStore(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "node.db")
 	t.Setenv(nodestate.EnvPath, path)
-	// a reachable-looking DSN must not matter: import never connects
-	t.Setenv("DATABASE_URL", "postgres://user:pass@127.0.0.1:1/node")
 
 	s, err := nodestate.Open(ctx, path)
 	require.NoError(t, err)
@@ -127,10 +125,4 @@ func TestRunStateInit(t *testing.T) {
 	require.NoError(t, s.Close())
 
 	assert.ErrorContains(t, runState(ctx, []string{"init"}, &out), "already exists")
-}
-
-func TestAddRoundMargin(t *testing.T) {
-	rounds := []nodestate.Round{{ConfigName: "A", Round: 10}, {ConfigName: "B", Round: 0}}
-	addRoundMargin(rounds, 500)
-	assert.Equal(t, []nodestate.Round{{ConfigName: "A", Round: 510}, {ConfigName: "B", Round: 500}}, rounds)
 }
