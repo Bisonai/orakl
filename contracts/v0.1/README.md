@@ -1,5 +1,7 @@
 # Orakl Network Contracts v0.1
 
+VRF and Request-Response were retired on 2026-12-31. Their contracts stay in `src`, `deployments` and `migration` as a record; their deploy scripts, helper scripts and tests were removed (last commit that has them: `5214012a`).
+
 ## Installation
 
 ```shell
@@ -21,7 +23,7 @@ yarn build
 ## Deployment
 
 Deployment scripts are stored in [`deploy` directory](deploy).
-The deployment scripts are separate based on `service` (Aggregator, Prepayment, Request-Response, VRF).
+The deployment scripts are separate based on `service` (Aggregator, Prepayment).
 Each script can handle deployment to any `network`, but the `network` has to be specified in `hardhat.config.ts` within `networks` object, and there must be a migration file for the specific `service` and `network`.
 The general path for deployment script is `deploy/${network}/${service}`.
 
@@ -47,20 +49,6 @@ The command below can be used for launching local test network.
 
 ```shell
 npx hardhat node --hostname 127.0.0.1 --no-deploy
-```
-
-### VRF
-
-```shell
-yarn deploy:localhost:prepayment
-yarn deploy:localhost:vrf
-```
-
-### Request-Response
-
-```shell
-yarn deploy:localhost:prepayment
-yarn deploy:localhost:rr
 ```
 
 ### Aggregator
