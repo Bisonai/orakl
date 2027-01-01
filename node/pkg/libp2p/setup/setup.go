@@ -24,11 +24,6 @@ type BootPeerModel struct {
 	Url string `db:"url" json:"url"`
 }
 
-func ConnectThroughBootApi(ctx context.Context, h host.Host) error {
-	_, err := SyncThroughBootApi(ctx, h)
-	return err
-}
-
 // SyncOption changes SyncThroughBootApi.
 type SyncOption func(*syncConfig)
 
