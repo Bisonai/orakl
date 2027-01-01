@@ -135,27 +135,6 @@ tasks:
     cmds:
       - |
         curl --fail-with-body -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "http://localhost:$APP_PORT/api/v1/aggregator/refresh"
-  refresh-reporter:
-    dotenv: [".env"]
-    cmds:
-      - curl -X POST "http://localhost:$APP_PORT/api/v1/reporter/refresh"
-  add-wallet:
-    dotenv: [".env"]
-    cmds:
-      - |
-        curl -X POST "http://localhost:$APP_PORT/api/v1/wallet" \
-        -H "Content-Type: application/json" \
-        -d '{"pk": "{{.PK}}"}'| jq
-  remove-wallet:
-    dotenv: [".env"]
-    cmds:
-      - |
-        curl -X DELETE "http://localhost:$APP_PORT/api/v1/wallet/{{.ID}}" \
-        -H "Content-Type: application/json" | jq
-  get-wallet:
-    dotenv: [".env"]
-    cmds:
-      - curl -X GET "http://localhost:$APP_PORT/api/v1/wallet" | jq
   get-signer:
     dotenv: [".env"]
     cmds:
