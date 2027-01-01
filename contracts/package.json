@@ -16,8 +16,6 @@
     "Orakl Network",
     "Blockchain",
     "Web3",
-    "VRF",
-    "Request-Response",
     "Data Feed"
   ],
   "exports": {
@@ -31,8 +29,7 @@
     "test": "yarn --cwd v0.1 test && yarn --cwd v0.2 test",
     "prettier-solidity-check": "yarn --cwd v0.1 prettier-solidity-check",
     "solhint": "yarn --cwd v0.1 solhint",
-    "lint": "yarn --cwd v0.1 lint && yarn --cwd v0.2 lint",
-    "test-non-vrf": "yarn --cwd v0.1 test-non-vrf && yarn --cwd v0.2 test"
+    "lint": "yarn --cwd v0.1 lint && yarn --cwd v0.2 lint"
   },
   "engines": {
     "node": ">=20.0.0"

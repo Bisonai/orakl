@@ -87,11 +87,3 @@ export const getAggregatorProxyAddress = async (
 ) => {
   return await _getContractAddressWithTokenPairs(network, 'AggregatorProxy', token_0, token_1)
 }
-
-export const getPorAddress = async (network: string, token_0: string, token_1: string) => {
-  return _getContractAddressWithTokenPairs(network, 'POR', token_0, token_1)
-}
-
-export const getPorProxyAddress = async (network: string, token_0: string, token_1: string) => {
-  return _getContractAddressWithTokenPairs(network, 'PORProxy', token_0, token_1)
-}
