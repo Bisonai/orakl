@@ -27,7 +27,6 @@ Offchain aggregator performs the following steps to regularly submit data into t
 
 - `cmd`: Entry points.
 - `pkg`: Implementation packages.
-- `script`: Smoke tests to run by hand.
 - `taskfiles`: Commands to run the services and tests.
 
 ## Quickstart
@@ -123,25 +122,6 @@ task local:admin
 
 # Run Node
 task local:node
-```
-
-### Scripts
-
-```sh
-# Submission test: submit a single tx onchain
-task local:script-submission
-
-# Fetcher test: run api + fetcher
-task local:script-fetcher-test
-
-# Fetcher-aggregator test: run api + fetcher + aggregator
-task local:script-fetcher-aggregator-test
-
-# Test connection: check if nodes properly connect through boot api
-task local:script-test-connection
-
-# Test raft: run simple raft node to test its functionality
-task local:script-test-raft
 ```
 
 ### CLI

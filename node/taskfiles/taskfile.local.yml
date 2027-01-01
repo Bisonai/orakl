@@ -26,47 +26,6 @@ tasks:
     cmds:
       - go run ./cmd/sentinel/main.go
 
-  script-submission:
-    dotenv: [".env"]
-    cmds:
-      - go run ./script/test_submission/main.go
-  script-fetcher-test:
-    dotenv: [".env"]
-    cmds:
-      - go run ./script/test_fetcher/main.go
-  script-fetcher-aggregator-test:
-    dotenv: [".env"]
-    cmds:
-      - go run ./script/test_fetcher_and_aggregator/main.go
-  script-test-connection:
-    dotenv: [".env"]
-    cmds:
-      - go run ./script/test_connection/main.go -p={{.P}} -b={{.B}}
-  script-test-raft:
-    dotenv: [".env"]
-    cmds:
-      - go run ./script/test_raft/main.go -p={{.P}}
-  script-test-websocketfetcher:
-    dotenv: [".env"]
-    cmds:
-      - go run ./script/test_websocketFetcher/main.go
-  script-test-websocketchainreader:
-    dotenv: [".env"]
-    cmds:
-      - go run ./script/test_websocketchainreader/main.go
-  script-test-websocketdexfetcher:
-    dotenv: [".env"]
-    cmds:
-      - go run ./script/test_websocketDexFetcher/main.go
-  script-test-single-fetch:
-    dotenv: [".env"]
-    cmds:
-      - go run ./script/test_single_fetch/main.go
-  script-pinger:
-    dotenv: [".env"]
-    cmds:
-      - go run ./script/test_pinger/main.go
-
   # Regenerates the checked-in *.pb.go from the vendored *.proto. Needs protoc and
   # protoc-gen-go on PATH. Only mexc uses protobuf so far; add a line per provider.
   proto:
