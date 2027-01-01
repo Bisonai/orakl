@@ -1,0 +1,197 @@
+package reporter
+
+import (
+	"context"
+	"os"
+	"sort"
+	"sync"
+
+	"bisonai.com/orakl/pkg/chain/helper"
+	errorSentinel "bisonai.com/orakl/pkg/error"
+	"bisonai.com/orakl/pkg/metrics/submission"
+	"bisonai.com/orakl/pkg/utils/configfetch"
+	"bisonai.com/orakl/pkg/utils/configreload"
+	"github.com/kaiachain/kaia/common"
+	"github.com/rs/zerolog/log"
+)
+
+// NewNodeApp returns a reporter that runs inside the node: it gets data
+// through Ingest and submits only pairs this node leads.
+func NewNodeApp() *App {
+	return &App{
+		Reporters:              []*Reporter{},
+		LatestDataMap:          new(sync.Map),
+		LatestSubmittedDataMap: new(sync.Map),
+		local:                  newLocalSource(),
+	}
+}
+
+func (a *App) Run(ctx context.Context) error {
+	// export submission counters at 0 before the first send, so a fallback
+	// right after start still shows up in increase()
+	submission.Register()
+
+	configs, err := a.setReporters(ctx)
+	if err != nil {
+		log.Error().Str("Player", "Reporter").Err(err).Msg("failed to set reporters")
+		return err
+	}
+
+	a.startReporters(ctx)
+	a.local.health.setRunning()
+	go a.local.runWhitelistRefresh(ctx)
+
+	reloader := configreload.New(configfetch.FeedsPath(chainName()), len(configs),
+		func(c Config) string { return c.Name }, a.applyConfigs).Keep(configfetch.IsOnchain[Config])
+	go reloader.Run(ctx, configreload.Interval(), configreload.NotifyHUP())
+
+	return nil
+}
+
+func (a *App) setReporters(ctx context.Context) (_ []Config, err error) {
+	contractAddress := os.Getenv("SUBMISSION_PROXY_CONTRACT")
+	if contractAddress == "" {
+		return nil, errorSentinel.ErrReporterSubmissionProxyContractNotFound
+	}
+
+	chainHelper, err := helper.NewChainHelper(ctx)
+	if err != nil {
+		log.Error().Str("Player", "Reporter").Err(err).Msg("failed to create chain helper")
+		return nil, err
+	}
+	// RunWithRetry calls this again after a failure: don't leak a client each time
+	defer func() {
+		if err != nil {
+			chainHelper.Close()
+			a.local.chainHelper = nil // closed; set again by the next try
+		}
+	}()
+
+	cachedWhitelist, err := ReadOnchainWhitelist(ctx, chainHelper, contractAddress, GET_ONCHAIN_WHITELIST)
+	if err != nil {
+		log.Error().Str("Player", "Reporter").Err(err).Msg("failed to get whitelist, starting with empty whitelist")
+		cachedWhitelist = []common.Address{}
+	}
+	a.local.chainHelper = chainHelper
+	a.local.contractAddress = contractAddress
+	a.local.setWhitelist(cachedWhitelist)
+
+	configs, err := fetchConfigs()
+	if err != nil {
+		log.Error().Str("Player", "Reporter").Err(err).Msg("failed to get reporter configs")
+		return nil, err
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.deps = reporterDeps{
+		contractAddress: contractAddress,
+		whitelist:       cachedWhitelist,
+		chainHelper:     chainHelper,
+	}
+
+	if err := a.buildReporters(ctx, configs); err != nil {
+		return nil, err
+	}
+	return configs, nil
+}
+
+// buildReporters creates the interval reporters and the deviation reporter for
+// configs. Caller holds a.mu.
+func (a *App) buildReporters(ctx context.Context, configs []Config) error {
+	a.groups = map[int]*Reporter{}
+	groupedConfigs := groupConfigsBySubmitIntervals(configs)
+	for groupInterval, configs := range groupedConfigs {
+		reporter, errNewReporter := a.newReporter(ctx, groupInterval, configs, ReportJob)
+		if errNewReporter != nil {
+			log.Error().Str("Player", "Reporter").Err(errNewReporter).Msg("failed to set reporter")
+			return errNewReporter
+		}
+		a.groups[groupInterval] = reporter
+	}
+	if len(a.groups) == 0 {
+		log.Error().Str("Player", "Reporter").Msg("no reporters set")
+		return errorSentinel.ErrReporterNotFound
+	}
+
+	deviationReporter, errNewDeviationReporter := a.newReporter(ctx, DEVIATION_INTERVAL, configs, DeviationJob)
+	if errNewDeviationReporter != nil {
+		log.Error().Str("Player", "Reporter").Err(errNewDeviationReporter).Msg("failed to set deviation reporter")
+		return errNewDeviationReporter
+	}
+	a.deviation = deviationReporter
+	a.pairs = settingsByPair(configs)
+	a.rebuildReporterList()
+
+	log.Info().Str("Player", "Reporter").Msgf("%d reporters set", len(a.Reporters))
+	return nil
+}
+
+func (a *App) newReporter(ctx context.Context, interval int, configs []Config, jobType JobType) (*Reporter, error) {
+	return NewReporter(
+		ctx,
+		WithConfigs(configs),
+		WithInterval(interval),
+		WithContractAddress(a.deps.contractAddress),
+		WithCachedWhitelist(a.deps.whitelist),
+		WithJobType(jobType),
+		WithKaiaHelper(a.deps.chainHelper),
+		WithLatestDataMap(a.LatestDataMap),
+		WithLatestSubmittedDataMap(a.LatestSubmittedDataMap),
+		withLocalSource(a.local),
+	)
+}
+
+// rebuildReporterList sets Reporters to the regular reporters (by interval)
+// followed by the deviation reporter. Caller holds a.mu.
+func (a *App) rebuildReporterList() {
+	intervals := make([]int, 0, len(a.groups))
+	for interval := range a.groups {
+		intervals = append(intervals, interval)
+	}
+	sort.Ints(intervals)
+	a.Reporters = make([]*Reporter, 0, len(intervals)+1)
+	for _, interval := range intervals {
+		a.Reporters = append(a.Reporters, a.groups[interval])
+	}
+	if a.deviation != nil {
+		a.Reporters = append(a.Reporters, a.deviation)
+	}
+}
+
+func (a *App) startReporters(ctx context.Context) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	for _, reporter := range a.Reporters {
+		go reporter.Run(ctx)
+	}
+}
+
+func chainName() string {
+	chain := os.Getenv("CHAIN")
+	if chain == "" {
+		log.Info().Str("Player", "Reporter").Msg("CHAIN env not set, defaulting to kairos")
+		chain = "kairos"
+	}
+	return chain
+}
+
+// fetchConfigs returns the bundle's onchain configs (offchain ones are not submitted).
+func fetchConfigs() ([]Config, error) {
+	configs, err := configfetch.Get[[]Config](context.Background(), configfetch.FeedsPath(chainName()))
+	if err != nil {
+		return nil, err
+	}
+	return configfetch.Onchain(configs), nil
+}
+
+func groupConfigsBySubmitIntervals(reporterConfigs []Config) map[int][]Config {
+	grouped := make(map[int][]Config)
+	for _, sa := range reporterConfigs {
+		interval := submitInterval(sa)
+		grouped[interval] = append(grouped[interval], sa)
+	}
+	return grouped
+}

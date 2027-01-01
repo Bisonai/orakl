@@ -23,16 +23,13 @@ jobs:
   node:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: node
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: node/go.mod
-          cache-dependency-path: node/go.sum
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
       - name: Check formatting (gofmt)
         run: |
           files=$(gofmt -l .)
@@ -53,9 +50,6 @@ jobs:
   node-services:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: node
     services:
       redis:
         image: redis:8
@@ -76,10 +70,10 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: node/go.mod
+          go-version-file: go.mod
           # go.mod, not go.sum: a key of its own, so this job's smaller build
           # cache never replaces the one of the node job.
-          cache-dependency-path: node/go.mod
+          cache-dependency-path: go.mod
       # Key/RPC/websocket-gated tests still skip: no secrets here.
       - name: Test (Redis)
         # Only packages whose tests use the testenv helpers or name the env vars.

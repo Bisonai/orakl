@@ -6,3 +6,6 @@ yarn-error.log
 .idea
 .vscode/
 .qodo
+*.test
+*.out
+go.work
