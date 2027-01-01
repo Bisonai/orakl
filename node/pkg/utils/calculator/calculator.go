@@ -1,15 +1,10 @@
 package calculator
 
 import (
-	"math/rand"
 	"sort"
 
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
 )
-
-func RandomNumberGenerator() int {
-	return rand.Intn(20) + 1
-}
 
 func GetIntAvg(nums []int) (int, error) {
 	if len(nums) == 0 {

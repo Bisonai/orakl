@@ -180,11 +180,6 @@ func TestCheckUrlHungHttpTimesOut(t *testing.T) {
 	assertTimesOut(t, HealthCheckUrl{Name: "http", Url: srv.URL})
 }
 
-func TestCheckUrlHungPostgresTimesOut(t *testing.T) {
-	withCheckTimeout(t, 200*time.Millisecond)
-	assertTimesOut(t, HealthCheckUrl{Name: "pg", Url: "postgresql://u:p@" + silentListener(t) + "/db?sslmode=disable&connect_timeout=0"})
-}
-
 func TestCheckUrlHungRedisTimesOut(t *testing.T) {
 	withCheckTimeout(t, 200*time.Millisecond)
 	assertTimesOut(t, HealthCheckUrl{Name: "redis", Url: "redis://" + silentListener(t)})
@@ -199,7 +194,6 @@ func useTargets(t *testing.T, interval string, targets []HealthCheckUrl) {
 	baobabJSON = raw
 	t.Cleanup(func() { baobabJSON = prev })
 	t.Setenv("CHAIN", "kairos")
-	t.Setenv("SERVICE_DB_URL", "")
 	t.Setenv("HEALTH_CHECK_INTERVAL", interval)
 	upGauge.Reset()
 	lastCheckGauge.Set(0)

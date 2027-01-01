@@ -233,3 +233,37 @@ func TestSaveRoundsNeverGoesDown(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int32(6), r)
 }
+
+// sameKeys compares order, address, pk, state and tx_hash. IDs and
+// timestamps are ignored: the legacy row gets the import time.
+func sameKeys(a, b []utils.SignerKey) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := a[i], b[i]
+		if x.PK != y.PK || x.State != y.State || !equalPtr(x.Address, y.Address) || !equalPtr(x.TxHash, y.TxHash) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameRounds(a, b []Round) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func equalPtr(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}

@@ -99,18 +99,6 @@ func WithCexFactories(factories map[string]func(context.Context, ...common.Fetch
 	}
 }
 
-func WithBufferSize(size int) AppOption {
-	return func(c *AppConfig) {
-		c.BufferSize = size
-	}
-}
-
-func WithStoreInterval(interval time.Duration) AppOption {
-	return func(c *AppConfig) {
-		c.StoreInterval = interval
-	}
-}
-
 func WithLatestFeedDataMap(latestFeedDataMap *types.LatestFeedDataMap) AppOption {
 	return func(c *AppConfig) {
 		c.LatestFeedDataMap = latestFeedDataMap

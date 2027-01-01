@@ -1,1 +1,0 @@
-ALTER TABLE configs ADD COLUMN IF NOT EXISTS multiply_by TEXT;

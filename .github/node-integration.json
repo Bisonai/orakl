@@ -2,13 +2,11 @@
   {
     "name": "node",
     "run": "task local:test",
-    "migrate": "node",
     "signer": true,
     "reporter": true,
     "eth_reporter": true,
     "env": {
       "REQUIRE_TEST_ENV": "1",
-      "DATABASE_URL": "postgresql://postgres:postgres@localhost:5432/orakl-test?search_path=public",
       "REDIS_HOST": "localhost",
       "REDIS_PORT": "6379",
       "ENCRYPT_PASSWORD": "anything",

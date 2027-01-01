@@ -77,24 +77,6 @@ func WithEndpoints(endpoints []string) AppOption {
 	}
 }
 
-func WithResultBuffer(size int) AppOption {
-	return func(c *AppConfig) {
-		c.BufferSize = size
-	}
-}
-
-func WithAlpha(alpha float64) AppOption {
-	return func(c *AppConfig) {
-		c.Alpha = alpha
-	}
-}
-
-func WithThresholdFactor(factor float64) AppOption {
-	return func(c *AppConfig) {
-		c.ThresholdFactor = factor
-	}
-}
-
 type App struct {
 	RTTAvg          map[string]float64
 	Alpha           float64

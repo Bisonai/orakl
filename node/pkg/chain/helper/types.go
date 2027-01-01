@@ -47,12 +47,6 @@ type ChainHelperConfig struct {
 
 type ChainHelperOption func(*ChainHelperConfig)
 
-func WithProviderUrl(url string) ChainHelperOption {
-	return func(c *ChainHelperConfig) {
-		c.ProviderUrl = url
-	}
-}
-
 func WithReporterPk(pk string) ChainHelperOption {
 	return func(c *ChainHelperConfig) {
 		c.ReporterPk = pk

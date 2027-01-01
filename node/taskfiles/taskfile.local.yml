@@ -49,7 +49,7 @@ tasks:
   script-test-websocketfetcher:
     dotenv: [".env"]
     cmds:
-      - go run ./script/test_websocketfetcher/main.go
+      - go run ./script/test_websocketFetcher/main.go
   script-test-websocketchainreader:
     dotenv: [".env"]
     cmds:
@@ -57,7 +57,7 @@ tasks:
   script-test-websocketdexfetcher:
     dotenv: [".env"]
     cmds:
-      - go run ./script/test_websocketdexfetcher/main.go
+      - go run ./script/test_websocketDexFetcher/main.go
   script-test-single-fetch:
     dotenv: [".env"]
     cmds:

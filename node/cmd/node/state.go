@@ -9,10 +9,7 @@ import (
 	"time"
 
 	"bisonai.com/orakl/node/pkg/nodestate"
-	"bisonai.com/orakl/node/pkg/secrets"
 	"bisonai.com/orakl/node/pkg/utils/sqlitedb"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const stateUsage = `usage: nodebin state <command>
@@ -37,7 +34,7 @@ func runState(ctx context.Context, args []string, stdout io.Writer) error {
 
 	switch args[0] {
 	case "import":
-		// refused with any flags, before reading env, Postgres or the SQLite file:
+		// refused with any flags, before reading env or the SQLite file:
 		// -force would replace the store and delete the signer keyring (#2953)
 		return errStateImportDeprecated
 	case "init":
@@ -56,67 +53,6 @@ func runState(ctx context.Context, args []string, stdout io.Writer) error {
 }
 
 var errStateImportDeprecated = errors.New("nodebin state import is deprecated and disabled: PostgreSQL is retired and the SQLite store ($NODE_SQLITE_PATH) is the source of truth; use `nodebin state init` for a fresh node")
-
-// maxRoundMargin caps -round-margin (1M rounds = ~5 days at 400ms).
-const maxRoundMargin = 1_000_000
-
-// runStateImport is no longer reachable from runState (deprecated, #2953).
-func runStateImport(ctx context.Context, force bool, roundMargin int32, stdout io.Writer) error {
-	// fail on a missing env before touching Postgres; create the file only
-	// after Postgres was read, so a failed read leaves no empty store behind
-	if os.Getenv(nodestate.EnvPath) == "" {
-		return fmt.Errorf("%s environment variable not set", nodestate.EnvPath)
-	}
-
-	// own pool (not db.GetPool) so a bad DATABASE_URL errors out with a timeout
-	dsn := secrets.GetSecret("DATABASE_URL")
-	if dsn == "" {
-		return errors.New("DATABASE_URL not set")
-	}
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		return fmt.Errorf("connect postgres: %w", err)
-	}
-	defer pool.Close()
-	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := pool.Ping(pingCtx); err != nil {
-		return fmt.Errorf("connect postgres: %w", err)
-	}
-
-	// one consistent snapshot of keyring, legacy row and rounds
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return err
-	}
-	snap, err := nodestate.ReadPostgres(ctx, tx)
-	_ = tx.Rollback(ctx)
-	if err != nil {
-		return err
-	}
-	addRoundMargin(snap.Rounds, roundMargin)
-
-	store, err := nodestate.OpenFromEnv(ctx, false)
-	if err != nil {
-		return err
-	}
-	defer store.Close()
-
-	result, err := nodestate.Apply(ctx, store, snap, force)
-	if err != nil {
-		return err
-	}
-	keys, rounds := len(result.Snapshot.Keys), len(result.Snapshot.Rounds)
-	switch {
-	case result.Unchanged:
-		fmt.Fprintf(stdout, "unchanged: store already has %d signer keys, %d rounds\n", keys, rounds)
-	case result.RoundsOnly:
-		fmt.Fprintf(stdout, "signer keys unchanged (%d); updated %d rounds\n", keys, rounds)
-	default:
-		fmt.Fprintf(stdout, "imported %d signer keys, %d rounds\n", keys, rounds)
-	}
-	return nil
-}
 
 func runStateInit(ctx context.Context, stdout io.Writer) error {
 	path, err := sqlitedb.PathFromEnv(nodestate.EnvPath, false)
@@ -137,12 +73,6 @@ func runStateInit(ctx context.Context, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "created empty store %s\n", path)
 	return nil
-}
-
-func addRoundMargin(rounds []nodestate.Round, margin int32) {
-	for i := range rounds {
-		rounds[i].Round += margin
-	}
 }
 
 // runStateList prints key metadata and rounds; pk is never printed.

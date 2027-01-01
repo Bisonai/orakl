@@ -12,9 +12,7 @@ import (
 	"time"
 
 	"bisonai.com/orakl/node/pkg/chain/helper"
-	"bisonai.com/orakl/node/pkg/chain/noncemanager"
 	"bisonai.com/orakl/node/pkg/chain/utils"
-	"bisonai.com/orakl/node/pkg/db"
 	errorSentinel "bisonai.com/orakl/node/pkg/error"
 	"bisonai.com/orakl/node/pkg/nodestate"
 	"bisonai.com/orakl/node/pkg/testutil/testenv"
@@ -22,11 +20,6 @@ import (
 	"github.com/kaiachain/kaia/common"
 	"github.com/kaiachain/kaia/crypto"
 	"github.com/stretchr/testify/assert"
-)
-
-var (
-	InsertProviderUrlQuery = "INSERT INTO provider_urls (chain_id, url, priority) VALUES (@chain_id, @url, @priority)"
-	maxTxSubmissionRetries = 3
 )
 
 // openState opens an empty SQLite state store; NewSigner seeds it from SIGNER_PK.
@@ -41,27 +34,14 @@ func openState(t *testing.T) *nodestate.Store {
 }
 
 func TestNewKaiaHelper(t *testing.T) {
-	testenv.Env(t, "DATABASE_URL", "KAIA_PROVIDER_URL", "KAIA_REPORTER_PK")
+	testenv.Env(t, "KAIA_PROVIDER_URL", "KAIA_REPORTER_PK")
 	ctx := context.Background()
-	err := db.QueryWithoutResult(ctx, InsertProviderUrlQuery, map[string]any{
-		"chain_id": 1001,
-		"url":      "https://public-en-kairos.node.kaia.io",
-		"priority": 2,
-	})
-	if err != nil {
-		t.Errorf("Unexpected error: %v", err)
-	}
-
 	kaiaHelper, err := helper.NewChainHelper(ctx)
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
 
 	kaiaHelper.Close()
-	err = db.QueryWithoutResult(ctx, "DELETE FROM provider_urls;", nil)
-	if err != nil {
-		t.Errorf("Unexpected error: %v", err)
-	}
 }
 
 func TestNewSigner(t *testing.T) {
@@ -75,27 +55,14 @@ func TestNewSigner(t *testing.T) {
 }
 
 func TestNewEthHelper(t *testing.T) {
-	testenv.Env(t, "DATABASE_URL", "ETH_PROVIDER_URL", "ETH_REPORTER_PK")
+	testenv.Env(t, "ETH_PROVIDER_URL", "ETH_REPORTER_PK")
 	ctx := context.Background()
-
-	err := db.QueryWithoutResult(ctx, InsertProviderUrlQuery, map[string]any{
-		"chain_id": 11155111,
-		"url":      "wss://ethereum-sepolia-rpc.publicnode.com",
-		"priority": 2,
-	})
-	if err != nil {
-		t.Errorf("Unexpected error: %v", err)
-	}
 
 	ethHelper, err := helper.NewChainHelper(ctx, helper.WithBlockchainType(helper.Ethereum))
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
 	ethHelper.Close()
-	err = db.QueryWithoutResult(ctx, "DELETE FROM provider_urls;", nil)
-	if err != nil {
-		t.Errorf("Unexpected error: %v", err)
-	}
 }
 
 func TestMakeDirectTx(t *testing.T) {
@@ -276,7 +243,6 @@ func TestSubmitDelegeted(t *testing.T) {
 func TestSubmitDelegetedFallbackDirectConcurrent(t *testing.T) {
 	testenv.Env(t, "KAIA_PROVIDER_URL", "KAIA_REPORTER_PK")
 	ctx := context.Background()
-	noncemanager.ResetInstance()
 	kaiaHelper, err := helper.NewChainHelper(ctx)
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
