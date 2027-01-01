@@ -5,18 +5,10 @@ tasks:
     dotenv: [".env"]
     cmds:
       - go run ./cmd/boot_api/main.go
-  admin:
-    dotenv: [".env"]
-    cmds:
-      - go run ./cmd/admin/main.go
   node:
     dotenv: [".env"]
     cmds:
       - go run ./cmd/node
-  fetcher:
-    dotenv: [".env"]
-    cmds:
-      - go run ./cmd/fetcher/main.go
   dal:
     dotenv: [".env"]
     cmds:
