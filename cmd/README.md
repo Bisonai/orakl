@@ -13,15 +13,15 @@ Run everything from the repository root.
 1. Copy the local settings:
 
    ```sh
-   cp .env.local .env
+   cp cmd/node/.env.local cmd/node/.env
+   cp cmd/boot_api/.env.example cmd/boot_api/.env
    ```
 
-2. Add to `.env`:
+2. In `cmd/boot_api/.env`, set `BOOT_SQLITE_PATH` (peer file, e.g. `./boot.db`) and the same `PRIVATE_NETWORK_SECRET` as in `cmd/node/.env`. Then add to `cmd/node/.env`:
 
    | Setting | Value |
    | --- | --- |
    | `NODE_SQLITE_PATH` | State file of the node, e.g. `./node.db` |
-   | `BOOT_SQLITE_PATH` | Peer file of the Boot API, e.g. `./boot.db` |
    | `CHAIN` | `kairos` (there is no feed list for the default `test`) |
    | `SIGNER_PK` | Signer key, whitelisted on the `SUBMISSION_PROXY_CONTRACT` |
    | `KAIA_REPORTER_PK` | Key that sends the transactions |
@@ -41,6 +41,8 @@ Run everything from the repository root.
    task local:boot-api
    task local:node
    ```
+
+Each `task` command reads the `.env` in the folder of its service (`cmd/<service>/.env`); start from the `.env.example` there.
 
 `task --list-all` shows all commands, including those that call the admin API of a running node (`local:check-api`, `local:sync`, `local:refresh-fetcher`, `local:refresh-aggregator`, `local:renew-signer`).
 

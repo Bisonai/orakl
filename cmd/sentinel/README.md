@@ -4,7 +4,7 @@ Monitors the Orakl services. Checkers (`pkg/checker`) run regularly and export P
 
 ## Settings
 
-See [`.env.sentinel.example`](../../.env.sentinel.example). `BALANCE_WALLETS` is also required: comma-separated `<address>:<minimum KAIA>[:<role>]`.
+See [`.env.example`](.env.example). `BALANCE_WALLETS` is also required: comma-separated `<address>:<minimum KAIA>[:<role>]`.
 
 ## Checkers
 
@@ -22,7 +22,7 @@ Reads the wallets in `BALANCE_WALLETS` regularly and exports their balance and m
 
 ### DAL Checker
 
-Checks DAL service status over DAL API v2: REST freshness (`/v2/feeds`) and WebSocket pushes (`/v2/ws`). Every `orakl_dal_check_*` metric carries `api="v2"`; only `update` events count as pushes (snapshots never refresh a stale symbol). Endpoint overrides: [`.env.sentinel.example`](../../.env.sentinel.example).
+Checks DAL service status over DAL API v2: REST freshness (`/v2/feeds`) and WebSocket pushes (`/v2/ws`). Every `orakl_dal_check_*` metric carries `api="v2"`; only `update` events count as pushes (snapshots never refresh a stale symbol). Endpoint overrides: [`.env.example`](.env.example).
 
 ### Peers Checker
 
