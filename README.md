@@ -1,33 +1,50 @@
 # Orakl Network
 
-This repository is split to [onchain](contracts) and offchain oracle implementation.
+Orakl Network is an oracle on the [Kaia](https://kaia.io) blockchain. It collects prices from many sources, agrees on one value and makes it available to smart contracts (push) and over an API (pull).
 
-You can learn more about the Orakl Network from [documentation](https://orakl.network/docs).
+This repository holds the services, written in Go, and the smart contracts. To use Orakl price feeds, start with the [documentation](https://orakl.network/docs).
 
-## Main Elements
+## How it works
 
-### Contracts
+1. Several **nodes** fetch prices, aggregate them together and sign the result.
+2. The nodes submit the signed prices to the **contracts** on Kaia.
+3. The **DAL** (Data Availability Layer) serves the same signed prices over REST and WebSocket.
 
-Contains all onchain contracts for the service and related scripts.
+## Services
 
-### Services
+| Service | Code | What it does |
+| --- | --- | --- |
+| [Node](cmd/node/README.md) | `cmd/node` | Fetches and aggregates prices, submits them onchain |
+| [DAL](cmd/dal/README.md) | `cmd/dal` | Price API (REST and WebSocket) |
+| [DAL stream](cmd/dal/README.md#dal-stream-sse) | `cmd/dal_stream` | Pushes DAL prices to browsers (Server-Sent Events) |
+| [Boot API](cmd/boot_api/README.md) | `cmd/boot_api` | Lets nodes find each other |
+| Delegator | `cmd/delegator` | Pays the transaction fees of the nodes' submissions |
+| [Sentinel](cmd/sentinel/README.md) | `cmd/sentinel` | Monitors the other services |
 
-[`cmd`](cmd/README.md) and `pkg` contain all offchain services, written in Go: the oracle node, DAL (price API) and DAL stream, Boot API, delegator (fee payer for push oracle transactions) and sentinel (monitoring).
+To run or test them, see [cmd/README.md](cmd/README.md).
 
-### Others
+## Contracts
 
-- Audit: Holds contract audit details.
-- Dockerfiles: Includes Dockerfiles for deployment.
+| Version | Status |
+| --- | --- |
+| [v0.2](contracts/v0.2/README.md) | Current: `Feed`, `FeedProxy`, `FeedRouter`, `SubmissionProxy` |
+| [v0.1](contracts/v0.1/README.md) | Older version, replaced by v0.2 |
 
-## Releasing
+Both are published as [`@bisonai/orakl-contracts`](https://www.npmjs.com/package/@bisonai/orakl-contracts); building them is described in [contracts/README.md](contracts/README.md). Audit reports are in [`audit`](audit).
 
-Create release tags (`<service>/vX.Y.Z`) with the [Release](./.github/workflows/release.yaml) workflow, not by hand. It runs only on `master`, checks the version (X.Y.Z, tag unused, greater than the service's latest tag) and that the `gate` check of the master HEAD commit is green (waits while it runs), then pushes an annotated tag with the orakl-bot App token. The tag push runs [tag+deploy](./.github/workflows/tag+deploy.yaml) (build, kairos deploy, pre-release); promote to mainnet with the `Promote` workflow.
+## Repository layout
 
-```sh
-# dry run: all checks, prints the tag, pushes nothing
-gh workflow run release.yaml --ref master -f service=node -f version=0.0.53 -f dry_run=true
-# release
-gh workflow run release.yaml --ref master -f service=node -f version=0.0.53 [-f notes="tag message"]
-```
+| Path | Content |
+| --- | --- |
+| `cmd` | Entry point of each service |
+| `pkg` | Go packages shared by the services |
+| `taskfiles` | `task` commands to run and test the services |
+| `contracts` | Smart contracts and their addresses |
+| `dockerfiles` | One image per service |
+| `audit` | Contract audit reports |
 
-Versions are linear per service (no patch releases on an older line). Until a tag ruleset restricts `*/v*` tag creation to this workflow, manually pushed tags still deploy and skip these version checks; once it exists they are rejected.
+[AGENTS.md](AGENTS.md) has the rules for working in this repository and for releasing.
+
+## License
+
+[MIT](LICENSE)
