@@ -41,7 +41,10 @@
     "submit-strict-test": "forge script -vvv SubmitStrictTest --broadcast --gas-estimate-multiplier 300 --rpc-url https://public-en.klaytnfinder.io/v1/cypress"
   },
   "devDependencies": {
+    "@ethersproject/abi": "^5.4.7",
+    "@ethersproject/providers": "^5.4.7",
     "@typechain/ethers-v5": "^11.1.2",
+    "ethers": "^5.7.2",
     "typechain": "^8.3.2",
     "typescript": "^5.4.5"
   }

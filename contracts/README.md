@@ -2,8 +2,11 @@
 
 ## Installation
 
+Each version installs on its own; run the commands below in this folder.
+
 ```shell
-yarn install
+yarn --cwd v0.1 install
+yarn --cwd v0.2 install
 ```
 
 ## Compilation
