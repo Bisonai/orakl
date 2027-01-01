@@ -117,9 +117,6 @@ task local:test
 # Run Boot API
 task local:boot-api
 
-# Run Admin API
-task local:admin
-
 # Run Node
 task local:node
 ```
