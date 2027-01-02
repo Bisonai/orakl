@@ -32,6 +32,9 @@ SUBMISSION_PROXY_CONTRACT=<Your Submission Proxy Contract>
 # Delegator URL, tx fee is directly paid from reporter if not provided
 DELEGATOR_URL=<Your Delegator URL>
 
+# API token for the delegator, required with DELEGATOR_URL. See cmd/delegator/README.md
+DELEGATOR_TOKEN=<Your Delegator Token>
+
 # Signer PK generates a signature value for submission based on this value. EOA address should be whitelisted in the SubmissionProxy contract to be used.
 SIGNER_PK=<Your Signer PK>
 
