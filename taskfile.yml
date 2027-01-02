@@ -1,4 +1,167 @@
-version: '3'
+version: "3"
 
-includes:
-  local: taskfiles/taskfile.local.yml
+tasks:
+  boot-api:
+    dotenv: ["cmd/boot_api/.env"]
+    cmds:
+      - go run ./cmd/boot_api/main.go
+  node:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - go run ./cmd/node
+  dal:
+    dotenv: ["cmd/dal/.env"]
+    cmds:
+      - go run ./cmd/dal/main.go
+  sentinel:
+    dotenv: ["cmd/sentinel/.env"]
+    cmds:
+      - go run ./cmd/sentinel/main.go
+
+  # Regenerates the checked-in *.pb.go from the vendored *.proto. Needs protoc and
+  # protoc-gen-go on PATH. Only mexc uses protobuf so far; add a line per provider.
+  proto:
+    cmds:
+      - >-
+        protoc -I pkg/websocketfetcher/providers/mexc/proto
+        --go_out=. --go_opt=module=bisonai.com/orakl
+        pkg/websocketfetcher/providers/mexc/proto/*.proto
+
+  test-db:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - go test ./pkg/db -v
+  test-admin:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - go test ./pkg/admin/tests -v
+  test-fetcher:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - go test ./pkg/fetcher -v
+  test-aggregator:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - go test ./pkg/aggregator -v
+  test-utils:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - go test ./pkg/utils/tests ./pkg/utils/configreload -v
+  test-bus:
+    cmds:
+      - go test ./pkg/bus -v
+  test-libp2p:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - go test ./pkg/libp2p/tests -v
+  test-reporter:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - go test ./pkg/reporter -v
+  test-boot:
+    dotenv: ["cmd/boot_api/.env"]
+    cmds:
+      - go test ./pkg/boot/... ./cmd/boot_api/... -v
+  test-chain:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - go test ./pkg/chain/tests -v
+  test-wss:
+    cmds:
+      - go test ./pkg/wss -v
+  test-websocketfetcher:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - go test ./pkg/websocketfetcher/... -v
+  test-dal:
+    dotenv: ["cmd/dal/.env"]
+    cmds:
+      - go test ./pkg/dal ./pkg/dal/collector ./pkg/dal/hub ./pkg/dal/tests ./pkg/dal/apiv2/... ./pkg/dal/utils/... -v
+  test-dal-stream:
+    cmds:
+      - go test -race ./pkg/dalstream/... ./cmd/dal_stream/... -v
+
+  test-raft:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - go test ./pkg/raft -v
+
+  test-nodestate:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - go test ./pkg/nodestate ./cmd/node -v
+
+  test-cluster:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - go test ./pkg/testutil/... -v
+
+  test-checker-health:
+    cmds:
+      - go test ./pkg/checker/health -v
+  test-checker-balance:
+    dotenv: ["cmd/sentinel/.env"]
+    cmds:
+      - go test ./pkg/checker/balance -v
+  test-checker-dal:
+    dotenv: ["cmd/sentinel/.env"]
+    cmds:
+      - go test ./pkg/checker/dal -v
+
+  check-api:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - curl -X GET "http://localhost:$APP_PORT/api/v1"
+  sync:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - |
+        curl --fail-with-body -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "http://localhost:$APP_PORT/api/v1/config/sync"
+  refresh-fetcher:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - |
+        curl --fail-with-body -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "http://localhost:$APP_PORT/api/v1/fetcher/refresh"
+  refresh-aggregator:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - |
+        curl --fail-with-body -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "http://localhost:$APP_PORT/api/v1/aggregator/refresh"
+  get-signer:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - curl -X GET "http://localhost:$APP_PORT/api/v1/aggregator/signer" | jq
+  renew-signer:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - |
+        curl --fail-with-body -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "http://localhost:$APP_PORT/api/v1/aggregator/renew-signer"
+  get-peer-count:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - curl -X GET "http://localhost:$APP_PORT/api/v1/host/peercount" | jq
+  sync-libp2p:
+    dotenv: ["cmd/node/.env"]
+    cmds:
+      - |
+        curl --fail-with-body -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "http://localhost:$APP_PORT/api/v1/host/sync"
+  test:
+    cmds:
+      - task: test-db
+      - task: test-admin
+      - task: test-bus
+      - task: test-libp2p
+      - task: test-fetcher
+      - task: test-utils
+      - task: test-aggregator
+      - task: test-chain
+      - task: test-wss
+      - task: test-websocketfetcher
+      - task: test-raft
+      - task: test-nodestate
+      - task: test-cluster
+  test-sentinel:
+    cmds:
+      - task: test-checker-health
+      - task: test-checker-balance
+      - task: test-checker-dal

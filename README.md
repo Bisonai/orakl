@@ -33,7 +33,7 @@ To run or test them, see [cmd/README.md](cmd/README.md).
 | --- | --- |
 | `cmd` | Entry point of each service |
 | `pkg` | Go packages shared by the services |
-| `taskfiles` | `task` commands to run and test the services |
+| `taskfile.yml` | `task` commands to run and test the services |
 | `contracts` | Smart contracts and their addresses |
 | `dockerfiles` | One image per service |
 | `audit` | Contract audit reports |

@@ -1,7 +1,7 @@
 [
   {
     "name": "node",
-    "run": "task local:test",
+    "run": "task test",
     "signer": true,
     "reporter": true,
     "eth_reporter": true,
@@ -22,12 +22,12 @@
   },
   {
     "name": "boot-api",
-    "run": "task local:test-boot",
+    "run": "task test-boot",
     "env": {}
   },
   {
     "name": "dal",
-    "run": "task local:test-dal",
+    "run": "task test-dal",
     "signer": true,
     "env": {
       "REQUIRE_TEST_ENV": "1",
@@ -41,7 +41,7 @@
   },
   {
     "name": "dal-stream",
-    "run": "go vet ./pkg/dalstream/... ./cmd/dal_stream/... && task local:test-dal-stream",
+    "run": "go vet ./pkg/dalstream/... ./cmd/dal_stream/... && task test-dal-stream",
     "docker": "dockerfiles/orakl-dal-stream.Dockerfile",
     "env": {}
   },
@@ -54,7 +54,7 @@
   },
   {
     "name": "raft",
-    "run": "task local:test-raft && task local:test-cluster",
+    "run": "task test-raft && task test-cluster",
     "env": {
       "REQUIRE_TEST_ENV": "1",
       "ENCRYPT_PASSWORD": "anything"
@@ -62,7 +62,7 @@
   },
   {
     "name": "reporter",
-    "run": "task local:test-reporter",
+    "run": "task test-reporter",
     "signer": true,
     "reporter": true,
     "env": {
@@ -77,7 +77,7 @@
   },
   {
     "name": "sentinel",
-    "run": "task local:test-sentinel",
+    "run": "task test-sentinel",
     "env": {
       "REQUIRE_TEST_ENV": "1",
       "CHAIN": "kairos",
