@@ -18,7 +18,7 @@ This repository holds the services, written in Go, and the smart contracts. To u
 | [DAL](cmd/dal/README.md) | `cmd/dal` | Price API (REST and WebSocket) |
 | [DAL stream](cmd/dal/README.md#dal-stream-sse) | `cmd/dal_stream` | Pushes DAL prices to browsers (Server-Sent Events) |
 | [Boot API](cmd/boot_api/README.md) | `cmd/boot_api` | Lets nodes find each other |
-| Delegator | `cmd/delegator` | Pays the transaction fees of the nodes' submissions |
+| [Delegator](cmd/delegator/README.md) | `cmd/delegator` | Pays the transaction fees of the nodes' submissions |
 | [Sentinel](cmd/sentinel/README.md) | `cmd/sentinel` | Monitors the other services |
 
 To run or test them, see [cmd/README.md](cmd/README.md).
