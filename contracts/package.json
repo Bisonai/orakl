@@ -3,9 +3,6 @@
   "version": "2.0.2",
   "description": "The Orakl Network Smart Contracts",
   "files": [
-    "v0.1/dist",
-    "v0.1/src",
-    "v0.1/package.json",
     "v0.2/dist",
     "v0.2/src",
     "v0.2/package.json"
@@ -19,17 +16,14 @@
     "Data Feed"
   ],
   "exports": {
-    "./v0.1": "./v0.1/dist/index.js",
     "./v0.2": "./v0.2/dist/index.js"
   },
   "scripts": {
-    "compile": "yarn --cwd v0.1 compile && yarn --cwd v0.2 compile",
-    "build": "yarn --cwd v0.1 build && yarn --cwd v0.2 build",
-    "clean": "yarn --cwd v0.1 clean && yarn --cwd v0.2 clean",
-    "test": "yarn --cwd v0.1 test && yarn --cwd v0.2 test",
-    "prettier-solidity-check": "yarn --cwd v0.1 prettier-solidity-check",
-    "solhint": "yarn --cwd v0.1 solhint",
-    "lint": "yarn --cwd v0.1 lint && yarn --cwd v0.2 lint"
+    "compile": "yarn --cwd v0.2 compile",
+    "build": "yarn --cwd v0.2 build",
+    "clean": "yarn --cwd v0.2 clean",
+    "test": "yarn --cwd v0.2 test",
+    "lint": "yarn --cwd v0.2 lint"
   },
   "engines": {
     "node": ">=20.0.0"
