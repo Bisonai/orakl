@@ -48,6 +48,8 @@ forge script {ContractScriptName} --broadcast --rpc-url {RPC}
 forge script DeployFull --broadcast --rpc-url http://localhost:8545
 ```
 
+Foundry writes a log of each run to `deployments`. Only `run-latest.json` is committed; older logs are in the git history.
+
 ## Utility Scripts
 
 ### Generate Migration from Orakl Config
