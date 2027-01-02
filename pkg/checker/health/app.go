@@ -25,11 +25,11 @@ type HealthCheckUrl struct {
 	Url  string `json:"url"`
 }
 
-//go:embed baobab_healthcheck.json
-var baobabJSON []byte
+//go:embed kairos_healthcheck.json
+var kairosJSON []byte
 
-//go:embed cypress_healthcheck.json
-var cypressJSON []byte
+//go:embed mainnet_healthcheck.json
+var mainnetJSON []byte
 
 var HealthCheckUrls []HealthCheckUrl
 var HealthCheckInterval time.Duration
@@ -39,15 +39,13 @@ var HealthCheckInterval time.Duration
 var checkTimeout = 5 * time.Second
 
 // selectHealthCheckJSON picks the embedded healthcheck bundle for the given
-// chain. kairos keeps the baobab bundle, mainnet keeps the cypress bundle
-// (the embedded healthcheck JSON filenames stay literal). The embedded
-// file names stay literal on purpose.
+// chain.
 func selectHealthCheckJSON(chain string) ([]byte, bool) {
 	switch chain {
 	case "kairos":
-		return baobabJSON, true
+		return kairosJSON, true
 	case "mainnet":
-		return cypressJSON, true
+		return mainnetJSON, true
 	default:
 		return nil, false
 	}
