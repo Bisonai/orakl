@@ -5,7 +5,6 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - "contracts/v0.1/**"
       - "contracts/v0.2/**"
       - "!contracts/v0.2/analysis/**"
       - "!contracts/v0.2/lib/**"
@@ -28,10 +27,7 @@ jobs:
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           version: v1.11.0
-      - run: yarn --cwd contracts/v0.1 install --frozen-lockfile
       - run: yarn --cwd contracts/v0.2 install --frozen-lockfile
-      - run: yarn --cwd contracts/v0.1 prettier --check .
-      - run: yarn --cwd contracts solhint
       - run: yarn --cwd contracts lint
       - run: yarn --cwd contracts clean && yarn --cwd contracts build
       - run: yarn --cwd contracts test

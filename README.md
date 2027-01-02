@@ -25,12 +25,7 @@ To run or test them, see [cmd/README.md](cmd/README.md).
 
 ## Contracts
 
-| Version | Status |
-| --- | --- |
-| [v0.2](contracts/v0.2/README.md) | Current: `Feed`, `FeedProxy`, `FeedRouter`, `SubmissionProxy` |
-| [v0.1](contracts/v0.1/README.md) | Older version, replaced by v0.2 |
-
-Both are published as [`@bisonai/orakl-contracts`](https://www.npmjs.com/package/@bisonai/orakl-contracts); building them is described in [contracts/README.md](contracts/README.md). Audit reports are in [`audit`](audit).
+`Feed`, `FeedProxy`, `FeedRouter` and `SubmissionProxy` are in [contracts/v0.2](contracts/v0.2/README.md). They are published as [`@bisonai/orakl-contracts`](https://www.npmjs.com/package/@bisonai/orakl-contracts); building the package is described in [contracts/README.md](contracts/README.md). Audit reports are in [`audit`](audit).
 
 ## Repository layout
 
