@@ -6,7 +6,6 @@ set -euo pipefail
 # Only list what has no usable fix, and say why.
 ignored=(
   GO-2025-4087 # gnark-crypto: the fixed version does not build with our kaia version
-  GO-2026-4479 # pion/dtls/v2: no fixed version
 )
 
 out=$(mktemp)
