@@ -26,15 +26,13 @@ func redisURL(t *testing.T) string {
 }
 
 func TestSelectHealthCheckJSON(t *testing.T) {
-	// mainnet picks the cypress bundle; kairos picks the baobab bundle
-	// (the embedded JSON filenames stay literal).
 	raw, ok := selectHealthCheckJSON("mainnet")
 	assert.True(t, ok, "mainnet should select a bundle")
-	assert.True(t, bytes.Equal(raw, cypressJSON), "mainnet should pick cypress_healthcheck.json")
+	assert.True(t, bytes.Equal(raw, mainnetJSON), "mainnet should pick mainnet_healthcheck.json")
 
 	raw, ok = selectHealthCheckJSON("kairos")
 	assert.True(t, ok, "kairos should select a bundle")
-	assert.True(t, bytes.Equal(raw, baobabJSON), "kairos should pick baobab_healthcheck.json")
+	assert.True(t, bytes.Equal(raw, kairosJSON), "kairos should pick kairos_healthcheck.json")
 
 	_, ok = selectHealthCheckJSON("invalid")
 	assert.False(t, ok, "unknown chain should not select a bundle")
@@ -190,9 +188,9 @@ func useTargets(t *testing.T, interval string, targets []HealthCheckUrl) {
 	t.Helper()
 	raw, err := json.Marshal(targets)
 	assert.NoError(t, err)
-	prev := baobabJSON
-	baobabJSON = raw
-	t.Cleanup(func() { baobabJSON = prev })
+	prev := kairosJSON
+	kairosJSON = raw
+	t.Cleanup(func() { kairosJSON = prev })
 	t.Setenv("CHAIN", "kairos")
 	t.Setenv("HEALTH_CHECK_INTERVAL", interval)
 	upGauge.Reset()
