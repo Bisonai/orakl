@@ -44,13 +44,13 @@ Run everything from the repository root.
 4. Start the Boot API, then the node in a second shell:
 
    ```sh
-   task local:boot-api
-   task local:node
+   task boot-api
+   task node
    ```
 
 Each `task` command reads the `.env` in the folder of its service (`cmd/<service>/.env`); start from the `.env.example` there.
 
-`task --list-all` shows all commands, including those that call the admin API of a running node (`local:check-api`, `local:sync`, `local:refresh-fetcher`, `local:refresh-aggregator`, `local:renew-signer`).
+`task --list-all` shows all commands, including those that call the admin API of a running node (`check-api`, `sync`, `refresh-fetcher`, `refresh-aggregator`, `renew-signer`).
 
 ## Running tests
 
