@@ -10,19 +10,25 @@ The node reads its feed list from a private configuration repository. Without ac
 
 Run everything from the repository root.
 
-1. Copy the local settings:
+1. Copy the settings templates:
 
    ```sh
-   cp cmd/node/.env.local cmd/node/.env
+   cp cmd/node/.env.example cmd/node/.env
    cp cmd/boot_api/.env.example cmd/boot_api/.env
    ```
 
-2. In `cmd/boot_api/.env`, set `BOOT_SQLITE_PATH` (peer file, e.g. `./boot.db`) and the same `PRIVATE_NETWORK_SECRET` as in `cmd/node/.env`. Then add to `cmd/node/.env`:
+2. In `cmd/boot_api/.env`, set `BOOT_SQLITE_PATH` (peer file, e.g. `./boot.db`) and `PRIVATE_NETWORK_SECRET` (any text, the same as for the node). Then set in `cmd/node/.env`:
 
    | Setting | Value |
    | --- | --- |
    | `NODE_SQLITE_PATH` | State file of the node, e.g. `./node.db` |
-   | `CHAIN` | `kairos` (there is no feed list for the default `test`) |
+   | `CHAIN` | `kairos` |
+   | `APP_PORT` | `8088` |
+   | `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` |
+   | `KAIA_PROVIDER_URL` | `https://public-en-kairos.node.kaia.io` |
+   | `SUBMISSION_PROXY_CONTRACT` | `0x284E7E442d64108Bd593Ec4b41538dCE5aEdA858` (test contract on kairos) |
+   | `ENCRYPT_PASSWORD` | Any text |
+   | `PRIVATE_NETWORK_SECRET` | The same as for the Boot API |
    | `SIGNER_PK` | Signer key, whitelisted on the `SUBMISSION_PROXY_CONTRACT` |
    | `KAIA_REPORTER_PK` | Key that sends the transactions |
    | `CONFIG_GITHUB_APP_CLIENT_ID`, `CONFIG_GITHUB_INSTALLATION_ID`, `CONFIG_GITHUB_APP_KEY` | Access to the feed configuration |
