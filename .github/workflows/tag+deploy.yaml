@@ -103,7 +103,11 @@ jobs:
           # build info for Go binaries (pkg/utils/buildinfo): version = the image tag
           VERSION: v${{ needs.prepare.outputs.version }}.${{ needs.prepare.outputs.tag_date }}.${{ needs.prepare.outputs.tag_git_hash }}
           COMMIT: ${{ needs.prepare.outputs.tag_git_hash }}
-        run: BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ) docker compose -f docker-compose.build.yaml build
+        run: |
+          docker build -f "dockerfiles/$SERVICE_NAME.Dockerfile" -t "$SERVICE_NAME" \
+            --build-arg VERSION="$VERSION" \
+            --build-arg COMMIT="$COMMIT" \
+            --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" .
 
       - name: configure aws credentials
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
