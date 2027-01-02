@@ -18,9 +18,10 @@ govulncheck -format json ./... > "$out"
 found=$(jq -r 'select(.finding.trace[0].function) | .finding
   | [.osv, .trace[0].module, .trace[0].version, "fixed in: " + (.fixed_version // "none")] | @tsv' "$out" | sort -u)
 
-new=$(grep -vwF "$(printf '%s\n' "${ignored[@]}")" <<< "$found" || true)
+new=$found
 for id in "${ignored[@]}"; do
   grep -qwF "$id" <<< "$found" || echo "::warning::$id is no longer found, remove it from the ignore list"
+  new=$(grep -vwF "$id" <<< "$new" || true)
 done
 
 if [ -n "$new" ]; then
