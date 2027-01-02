@@ -6,7 +6,6 @@ on:
   push:
     paths:
       - "contracts/v0.2/**"
-      - "!contracts/v0.2/analysis/**"
       - "!contracts/v0.2/lib/**"
       - "!contracts/v0.2/script/**"
 
